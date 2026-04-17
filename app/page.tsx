@@ -4,19 +4,64 @@ import { usePaginatedQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { PhotoCard, PhotoCardSkeleton } from "@/components/photo-card";
 import { usePhotoStore } from "@/lib/store";
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef, Suspense } from "react";
 import { PhotoModal } from "@/components/photo-modal";
+import { SortPopover, type SortOrder } from "@/components/sort-popover";
+import { FilterSheet, type FilterState } from "@/components/filter-sheet";
+import { useSearchParams, useRouter, usePathname } from "next/navigation";
 
 const ITEMS_PER_PAGE = 9;
 
-export default function Home() {
+function HomeContent() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+
   const [selectedPhotoIndex, setSelectedPhotoIndex] = useState<number | null>(null);
+  
+  // Sync state with URL
+  const sortOrder = (searchParams.get("sort") as SortOrder) || "newest";
+  const filters: FilterState = useMemo(() => ({
+    minRating: searchParams.get("rating") ? parseInt(searchParams.get("rating")!) : null,
+    color: searchParams.get("color") || null,
+  }), [searchParams]);
+
+  const setSortOrder = (newOrder: SortOrder) => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (newOrder === "newest") {
+      params.delete("sort");
+    } else {
+      params.set("sort", newOrder);
+    }
+    router.push(`${pathname}?${params.toString()}`, { scroll: false });
+  };
+
+  const setFilters = (newFilters: FilterState) => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (newFilters.minRating) {
+      params.set("rating", newFilters.minRating.toString());
+    } else {
+      params.delete("rating");
+    }
+    if (newFilters.color) {
+      params.set("color", newFilters.color);
+    } else {
+      params.delete("color");
+    }
+    router.push(`${pathname}?${params.toString()}`, { scroll: false });
+  };
+
   const fingerprint = usePhotoStore((state) => state.fingerprint);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   
   const { results: convexPhotos, status, loadMore } = usePaginatedQuery(
     api.photos.listPaginated, 
-    fingerprint ? { clientFingerprint: fingerprint } : {},
+    { 
+      clientFingerprint: fingerprint ?? undefined,
+      sortOrder,
+      minRating: filters.minRating ?? undefined,
+      color: filters.color ?? undefined,
+    },
     { initialNumItems: ITEMS_PER_PAGE }
   );
 
@@ -76,7 +121,14 @@ export default function Home() {
       <main className="container mx-auto py-8 px-4">
         <div className="flex flex-col gap-8">
           <section className="space-y-4">
-            <h2 className="text-2xl font-bold tracking-tight">Recent Photos</h2>
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <h2 className="text-2xl font-bold tracking-tight">Recent Photos</h2>
+              <div className="flex items-center gap-2">
+                <FilterSheet filters={filters} onFiltersChange={setFilters} />
+                <SortPopover value={sortOrder} onChange={setSortOrder} />
+              </div>
+            </div>
+            
             {photos.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-20 text-center">
                 <p className="text-muted-foreground">No photos yet. Be the first to share one!</p>
@@ -126,5 +178,13 @@ export default function Home() {
         />
       )}
     </div>
+  );
+}
+
+export default function Home() {
+  return (
+    <Suspense>
+      <HomeContent />
+    </Suspense>
   );
 }

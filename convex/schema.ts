@@ -7,8 +7,13 @@ export default defineSchema({
     caption: v.optional(v.string()),
     filename: v.optional(v.string()),
     color: v.optional(v.string()),
+    avgRating: v.optional(v.number()),
+    totalRatings: v.optional(v.number()),
     createdAt: v.number(),
-  }),
+  })
+    .index("by_createdAt", ["createdAt"])
+    .index("by_avgRating", ["avgRating"])
+    .index("by_color", ["color"]),
 
   ratings: defineTable({
     photoId: v.id("photos"),

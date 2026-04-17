@@ -48,6 +48,20 @@ export const ratePhoto = mutation({
         clientFingerprint: args.clientFingerprint,
       });
     }
+
+    // Update aggregate rating on the photo
+    const allRatings = await ctx.db
+      .query("ratings")
+      .withIndex("by_photo", (q) => q.eq("photoId", args.photoId))
+      .collect();
+
+    const totalRatings = allRatings.length;
+    const avgRating = allRatings.reduce((acc, r) => acc + r.rating, 0) / totalRatings;
+
+    await ctx.db.patch(args.photoId, {
+      avgRating,
+      totalRatings,
+    });
   },
 });
 
@@ -89,27 +103,35 @@ export const listPaginated = query({
   args: { 
     clientFingerprint: v.optional(v.string()),
     paginationOpts: paginationOptsValidator,
+    sortOrder: v.optional(v.string()), // newest, rating-high, rating-low
+    minRating: v.optional(v.number()),
+    color: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const photos = await ctx.db
-      .query("photos")
-      .order("desc")
+    let query = ctx.db.query("photos");
+
+    if (args.color) {
+      query = query.withIndex("by_color", (q) => q.eq("color", args.color));
+    }
+
+    if (args.sortOrder === "rating-high") {
+      query = query.withIndex("by_avgRating").order("desc");
+    } else if (args.sortOrder === "rating-low") {
+      query = query.withIndex("by_avgRating").order("asc");
+    } else {
+      query = query.withIndex("by_createdAt").order("desc");
+    }
+
+    const photos = await query
+      .filter((q) => 
+        args.minRating ? q.gte(q.field("avgRating"), args.minRating) : true
+      )
       .paginate(args.paginationOpts);
 
     return {
       ...photos,
       page: await Promise.all(
         photos.page.map(async (photo) => {
-          const ratings = await ctx.db
-            .query("ratings")
-            .withIndex("by_photo", (q) => q.eq("photoId", photo._id))
-            .collect();
-
-          const avgRating =
-            ratings.length > 0
-              ? ratings.reduce((acc, r) => acc + r.rating, 0) / ratings.length
-              : 0;
-
           let userRating = 0;
           if (args.clientFingerprint) {
             const rating = await ctx.db
@@ -124,9 +146,9 @@ export const listPaginated = query({
           return {
             ...photo,
             url: await ctx.storage.getUrl(photo.storageId),
-            avgRating,
+            avgRating: photo.avgRating ?? 0,
             userRating,
-            totalRatings: ratings.length,
+            totalRatings: photo.totalRatings ?? 0,
           };
         })
       ),
