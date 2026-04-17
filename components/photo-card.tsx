@@ -3,10 +3,7 @@
 import Image from 'next/image';
 import { Trash2 } from 'lucide-react';
 import { StarRating } from './star-rating';
-import { useMutation } from 'convex/react';
-import { api } from '@/convex/_generated/api';
-import { usePhotoStore } from '@/lib/store';
-import { Id } from '@/convex/_generated/dataModel';
+import { usePhotoActions } from '@/hooks/use-photo-actions';
 import { cn } from '@/lib/utils';
 
 const SELECTION_COLORS = [
@@ -30,34 +27,7 @@ interface PhotoCardProps {
 }
 
 export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, color, caption, filename, onClick }: PhotoCardProps) {
-  const ratePhoto = useMutation(api.photos.ratePhoto);
-  const updateColor = useMutation(api.photos.updateColor);
-  const deletePhoto = useMutation(api.photos.deletePhoto);
-  const fingerprint = usePhotoStore((state) => state.fingerprint);
-  const isAdmin = usePhotoStore((state) => state.isAdmin);
-
-  const handleRate = async (newRating: number) => {
-    if (!fingerprint) return;
-    await ratePhoto({
-      photoId: id as Id<'photos'>,
-      rating: newRating,
-      clientFingerprint: fingerprint
-    });
-  };
-
-  const handleColorSelect = async (newColor: string) => {
-    await updateColor({
-      photoId: id as Id<'photos'>,
-      color: color === newColor ? undefined : newColor
-    });
-  };
-
-  const handleDelete = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (confirm('Are you sure you want to delete this photo?')) {
-      await deletePhoto({ photoId: id as Id<'photos'> });
-    }
-  };
+  const { handleRate, handleColorSelect, handleDelete, isAdmin, fingerprint } = usePhotoActions(id);
 
   return (
     <div className='group relative overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm transition-all hover:shadow-md'>
@@ -115,7 +85,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
               <button
                 key={c.name}
                 type='button'
-                onClick={() => handleColorSelect(c.name)}
+                onClick={() => handleColorSelect(c.name, color)}
                 className={cn(
                   'h-3 w-3 rounded-full transition-all hover:scale-125',
                   c.class,

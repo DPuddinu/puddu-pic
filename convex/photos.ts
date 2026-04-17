@@ -1,5 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import { paginationOptsValidator } from "convex/server";
 
 export const generateUploadUrl = mutation({
   args: {},
@@ -84,41 +85,51 @@ export const deletePhoto = mutation({
   },
 });
 
-export const list = query({
-  args: { clientFingerprint: v.optional(v.string()) },
+export const listPaginated = query({
+  args: { 
+    clientFingerprint: v.optional(v.string()),
+    paginationOpts: paginationOptsValidator,
+  },
   handler: async (ctx, args) => {
-    const photos = await ctx.db.query("photos").order("desc").collect();
-    return Promise.all(
-      photos.map(async (photo) => {
-        const ratings = await ctx.db
-          .query("ratings")
-          .withIndex("by_photo", (q) => q.eq("photoId", photo._id))
-          .collect();
+    const photos = await ctx.db
+      .query("photos")
+      .order("desc")
+      .paginate(args.paginationOpts);
 
-        const avgRating =
-          ratings.length > 0
-            ? ratings.reduce((acc, r) => acc + r.rating, 0) / ratings.length
-            : 0;
-
-        let userRating = 0;
-        if (args.clientFingerprint) {
-          const rating = await ctx.db
+    return {
+      ...photos,
+      page: await Promise.all(
+        photos.page.map(async (photo) => {
+          const ratings = await ctx.db
             .query("ratings")
-            .withIndex("by_photo_and_fingerprint", (q) =>
-              q.eq("photoId", photo._id).eq("clientFingerprint", args.clientFingerprint!)
-            )
-            .unique();
-          userRating = rating?.rating ?? 0;
-        }
+            .withIndex("by_photo", (q) => q.eq("photoId", photo._id))
+            .collect();
 
-        return {
-          ...photo,
-          url: await ctx.storage.getUrl(photo.storageId),
-          avgRating,
-          userRating,
-          totalRatings: ratings.length,
-        };
-      })
-    );
+          const avgRating =
+            ratings.length > 0
+              ? ratings.reduce((acc, r) => acc + r.rating, 0) / ratings.length
+              : 0;
+
+          let userRating = 0;
+          if (args.clientFingerprint) {
+            const rating = await ctx.db
+              .query("ratings")
+              .withIndex("by_photo_and_fingerprint", (q) =>
+                q.eq("photoId", photo._id).eq("clientFingerprint", args.clientFingerprint)
+              )
+              .unique();
+            userRating = rating?.rating ?? 0;
+          }
+
+          return {
+            ...photo,
+            url: await ctx.storage.getUrl(photo.storageId),
+            avgRating,
+            userRating,
+            totalRatings: ratings.length,
+          };
+        })
+      ),
+    };
   },
 });

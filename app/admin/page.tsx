@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { SubmitEvent, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { adminLogin } from './actions';
 import { Button } from '@/components/ui/button';
@@ -12,7 +12,7 @@ export default function AdminLoginPage() {
   const router = useRouter();
   const setIsAdmin = usePhotoStore((state) => state.setIsAdmin);
 
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     setIsLoading(true);
     setError(null);
@@ -51,7 +51,7 @@ export default function AdminLoginPage() {
                 type='text'
                 required
                 className='mt-1 block w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2'
-                placeholder='admin'
+                placeholder='Enter your username'
               />
             </div>
             <div>

@@ -1,21 +1,43 @@
 "use client";
 
-import { useQuery } from "convex/react";
+import { usePaginatedQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { PhotoCard, PhotoCardSkeleton } from "@/components/photo-card";
 import { usePhotoStore } from "@/lib/store";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { PhotoModal } from "@/components/photo-modal";
+
+const ITEMS_PER_PAGE = 9;
 
 export default function Home() {
   const [selectedPhotoIndex, setSelectedPhotoIndex] = useState<number | null>(null);
   const fingerprint = usePhotoStore((state) => state.fingerprint);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
   
-  const convexPhotos = useQuery(api.photos.list, fingerprint ? { clientFingerprint: fingerprint } : {});
+  const { results: convexPhotos, status, loadMore } = usePaginatedQuery(
+    api.photos.listPaginated, 
+    fingerprint ? { clientFingerprint: fingerprint } : {},
+    { initialNumItems: ITEMS_PER_PAGE }
+  );
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting && status === "CanLoadMore") {
+          loadMore(ITEMS_PER_PAGE);
+        }
+      },
+      { threshold: 0.1 }
+    );
+
+    if (loadMoreRef.current) {
+      observer.observe(loadMoreRef.current);
+    }
+
+    return () => observer.disconnect();
+  }, [status, loadMore]);
 
   const photos = useMemo(() => {
-    if (convexPhotos === undefined) return [];
-    
     return convexPhotos.map((p) => ({
       id: p._id,
       imageUrl: p.url ?? "",
@@ -28,7 +50,7 @@ export default function Home() {
     }));
   }, [convexPhotos]);
 
-  const isLoading = convexPhotos === undefined;
+  const isLoading = status === "LoadingFirstPage";
 
   if (isLoading) {
     return (
@@ -38,8 +60,8 @@ export default function Home() {
             <section className="space-y-4">
               <h2 className="text-2xl font-bold tracking-tight">Recent Photos</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                {[1, 2, 3, 4, 5, 6].map((i) => (
-                  <PhotoCardSkeleton key={i} />
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <PhotoCardSkeleton key={`skeleton-${i}`} />
                 ))}
               </div>
             </section>
@@ -60,22 +82,37 @@ export default function Home() {
                 <p className="text-muted-foreground">No photos yet. Be the first to share one!</p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                {photos.map((photo, index) => (
-                  <PhotoCard
-                    key={photo.id}
-                    id={photo.id}
-                    imageUrl={photo.imageUrl}
-                    avgRating={photo.avgRating}
-                    userRating={photo.userRating}
-                    totalRatings={photo.totalRatings}
-                    color={photo.color}
-                    caption={photo.caption}
-                    filename={photo.filename}
-                    onClick={() => setSelectedPhotoIndex(index)}
-                  />
-                ))}
-              </div>
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {photos.map((photo, index) => (
+                    <PhotoCard
+                      key={photo.id}
+                      id={photo.id}
+                      imageUrl={photo.imageUrl}
+                      avgRating={photo.avgRating}
+                      userRating={photo.userRating}
+                      totalRatings={photo.totalRatings}
+                      color={photo.color}
+                      caption={photo.caption}
+                      filename={photo.filename}
+                      onClick={() => setSelectedPhotoIndex(index)}
+                    />
+                  ))}
+                </div>
+                
+                <div 
+                  ref={loadMoreRef} 
+                  className="mt-8 flex justify-center py-4"
+                >
+                  {status === "LoadingMore" && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
+                  {Array.from({ length: 3 }).map((_, i) => (
+                    <PhotoCardSkeleton key={`loading-skeleton-${i}`} />
+                  ))}
+                </div>
+                  )}
+                </div>
+              </>
             )}
           </section>
         </div>

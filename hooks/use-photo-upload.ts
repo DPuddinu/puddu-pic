@@ -1,0 +1,124 @@
+"use client";
+
+import { useState, useRef } from "react";
+import { useMutation } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { Id } from "@/convex/_generated/dataModel";
+
+const CONCURRENCY_LIMIT = 5;
+
+export function usePhotoUpload() {
+  const [isUploading, setIsUploading] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [uploadStats, setUploadStats] = useState({ completed: 0, total: 0 });
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const generateUploadUrl = useMutation(api.photos.generateUploadUrl);
+  const sendPhoto = useMutation(api.photos.sendPhoto);
+
+  const uploadFile = async (
+    file: File, 
+    onProgress: (loaded: number, total: number) => void
+  ): Promise<void> => {
+    const postUrl = await generateUploadUrl();
+
+    const xhr = new XMLHttpRequest();
+    const promise = new Promise<{ storageId: string }>((resolve, reject) => {
+      xhr.upload.addEventListener("progress", (e) => {
+        if (e.lengthComputable) {
+          onProgress(e.loaded, e.total);
+        }
+      });
+
+      xhr.addEventListener("load", () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(JSON.parse(xhr.responseText));
+        } else {
+          reject(new Error(`Upload failed with status ${xhr.status}`));
+        }
+      });
+
+      xhr.addEventListener("error", () => reject(new Error("Network error during upload")));
+      xhr.addEventListener("abort", () => reject(new Error("Upload aborted")));
+    });
+
+    xhr.open("POST", postUrl);
+    xhr.setRequestHeader("Content-Type", file.type);
+    xhr.send(file);
+
+    const { storageId } = await promise;
+    
+    await sendPhoto({ 
+      storageId: storageId as Id<"_storage">,
+      filename: file.name 
+    });
+  };
+
+  const handleUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files || []);
+    if (files.length === 0) return;
+
+    setIsUploading(true);
+    setProgress(0);
+    setUploadStats({ completed: 0, total: files.length });
+
+    const fileProgresses = new Map<number, { loaded: number; total: number }>();
+    
+    const updateAggregateProgress = () => {
+      let totalLoaded = 0;
+      let totalSize = 0;
+      
+      fileProgresses.forEach((p) => {
+        totalLoaded += p.loaded;
+        totalSize += p.total;
+      });
+
+      if (totalSize > 0) {
+        setProgress(Math.round((totalLoaded / totalSize) * 100));
+      }
+    };
+
+    try {
+      const queue = [...files.entries()];
+      let completedCount = 0;
+
+      const worker = async () => {
+        while (queue.length > 0) {
+          const item = queue.shift();
+          if (!item) break;
+          const [index, file] = item;
+          
+          fileProgresses.set(index, { loaded: 0, total: file.size });
+          
+          await uploadFile(file, (loaded, total) => {
+            fileProgresses.set(index, { loaded, total });
+            updateAggregateProgress();
+          });
+
+          completedCount++;
+          setUploadStats(s => ({ ...s, completed: completedCount }));
+        }
+      };
+
+      const workers = Array.from({ length: Math.min(CONCURRENCY_LIMIT, files.length) }, worker);
+      await Promise.all(workers);
+
+    } catch (error) {
+      console.error("Upload failed:", error);
+      alert("Failed to upload some photos.");
+    } finally {
+      setIsUploading(false);
+      setProgress(0);
+      setUploadStats({ completed: 0, total: 0 });
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  return {
+    isUploading,
+    progress,
+    uploadStats,
+    fileInputRef,
+    handleUpload,
+    startUpload: () => fileInputRef.current?.click(),
+  };
+}
