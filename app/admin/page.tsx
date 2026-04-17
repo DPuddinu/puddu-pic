@@ -22,7 +22,7 @@ export default function AdminLoginPage() {
 
     if (result.success) {
       setIsAdmin(true);
-      router.push('/');
+      router.push('/galleries');
     } else {
       setError(result.error || 'Login failed');
     }

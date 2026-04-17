@@ -29,12 +29,9 @@ interface FilterContentProps {
 
 function FilterContent({ filters, onFiltersChange }: FilterContentProps) {
   const handleRatingClick = (rating: number) => {
-    // Following user's specific request: tapping the 3rd star means "at least 4 stars"
-    // We'll treat this as: value = tapped_star + 1 (capped at 5)
-    const value = Math.min(rating + 1, 5);
     onFiltersChange({
       ...filters,
-      minRating: filters.minRating === value ? null : value,
+      minRating: filters.minRating === rating ? null : rating,
     });
   };
 
@@ -63,9 +60,8 @@ function FilterContent({ filters, onFiltersChange }: FilterContentProps) {
           )}
         </div>
         <div className='space-y-2'>
-          {/* We show the stars, but we adjust the display to reflect that tapping a star sets a higher rating */}
           <StarRating 
-            rating={filters.minRating ? filters.minRating - 1 : 0} 
+            rating={filters.minRating ?? 0} 
             onRate={handleRatingClick} 
             interactive 
             size='md' 
@@ -73,7 +69,7 @@ function FilterContent({ filters, onFiltersChange }: FilterContentProps) {
           <p className='text-[10px] text-muted-foreground'>
             {filters.minRating 
               ? `Filtering: Showing photos with at least ${filters.minRating} stars` 
-              : 'Tap a star to filter. Example: 3rd star shows photos with at least 4 stars'}
+              : 'Tap a star to filter by minimum rating (e.g. 4 stars shows 4+ stars)'}
           </p>
         </div>
       </div>

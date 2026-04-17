@@ -1,7 +1,7 @@
 'use client';
 
 import Image from 'next/image';
-import { Trash2 } from 'lucide-react';
+import { Trash2, Check } from 'lucide-react';
 import { StarRating } from './star-rating';
 import { usePhotoActions } from '@/hooks/use-photo-actions';
 import { cn } from '@/lib/utils';
@@ -23,14 +23,18 @@ interface PhotoCardProps {
   readonly color?: string;
   readonly caption?: string;
   readonly filename?: string;
-  readonly onClick?: () => void;
+  readonly isSelected?: boolean;
+  readonly onClick?: (e: React.MouseEvent) => void;
 }
 
-export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, color, caption, filename, onClick }: PhotoCardProps) {
+export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, color, caption, filename, isSelected, onClick }: PhotoCardProps) {
   const { handleRate, handleColorSelect, handleDelete, isAdmin, fingerprint } = usePhotoActions(id);
 
   return (
-    <div className='group relative overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm transition-all hover:shadow-md'>
+    <div className={cn(
+      'group relative overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm transition-all hover:shadow-md',
+      isSelected && 'ring-2 ring-primary ring-offset-2'
+    )}>
       {isAdmin && (
         <button
           onClick={handleDelete}
@@ -44,7 +48,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
         className='relative aspect-4/5 w-full bg-muted overflow-hidden cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-primary'
         onClick={onClick}
         type='button'
-        aria-label='View photo in full resolution'
+        aria-label='View photo'
       >
         {imageUrl ? (
           <Image
@@ -52,10 +56,17 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
             alt='Client Photo'
             fill
             sizes='(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw'
-            className='object-cover transition-transform group-hover:scale-105'
+            className={cn('object-cover transition-transform group-hover:scale-105', isSelected && 'opacity-80')}
           />
         ) : (
           <div className='absolute inset-0 flex items-center justify-center text-muted-foreground/50'>Loading...</div>
+        )}
+        {isSelected && (
+          <div className="absolute inset-0 flex items-center justify-center bg-primary/20">
+            <div className="rounded-full bg-primary p-2 text-white">
+              <Check className="size-6" />
+            </div>
+          </div>
         )}
       </button>
 

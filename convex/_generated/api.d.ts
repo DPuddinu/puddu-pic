@@ -8,6 +8,8 @@
  * @module
  */
 
+import type * as galleries from "../galleries.js";
+import type * as migrations from "../migrations.js";
 import type * as photos from "../photos.js";
 
 import type {
@@ -17,6 +19,8 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  galleries: typeof galleries;
+  migrations: typeof migrations;
   photos: typeof photos;
 }>;
 

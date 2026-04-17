@@ -2,6 +2,22 @@ import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
 
+export const getStorageUsage = query({
+  args: {},
+  handler: async (ctx) => {
+    // This is a simplified way to get usage since Convex doesn't have a direct "get total storage" API
+    // but we can sum the sizes of all files if we had them.
+    // For now, we'll return a placeholder or just total count.
+    // In a real app, you'd track this in a separate table or use Convex's internal metrics if available.
+    const photos = await ctx.db.query("photos").collect();
+    return {
+      count: photos.length,
+      // Convex free tier is 1GB, Pro is 100GB+
+      limit: 1024 * 1024 * 1024, // 1GB in bytes
+    };
+  },
+});
+
 export const generateUploadUrl = mutation({
   args: {},
   handler: async (ctx) => {
@@ -12,15 +28,19 @@ export const generateUploadUrl = mutation({
 export const sendPhoto = mutation({
   args: { 
     storageId: v.id("_storage"), 
+    galleryId: v.id("galleries"),
     caption: v.optional(v.string()),
     filename: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     await ctx.db.insert("photos", {
       storageId: args.storageId,
+      galleryId: args.galleryId,
       caption: args.caption,
       filename: args.filename,
       createdAt: Date.now(),
+      avgRating: 0,
+      totalRatings: 0,
     });
   },
 });
@@ -101,6 +121,7 @@ export const deletePhoto = mutation({
 
 export const listPaginated = query({
   args: { 
+    galleryId: v.id("galleries"),
     clientFingerprint: v.optional(v.string()),
     paginationOpts: paginationOptsValidator,
     sortOrder: v.optional(v.string()), // newest, rating-high, rating-low
@@ -111,15 +132,19 @@ export const listPaginated = query({
     let query = ctx.db.query("photos");
 
     if (args.color) {
-      query = query.withIndex("by_color", (q) => q.eq("color", args.color));
-    }
-
-    if (args.sortOrder === "rating-high") {
-      query = query.withIndex("by_avgRating").order("desc");
+      if (args.sortOrder === "rating-high") {
+        query = query.withIndex("by_gallery_color_avgRating", (q) => q.eq("galleryId", args.galleryId).eq("color", args.color)).order("desc");
+      } else if (args.sortOrder === "rating-low") {
+        query = query.withIndex("by_gallery_color_avgRating", (q) => q.eq("galleryId", args.galleryId).eq("color", args.color)).order("asc");
+      } else {
+        query = query.withIndex("by_gallery_color_createdAt", (q) => q.eq("galleryId", args.galleryId).eq("color", args.color)).order("desc");
+      }
+    } else if (args.sortOrder === "rating-high") {
+      query = query.withIndex("by_gallery_avgRating", (q) => q.eq("galleryId", args.galleryId)).order("desc");
     } else if (args.sortOrder === "rating-low") {
-      query = query.withIndex("by_avgRating").order("asc");
+      query = query.withIndex("by_gallery_avgRating", (q) => q.eq("galleryId", args.galleryId)).order("asc");
     } else {
-      query = query.withIndex("by_createdAt").order("desc");
+      query = query.withIndex("by_gallery_createdAt", (q) => q.eq("galleryId", args.galleryId)).order("desc");
     }
 
     const photos = await query

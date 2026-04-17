@@ -1,6 +1,6 @@
 "use client";
 
-import { usePaginatedQuery } from "convex/react";
+import { usePaginatedQuery, useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { PhotoCard, PhotoCardSkeleton } from "@/components/photo-card";
 import { usePhotoStore } from "@/lib/store";
@@ -9,22 +9,58 @@ import { PhotoModal } from "@/components/photo-modal";
 import { SortPopover, type SortOrder } from "@/components/sort-popover";
 import { FilterSheet, type FilterState } from "@/components/filter-sheet";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
+import { Id } from "@/convex/_generated/dataModel";
+import { UploadButton } from "@/components/upload-button";
+import { Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import Link from "next/link";
 
 const ITEMS_PER_PAGE = 9;
 
-function HomeContent() {
+function HomeContent({ gallerySlug }: { gallerySlug?: string }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
+  const gallery = useQuery(api.galleries.getBySlug, gallerySlug ? { slug: gallerySlug } : "skip");
+
   const [selectedPhotoIndex, setSelectedPhotoIndex] = useState<number | null>(null);
+  const [selectedPhotoIds, setSelectedPhotoIds] = useState<Set<Id<"photos">>>(new Set());
   
   // Sync state with URL
   const sortOrder = (searchParams.get("sort") as SortOrder) || "newest";
   const filters: FilterState = useMemo(() => ({
-    minRating: searchParams.get("rating") ? parseInt(searchParams.get("rating")!) : null,
+    minRating: searchParams.get("rating") ? Number.parseInt(searchParams.get("rating")!, 10) : null,
     color: searchParams.get("color") || null,
   }), [searchParams]);
+
+  const { isAdmin } = usePhotoStore();
+  const deletePhoto = useMutation(api.photos.deletePhoto);
+
+  const handlePhotoClick = (e: React.MouseEvent, index: number, photoId: Id<"photos">) => {
+    if ((e.metaKey || e.ctrlKey) && isAdmin) {
+      e.preventDefault();
+      const newSelected = new Set(selectedPhotoIds);
+      if (newSelected.has(photoId)) {
+        newSelected.delete(photoId);
+      } else {
+        newSelected.add(photoId);
+      }
+      setSelectedPhotoIds(newSelected);
+    } else {
+      setSelectedPhotoIndex(index);
+    }
+  };
+
+  const handleDeleteSelected = async () => {
+    if (selectedPhotoIds.size === 0) return;
+    if (confirm(`Are you sure you want to delete ${selectedPhotoIds.size} selected photos?`)) {
+      for (const id of selectedPhotoIds) {
+        await deletePhoto({ photoId: id });
+      }
+      setSelectedPhotoIds(new Set());
+    }
+  };
 
   const setSortOrder = (newOrder: SortOrder) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -56,12 +92,13 @@ function HomeContent() {
   
   const { results: convexPhotos, status, loadMore } = usePaginatedQuery(
     api.photos.listPaginated, 
-    { 
+    gallery?._id ? { 
+      galleryId: gallery._id,
       clientFingerprint: fingerprint ?? undefined,
       sortOrder,
       minRating: filters.minRating ?? undefined,
       color: filters.color ?? undefined,
-    },
+    } : "skip",
     { initialNumItems: ITEMS_PER_PAGE }
   );
 
@@ -95,7 +132,25 @@ function HomeContent() {
     }));
   }, [convexPhotos]);
 
-  const isLoading = status === "LoadingFirstPage";
+  const isLoading = status === "LoadingFirstPage" || (gallerySlug && gallery === undefined);
+
+  if (!gallerySlug && !isLoading) {
+    return (
+      <div className='flex flex-col items-center justify-center py-20 text-center'>
+        <p className='text-muted-foreground text-lg'>Select a gallery to view photos.</p>
+        <Link href='/galleries' className='mt-4 text-primary hover:underline'>View all galleries</Link>
+      </div>
+    );
+  }
+
+  if (gallery === null && !isLoading) {
+    return (
+      <div className='flex flex-col items-center justify-center py-20 text-center'>
+        <p className='text-muted-foreground text-lg'>Gallery not found.</p>
+        <Link href='/galleries' className='mt-4 text-primary hover:underline'>Go back to galleries</Link>
+      </div>
+    );
+  }
 
   if (isLoading) {
     return (
@@ -103,7 +158,7 @@ function HomeContent() {
         <main className="container mx-auto py-8 px-4">
           <div className="flex flex-col gap-8">
             <section className="space-y-4">
-              <h2 className="text-2xl font-bold tracking-tight">Recent Photos</h2>
+              <div className="h-8 w-48 bg-muted animate-pulse rounded" />
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                 {Array.from({ length: 6 }).map((_, i) => (
                   <PhotoCardSkeleton key={`skeleton-${i}`} />
@@ -122,8 +177,22 @@ function HomeContent() {
         <div className="flex flex-col gap-8">
           <section className="space-y-4">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <h2 className="text-2xl font-bold tracking-tight">Recent Photos</h2>
+              <div className='flex flex-col gap-1'>
+                <h2 className="text-2xl font-bold tracking-tight">{gallery?.name}</h2>
+                {selectedPhotoIds.size > 0 && (
+                  <p className='text-xs text-muted-foreground'>
+                    {selectedPhotoIds.size} photo{selectedPhotoIds.size > 1 ? 's' : ''} selected
+                  </p>
+                )}
+              </div>
               <div className="flex items-center gap-2">
+                {selectedPhotoIds.size > 0 && isAdmin && (
+                  <Button variant='destructive' size='sm' onClick={handleDeleteSelected}>
+                    <Trash2 className='size-4 mr-2' />
+                    Delete Selected
+                  </Button>
+                )}
+                <UploadButton galleryId={gallery?._id} />
                 <FilterSheet filters={filters} onFiltersChange={setFilters} />
                 <SortPopover value={sortOrder} onChange={setSortOrder} />
               </div>
@@ -131,7 +200,7 @@ function HomeContent() {
             
             {photos.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-20 text-center">
-                <p className="text-muted-foreground">No photos yet. Be the first to share one!</p>
+                <p className="text-muted-foreground">No photos found</p>
               </div>
             ) : (
               <>
@@ -147,7 +216,8 @@ function HomeContent() {
                       color={photo.color}
                       caption={photo.caption}
                       filename={photo.filename}
-                      onClick={() => setSelectedPhotoIndex(index)}
+                      isSelected={selectedPhotoIds.has(photo.id as Id<"photos">)}
+                      onClick={(e) => handlePhotoClick(e, index, photo.id as Id<"photos">)}
                     />
                   ))}
                 </div>
@@ -185,6 +255,14 @@ export default function Home() {
   return (
     <Suspense>
       <HomeContent />
+    </Suspense>
+  );
+}
+
+export function GalleryPage({ params }: { params: { slug: string } }) {
+  return (
+    <Suspense>
+      <HomeContent gallerySlug={params.slug} />
     </Suspense>
   );
 }

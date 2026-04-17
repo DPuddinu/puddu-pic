@@ -3,8 +3,9 @@
 import { usePhotoUpload } from "@/hooks/use-photo-upload";
 import { Button } from "@/components/ui/button";
 import { Loader2, Upload } from "lucide-react";
+import { Id } from "@/convex/_generated/dataModel";
 
-export function UploadButton() {
+export function UploadButton({ galleryId }: { galleryId?: Id<"galleries"> }) {
   const {
     isUploading,
     progress,
@@ -12,7 +13,9 @@ export function UploadButton() {
     fileInputRef,
     handleUpload,
     startUpload,
-  } = usePhotoUpload();
+  } = usePhotoUpload(galleryId);
+
+  if (!galleryId) return null;
 
   return (
     <div className="flex flex-col gap-2">
@@ -24,6 +27,10 @@ export function UploadButton() {
           className="hidden"
           ref={fileInputRef}
           onChange={handleUpload}
+          // @ts-ignore - allow folder upload
+          webkitdirectory=""
+          // @ts-ignore
+          directory=""
         />
         <Button 
           onClick={startUpload} 

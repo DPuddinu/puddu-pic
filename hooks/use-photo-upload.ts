@@ -7,7 +7,7 @@ import { Id } from "@/convex/_generated/dataModel";
 
 const CONCURRENCY_LIMIT = 5;
 
-export function usePhotoUpload() {
+export function usePhotoUpload(galleryId?: Id<"galleries">) {
   const [isUploading, setIsUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [uploadStats, setUploadStats] = useState({ completed: 0, total: 0 });
@@ -19,6 +19,7 @@ export function usePhotoUpload() {
     file: File, 
     onProgress: (loaded: number, total: number) => void
   ): Promise<void> => {
+    if (!galleryId) throw new Error("No gallery selected");
     const postUrl = await generateUploadUrl();
 
     const xhr = new XMLHttpRequest();
@@ -49,6 +50,7 @@ export function usePhotoUpload() {
     
     await sendPhoto({ 
       storageId: storageId as Id<"_storage">,
+      galleryId,
       filename: file.name 
     });
   };

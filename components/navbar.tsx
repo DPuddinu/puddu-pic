@@ -29,9 +29,14 @@ export function Navbar() {
             <span>PudduPic</span>
           </Link>
           {isAdmin && (
-            <span className='ml-2 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary uppercase tracking-wider'>
-              Admin
-            </span>
+            <div className="flex items-center gap-2">
+              <span className='ml-2 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary uppercase tracking-wider'>
+                Admin
+              </span>
+              <Link href='/galleries' className="text-sm font-medium hover:text-primary transition-colors">
+                Galleries
+              </Link>
+            </div>
           )}
         </div>
 

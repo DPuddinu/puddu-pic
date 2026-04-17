@@ -4,6 +4,7 @@ import { v } from "convex/values";
 export default defineSchema({
   photos: defineTable({
     storageId: v.id("_storage"),
+    galleryId: v.optional(v.id("galleries")),
     caption: v.optional(v.string()),
     filename: v.optional(v.string()),
     color: v.optional(v.string()),
@@ -11,9 +12,20 @@ export default defineSchema({
     totalRatings: v.optional(v.number()),
     createdAt: v.number(),
   })
+    .index("by_gallery", ["galleryId"])
     .index("by_createdAt", ["createdAt"])
     .index("by_avgRating", ["avgRating"])
-    .index("by_color", ["color"]),
+    .index("by_color", ["color"])
+    .index("by_gallery_createdAt", ["galleryId", "createdAt"])
+    .index("by_gallery_avgRating", ["galleryId", "avgRating"])
+    .index("by_gallery_color_createdAt", ["galleryId", "color", "createdAt"])
+    .index("by_gallery_color_avgRating", ["galleryId", "color", "avgRating"]),
+
+  galleries: defineTable({
+    name: v.string(),
+    slug: v.string(),
+    createdAt: v.number(),
+  }).index("by_slug", ["slug"]),
 
   ratings: defineTable({
     photoId: v.id("photos"),
