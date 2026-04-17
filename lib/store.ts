@@ -1,0 +1,40 @@
+import { create } from "zustand";
+
+interface Photo {
+  id: string;
+  imageUrl: string;
+  avgRating: number;
+  userRating: number;
+  totalRatings: number;
+  color?: string;
+  caption?: string;
+  filename?: string;
+}
+
+interface PhotoState {
+  photos: Photo[];
+  isLoading: boolean;
+  fingerprint: string | null;
+  isAdmin: boolean;
+  setPhotos: (photos: Photo[]) => void;
+  setLoading: (isLoading: boolean) => void;
+  setFingerprint: (id: string) => void;
+  setIsAdmin: (isAdmin: boolean) => void;
+}
+
+export const usePhotoStore = create<PhotoState>((set) => ({
+  photos: [],
+  isLoading: true,
+  fingerprint: typeof window !== "undefined" 
+    ? (localStorage.getItem("puddu_pic_fingerprint") || (() => {
+        const id = crypto.randomUUID();
+        localStorage.setItem("puddu_pic_fingerprint", id);
+        return id;
+      })())
+    : null,
+  isAdmin: false,
+  setPhotos: (photos) => set({ photos }),
+  setLoading: (isLoading) => set({ isLoading }),
+  setFingerprint: (id) => set({ fingerprint: id }),
+  setIsAdmin: (isAdmin) => set({ isAdmin }),
+}));
