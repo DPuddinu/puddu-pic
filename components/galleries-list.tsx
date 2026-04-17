@@ -111,7 +111,7 @@ export function GalleriesList() {
           ) : (
             <div className='flex items-center justify-between'>
               <CardTitle className='text-base truncate'>{gallery.name}</CardTitle>
-              <div className='flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity'>
+              <div className='flex items-center gap-1  transition-opacity'>
                 <Button size='icon-xs' variant='ghost' onClick={() => { setEditingId(gallery._id); setEditingName(gallery.name); }}>
                   <Pencil className='size-4' />
                 </Button>

@@ -38,7 +38,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
       {isAdmin && (
         <button
           onClick={handleDelete}
-          className='absolute right-2 top-2 z-10 rounded-full bg-destructive/90 p-1.5 text-destructive-foreground opacity-0 transition-opacity hover:bg-destructive group-hover:opacity-100'
+          className='absolute right-2 top-2 z-10 rounded-full bg-destructive/90 p-1.5 text-destructive-foreground transition-opacity '
           title='Delete photo'
         >
           <Trash2 className='h-4 w-4' />
