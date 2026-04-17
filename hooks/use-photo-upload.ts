@@ -4,6 +4,7 @@ import { useState, useRef } from "react";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Id } from "@/convex/_generated/dataModel";
+import { to } from "@/lib/utils";
 
 const CONCURRENCY_LIMIT = 5;
 
@@ -34,12 +35,12 @@ export function usePhotoUpload(galleryId?: Id<"galleries">) {
         if (xhr.status >= 200 && xhr.status < 300) {
           resolve(JSON.parse(xhr.responseText));
         } else {
-          reject(new Error(`Upload failed with status ${xhr.status}`));
+          reject(new Error(`Failed to upload "${file.name}": status ${xhr.status}`));
         }
       });
 
-      xhr.addEventListener("error", () => reject(new Error("Network error during upload")));
-      xhr.addEventListener("abort", () => reject(new Error("Upload aborted")));
+      xhr.addEventListener("error", () => reject(new Error(`Network error uploading "${file.name}"`)));
+      xhr.addEventListener("abort", () => reject(new Error(`Upload of "${file.name}" aborted`)));
     });
 
     xhr.open("POST", postUrl);
@@ -64,6 +65,9 @@ export function usePhotoUpload(galleryId?: Id<"galleries">) {
     setUploadStats({ completed: 0, total: files.length });
 
     const fileProgresses = new Map<number, { loaded: number; total: number }>();
+    files.forEach((file, index) => {
+      fileProgresses.set(index, { loaded: 0, total: file.size });
+    });
     
     const updateAggregateProgress = () => {
       let totalLoaded = 0;
@@ -79,40 +83,41 @@ export function usePhotoUpload(galleryId?: Id<"galleries">) {
       }
     };
 
-    try {
-      const queue = [...files.entries()];
-      let completedCount = 0;
+    const queue = [...files.entries()];
+    let completedCount = 0;
 
-      const worker = async () => {
-        while (queue.length > 0) {
-          const item = queue.shift();
-          if (!item) break;
-          const [index, file] = item;
-          
-          fileProgresses.set(index, { loaded: 0, total: file.size });
-          
-          await uploadFile(file, (loaded, total) => {
+    const worker = async () => {
+      while (queue.length > 0) {
+        const item = queue.shift();
+        if (!item) break;
+        const [index, file] = item;
+        
+        fileProgresses.set(index, { loaded: 0, total: file.size });
+        
+        const { error: fileError } = await to(
+          uploadFile(file, (loaded, total) => {
             fileProgresses.set(index, { loaded, total });
             updateAggregateProgress();
-          });
+          }),
+          { duration: Infinity }
+        );
 
-          completedCount++;
-          setUploadStats(s => ({ ...s, completed: completedCount }));
+        if (fileError) {
+          console.error(`Failed to upload ${file.name}:`, fileError);
         }
-      };
 
-      const workers = Array.from({ length: Math.min(CONCURRENCY_LIMIT, files.length) }, worker);
-      await Promise.all(workers);
+        completedCount++;
+        setUploadStats(s => ({ ...s, completed: completedCount }));
+      }
+    };
 
-    } catch (error) {
-      console.error("Upload failed:", error);
-      alert("Failed to upload some photos.");
-    } finally {
-      setIsUploading(false);
-      setProgress(0);
-      setUploadStats({ completed: 0, total: 0 });
-      if (fileInputRef.current) fileInputRef.current.value = "";
-    }
+    const workers = Array.from({ length: Math.min(CONCURRENCY_LIMIT, files.length) }, worker);
+    await Promise.all(workers);
+
+    setIsUploading(false);
+    setProgress(0);
+    setUploadStats({ completed: 0, total: 0 });
+    if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
   return {

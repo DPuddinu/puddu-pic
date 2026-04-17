@@ -1,6 +1,22 @@
-import { mutation, query } from "./_generated/server";
+import { mutation, query, action } from "./_generated/server";
 import { v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
+
+export const countAllPhotosByGallery = query({
+  args: {},
+  handler: async (ctx) => {
+    const galleries = await ctx.db.query("galleries").collect();
+    const result: Record<string, number> = {};
+    for (const g of galleries) {
+      const photos = await ctx.db
+        .query("photos")
+        .withIndex("by_gallery", (q) => q.eq("galleryId", g._id))
+        .collect();
+      result[g.slug] = photos.length;
+    }
+    return result;
+  },
+});
 
 export const getStorageUsage = query({
   args: {},
@@ -15,6 +31,16 @@ export const getStorageUsage = query({
       // Convex free tier is 1GB, Pro is 100GB+
       limit: 1024 * 1024 * 1024, // 1GB in bytes
     };
+  },
+});
+
+export const listAllStorage = action({
+  args: {},
+  handler: async (ctx) => {
+    // There is no ctx.storage.list() in actions, but we can try to find another way.
+    // Actually, Convex doesn't provide a way to list all storage files from code.
+    // You have to use the dashboard or the CLI.
+    return "Cannot list storage from code";
   },
 });
 
@@ -116,6 +142,13 @@ export const deletePhoto = mutation({
       // Delete the photo document
       await ctx.db.delete(args.photoId);
     }
+  },
+});
+
+export const getAllPhotos = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db.query("photos").collect();
   },
 });
 

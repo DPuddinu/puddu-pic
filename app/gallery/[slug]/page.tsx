@@ -1,3 +1,15 @@
-import { GalleryPage } from "@/app/page";
+import { GalleryView } from '@/components/gallery-view';
+import { Suspense } from 'react';
 
-export default GalleryPage;
+export default async function GalleryPage({
+  params,
+}: Readonly<{
+  params: Promise<{ slug: string }>;
+}>) {
+  const { slug } = await params;
+  return (
+    <Suspense>
+      <GalleryView gallerySlug={slug} />
+    </Suspense>
+  );
+}

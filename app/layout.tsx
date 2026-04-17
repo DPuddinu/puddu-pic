@@ -1,49 +1,46 @@
-import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
-import { Navbar } from "@/components/navbar";
-import { ConvexClientProvider } from "@/app/ConvexClientProvider";
-import { AdminInitializer } from "@/lib/admin-initializer";
-import "./globals.css";
+import type { Metadata } from 'next';
+import { Geist, Geist_Mono } from 'next/font/google';
+import { Navbar } from '@/components/navbar';
+import { ConvexClientProvider } from '@/app/ConvexClientProvider';
+import { AdminInitializer } from '@/lib/admin-initializer';
+import './globals.css';
 
 const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
+  variable: '--font-geist-sans',
+  subsets: ['latin']
 });
 
 const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
+  variable: '--font-geist-mono',
+  subsets: ['latin']
 });
 
 export const metadata: Metadata = {
-  title: "PudduPic",
-  description: "Share your best pictures with your clients",
+  title: 'PudduPics',
+  description: 'Share your best pictures with your clients'
 };
 
-import { ThemeProvider } from "@/components/theme-provider";
+import { ThemeProvider } from '@/components/theme-provider';
+import { Toaster } from '@/components/ui/sonner';
 
 export default function RootLayout({
-  children,
+  children
 }: Readonly<{
   children: React.ReactNode;
 }>) {
   return (
     <html
-      lang="en"
+      lang='en'
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
       suppressHydrationWarning
     >
-      <body className="min-h-full flex flex-col">
-        <ThemeProvider
-          attribute="class"
-          defaultTheme="system"
-          enableSystem
-          disableTransitionOnChange
-        >
+      <body className='min-h-full flex flex-col'>
+        <ThemeProvider attribute='class' defaultTheme='system' enableSystem disableTransitionOnChange>
           <ConvexClientProvider>
             <AdminInitializer />
             <Navbar />
             {children}
+            <Toaster position='top-right' closeButton />
           </ConvexClientProvider>
         </ThemeProvider>
       </body>

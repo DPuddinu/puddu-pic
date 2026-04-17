@@ -2,10 +2,7 @@
 
 import { SignJWT } from 'jose';
 import { cookies } from 'next/headers';
-
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.JWT_SECRET || 'fallback-secret-key'
-);
+import { JWT_SECRET } from '@/lib/auth';
 
 export async function adminLogin(formData: FormData) {
   const username = formData.get('username');
