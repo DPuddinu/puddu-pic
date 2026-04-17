@@ -26,7 +26,7 @@ export function StarRating({
   className,
   size = "md" 
 }: StarRatingProps) {
-  const iconSize = size === "sm" ? "h-4 w-4" : size === "lg" ? "h-8 w-8" : "h-6 w-6";
+  const iconSize = size === 'sm' ? 'size-4' : size === 'lg' ? 'size-8' : 'size-6';
   const roundedRating = Math.round(rating);
 
   return (

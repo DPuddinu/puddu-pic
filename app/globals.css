@@ -2,6 +2,13 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
+html:has(.photo-modal-open),
+html:has(.photo-modal-open) body {
+  overflow: hidden !important;
+  height: 100dvh !important;
+  overscroll-behavior: none;
+}
+
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
@@ -126,5 +133,15 @@
   }
   html {
     /* @apply font-sans; */
+  }
+}
+
+@layer utilities {
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
   }
 }

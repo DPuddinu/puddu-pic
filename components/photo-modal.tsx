@@ -2,7 +2,7 @@
 
 import { X, ChevronLeft, ChevronRight } from 'lucide-react';
 import Image from 'next/image';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef, useCallback } from 'react';
 import { StarRating } from './star-rating';
 import { useMutation } from 'convex/react';
 import { api } from '@/convex/_generated/api';
@@ -37,28 +37,87 @@ interface PhotoModalProps {
 
 export function PhotoModal({ photos, initialIndex, onClose }: PhotoModalProps) {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  
   const ratePhoto = useMutation(api.photos.ratePhoto);
   const updateColor = useMutation(api.photos.updateColor);
   const fingerprint = usePhotoStore((state) => state.fingerprint);
 
-  // Note: Avoiding useEffect for state updates, using it only for key listeners
-  useEffect(() => {
-    globalThis.addEventListener('keydown', handleKeyDown);
-    return () => globalThis.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  const scrollToIndex = useCallback((index: number, behavior: ScrollBehavior = 'smooth') => {
+    if (!scrollRef.current) return;
+    scrollRef.current.scrollTo({
+      left: index * scrollRef.current.clientWidth,
+      behavior,
+    });
+  }, []);
 
-  const handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') onClose();
-    if (e.key === 'ArrowLeft') handlePrev();
-    if (e.key === 'ArrowRight') handleNext();
+  // Set up resize and key listeners
+  useEffect(() => {
+    const handleResize = () => {
+      if (scrollRef.current) {
+        scrollRef.current.scrollTo({
+          left: currentIndex * scrollRef.current.clientWidth,
+          behavior: 'instant',
+        });
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      if (e.key === 'ArrowLeft') handlePrev();
+      if (e.key === 'ArrowRight') handleNext();
+    };
+
+    globalThis.addEventListener('resize', handleResize);
+    globalThis.addEventListener('keydown', handleKeyDown);
+    
+    return () => {
+      globalThis.removeEventListener('resize', handleResize);
+      globalThis.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [currentIndex, onClose]);
+
+  // Initial scroll
+  useEffect(() => {
+    scrollToIndex(initialIndex, 'instant');
+  }, [initialIndex, scrollToIndex]);
+
+  const handleScroll = () => {
+    if (!scrollRef.current) return;
+    const { scrollLeft, clientWidth } = scrollRef.current;
+    if (clientWidth === 0) return;
+    const newIndex = Math.round(scrollLeft / clientWidth);
+    if (newIndex !== currentIndex && newIndex >= 0 && newIndex < photos.length) {
+      setCurrentIndex(newIndex);
+    }
   };
+
   const handlePrev = () => {
-    setCurrentIndex((prev) => (prev === 0 ? photos.length - 1 : prev - 1));
+    if (!scrollRef.current) return;
+    const width = scrollRef.current.clientWidth;
+    const isAtStart = scrollRef.current.scrollLeft <= 5;
+    
+    if (isAtStart) {
+      scrollRef.current.scrollTo({ left: scrollRef.current.scrollWidth, behavior: 'smooth' });
+    } else {
+      scrollRef.current.scrollBy({ left: -width, behavior: 'smooth' });
+    }
   };
 
   const handleNext = () => {
-    setCurrentIndex((prev) => (prev === photos.length - 1 ? 0 : prev + 1));
+    if (!scrollRef.current) return;
+    const width = scrollRef.current.clientWidth;
+    const maxScroll = scrollRef.current.scrollWidth - width;
+    const isAtEnd = scrollRef.current.scrollLeft >= maxScroll - 5;
+
+    if (isAtEnd) {
+      scrollRef.current.scrollTo({ left: 0, behavior: 'smooth' });
+    } else {
+      scrollRef.current.scrollBy({ left: width, behavior: 'smooth' });
+    }
   };
+
+  const currentPhoto = photos[currentIndex];
 
   const handleRate = async (newRating: number) => {
     if (!fingerprint || !currentPhoto) return;
@@ -77,63 +136,67 @@ export function PhotoModal({ photos, initialIndex, onClose }: PhotoModalProps) {
     });
   };
 
-  const currentPhoto = photos[currentIndex];
-
   if (!currentPhoto) return null;
 
   return (
-    <div className='fixed inset-0 z-100 flex items-center justify-center bg-black/90 backdrop-blur-sm animate-in fade-in duration-200'>
+    <div className='fixed inset-0 z-100 flex items-center justify-center bg-black/95 backdrop-blur-sm animate-in fade-in duration-200 photo-modal-open group/modal'>
       <button
         onClick={onClose}
-        className='absolute top-4 right-4 z-110 p-2 rounded-full bg-white/10 text-white hover:bg-white/20 transition-colors'
+        className='absolute top-6 right-6 z-110 p-2.5 rounded-full bg-black/20 hover:bg-black/40 text-white backdrop-blur-md active:scale-90 border border-white/10'
       >
-        <X className='h-6 w-6' />
+        <X className='size-6' />
       </button>
 
-      <div className='relative w-full h-full flex items-center justify-center p-4 md:p-12'>
+      <div className='relative size-full flex items-center justify-center overflow-hidden'>
         <button
           onClick={handlePrev}
-          className='absolute left-4 z-110 p-3 rounded-full bg-white/10 text-white hover:bg-white/20 transition-colors hidden md:block'
+          className='absolute left-4 md:left-6 z-110 p-3 md:p-4 rounded-full bg-black/20 hover:bg-black/40 text-white backdrop-blur-md active:scale-90 border border-white/10 flex items-center justify-center opacity-0 group-hover/modal:opacity-100 transition-all cursor-pointer'
         >
-          <ChevronLeft className='h-8 w-8' />
+          <ChevronLeft className='size-6 md:size-8' />
         </button>
 
-        <div className='relative w-full h-full max-w-5xl flex flex-col items-center justify-center gap-4'>
-          <div className='relative w-full flex-1 min-h-0'>
-            <Image
-              src={currentPhoto.imageUrl}
-              alt='Full resolution'
-              fill
-              priority
-              className='object-contain'
-              sizes='100vw'
-            />
-          </div>
-
-          <div className='flex flex-col items-center gap-3 p-4 bg-black/50 rounded-2xl border border-white/10 backdrop-blur-md'>
-            <div className='text-center space-y-1'>
-              {currentPhoto.caption && (
-                <h3 className='text-white font-medium text-lg'>{currentPhoto.caption}</h3>
-              )}
-              {currentPhoto.filename && (
-                <p className='text-white/40 text-[10px]'>{currentPhoto.filename}</p>
-              )}
+        <div 
+          ref={scrollRef}
+          onScroll={handleScroll}
+          role='region'
+          aria-label='Photo carousel'
+          className='flex size-full overflow-x-auto snap-x snap-mandatory no-scrollbar select-none scroll-smooth'
+        >
+          {photos.map((photo, index) => (
+            <div 
+              key={photo.id} 
+              className='relative shrink-0 size-full snap-start flex items-center justify-center p-4'
+            >
+              <Image
+                src={photo.imageUrl}
+                alt={photo.caption || 'Full resolution'}
+                fill
+                priority={index === initialIndex}
+                unoptimized
+                className='object-contain pointer-events-none'
+                draggable={false}
+              />
             </div>
-            <div className='flex flex-col items-center gap-2'>
+          ))}
+        </div>
+
+        <div className='absolute bottom-4 md:bottom-10 left-1/2 -translate-x-1/2 w-full max-w-sm px-4 z-110'>
+          <div className='flex flex-col items-center gap-2.5 p-4 bg-black/40 hover:bg-black/50 rounded-3xl border border-white/10 backdrop-blur-xl transition-all shadow-2xl'>
+            <div className='flex items-center justify-between gap-3 w-full'>
               <StarRating
                 rating={currentPhoto.userRating || currentPhoto.avgRating}
                 onRate={handleRate}
                 interactive={!!fingerprint}
-                size='lg'
+                size='sm'
               />
-              <div className='flex gap-2 mt-1'>
+              <div className='flex gap-3'>
                 {SELECTION_COLORS.map((c) => (
                   <button
                     key={c.name}
                     type='button'
                     onClick={() => handleColorSelect(c.name)}
                     className={cn(
-                      'h-4 w-4 rounded-full transition-all hover:scale-125',
+                      'size-3 rounded-full transition-all hover:scale-125 active:scale-95',
                       c.class,
                       currentPhoto.color === c.name ? 'ring-2 ring-offset-2 ring-white scale-110' : 'opacity-40 hover:opacity-100'
                     )}
@@ -142,28 +205,17 @@ export function PhotoModal({ photos, initialIndex, onClose }: PhotoModalProps) {
                 ))}
               </div>
             </div>
-            <p className='text-white/60 text-sm'>
-              Photo {currentIndex + 1} of {photos.length}
-            </p>
+            
+            
           </div>
         </div>
 
         <button
           onClick={handleNext}
-          className='absolute right-4 z-110 p-3 rounded-full bg-white/10 text-white hover:bg-white/20 transition-colors hidden md:block'
+          className='absolute right-4 md:right-6 z-110 p-3 md:p-4 rounded-full bg-black/20 hover:bg-black/40 text-white backdrop-blur-md active:scale-90 border border-white/10 flex items-center justify-center opacity-0 group-hover/modal:opacity-100 transition-all cursor-pointer'
         >
-          <ChevronRight className='h-8 w-8' />
+          <ChevronRight className='size-6 md:size-8' />
         </button>
-      </div>
-
-      {/* Swipe hints for mobile */}
-      <div className='absolute bottom-10 left-0 right-0 flex justify-center gap-2 md:hidden'>
-        {photos.map((photo, i) => (
-          <div
-            key={photo.id}
-            className={`h-1.5 rounded-full transition-all ${i === currentIndex ? 'w-6 bg-white' : 'w-1.5 bg-white/30'}`}
-          />
-        ))}
       </div>
     </div>
   );

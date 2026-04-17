@@ -41,7 +41,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
           className='absolute right-2 top-2 z-10 rounded-full bg-destructive/90 p-1.5 text-destructive-foreground transition-opacity '
           title='Delete photo'
         >
-          <Trash2 className='h-4 w-4' />
+          <Trash2 className='size-4' />
         </button>
       )}
       <button
@@ -98,7 +98,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
                 type='button'
                 onClick={() => handleColorSelect(c.name, color)}
                 className={cn(
-                  'h-3 w-3 rounded-full transition-all hover:scale-125',
+                  'size-3 rounded-full transition-all hover:scale-125',
                   c.class,
                   color === c.name ? 'ring-2 ring-offset-2 ring-primary scale-110' : 'opacity-40 hover:opacity-100'
                 )}
@@ -128,7 +128,7 @@ export function PhotoCardSkeleton() {
           </div>
           <div className='flex gap-1'>
             {[1, 2, 3, 4, 5].map((i) => (
-              <div key={i} className='h-3 w-3 animate-pulse rounded-full bg-muted' />
+              <div key={i} className='size-3 animate-pulse rounded-full bg-muted' />
             ))}
           </div>
         </div>

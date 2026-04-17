@@ -86,7 +86,11 @@ export const ratePhoto = mutation({
       .unique();
 
     if (existing) {
-      await ctx.db.patch(existing._id, { rating: args.rating });
+      if (existing.rating === args.rating) {
+        await ctx.db.delete(existing._id);
+      } else {
+        await ctx.db.patch(existing._id, { rating: args.rating });
+      }
     } else {
       await ctx.db.insert("ratings", {
         photoId: args.photoId,
@@ -102,7 +106,9 @@ export const ratePhoto = mutation({
       .collect();
 
     const totalRatings = allRatings.length;
-    const avgRating = allRatings.reduce((acc, r) => acc + r.rating, 0) / totalRatings;
+    const avgRating = totalRatings > 0 
+      ? allRatings.reduce((acc, r) => acc + r.rating, 0) / totalRatings
+      : 0;
 
     await ctx.db.patch(args.photoId, {
       avgRating,
