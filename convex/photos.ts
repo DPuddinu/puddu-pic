@@ -162,25 +162,26 @@ export const listPaginated = query({
     color: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    let query = ctx.db.query("photos");
-
-    if (args.color) {
-      if (args.sortOrder === "rating-high") {
-        query = query.withIndex("by_gallery_color_avgRating", (q) => q.eq("galleryId", args.galleryId).eq("color", args.color)).order("desc");
-      } else if (args.sortOrder === "rating-low") {
-        query = query.withIndex("by_gallery_color_avgRating", (q) => q.eq("galleryId", args.galleryId).eq("color", args.color)).order("asc");
-      } else {
-        query = query.withIndex("by_gallery_color_createdAt", (q) => q.eq("galleryId", args.galleryId).eq("color", args.color)).order("desc");
+    const photoQuery = (() => {
+      if (args.color) {
+        if (args.sortOrder === "rating-high") {
+          return ctx.db.query("photos").withIndex("by_gallery_color_avgRating", (q) => q.eq("galleryId", args.galleryId).eq("color", args.color)).order("desc");
+        }
+        if (args.sortOrder === "rating-low") {
+          return ctx.db.query("photos").withIndex("by_gallery_color_avgRating", (q) => q.eq("galleryId", args.galleryId).eq("color", args.color)).order("asc");
+        }
+        return ctx.db.query("photos").withIndex("by_gallery_color_createdAt", (q) => q.eq("galleryId", args.galleryId).eq("color", args.color)).order("desc");
       }
-    } else if (args.sortOrder === "rating-high") {
-      query = query.withIndex("by_gallery_avgRating", (q) => q.eq("galleryId", args.galleryId)).order("desc");
-    } else if (args.sortOrder === "rating-low") {
-      query = query.withIndex("by_gallery_avgRating", (q) => q.eq("galleryId", args.galleryId)).order("asc");
-    } else {
-      query = query.withIndex("by_gallery_createdAt", (q) => q.eq("galleryId", args.galleryId)).order("desc");
-    }
+      if (args.sortOrder === "rating-high") {
+        return ctx.db.query("photos").withIndex("by_gallery_avgRating", (q) => q.eq("galleryId", args.galleryId)).order("desc");
+      }
+      if (args.sortOrder === "rating-low") {
+        return ctx.db.query("photos").withIndex("by_gallery_avgRating", (q) => q.eq("galleryId", args.galleryId)).order("asc");
+      }
+      return ctx.db.query("photos").withIndex("by_gallery_createdAt", (q) => q.eq("galleryId", args.galleryId)).order("desc");
+    })();
 
-    const photos = await query
+    const photos = await photoQuery
       .filter((q) => 
         args.minRating ? q.gte(q.field("avgRating"), args.minRating) : true
       )
@@ -191,11 +192,12 @@ export const listPaginated = query({
       page: await Promise.all(
         photos.page.map(async (photo) => {
           let userRating = 0;
-          if (args.clientFingerprint) {
+          const fingerprint = args.clientFingerprint;
+          if (fingerprint) {
             const rating = await ctx.db
               .query("ratings")
               .withIndex("by_photo_and_fingerprint", (q) =>
-                q.eq("photoId", photo._id).eq("clientFingerprint", args.clientFingerprint)
+                q.eq("photoId", photo._id).eq("clientFingerprint", fingerprint)
               )
               .unique();
             userRating = rating?.rating ?? 0;

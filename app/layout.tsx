@@ -22,6 +22,7 @@ export const metadata: Metadata = {
 
 import { ThemeProvider } from '@/components/theme-provider';
 import { Toaster } from '@/components/ui/sonner';
+import { Suspense } from 'react';
 
 export default function RootLayout({
   children
@@ -38,7 +39,9 @@ export default function RootLayout({
         <ThemeProvider attribute='class' defaultTheme='system' enableSystem disableTransitionOnChange>
           <ConvexClientProvider>
             <AdminInitializer />
-            <Navbar />
+            <Suspense>
+              <Navbar />
+            </Suspense>
             {children}
             <Toaster position='top-right' closeButton />
           </ConvexClientProvider>
