@@ -1,7 +1,5 @@
 import { isAdmin } from '@/lib/auth';
 
-export const runtime = 'edge';
-
 import { redirect } from 'next/navigation';
 import { LoginForm } from '@/components/login-form';
 
@@ -17,9 +15,7 @@ export default async function AdminLoginPage() {
       <div className='w-full max-w-md space-y-8 rounded-2xl border bg-card p-8 shadow-sm'>
         <div className='text-center'>
           <h1 className='text-2xl font-bold tracking-tight'>Admin Login</h1>
-          <p className='mt-2 text-sm text-muted-foreground'>
-            Enter your credentials to access admin features
-          </p>
+          <p className='mt-2 text-sm text-muted-foreground'>Enter your credentials to access admin features</p>
         </div>
 
         <LoginForm />

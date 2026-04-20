@@ -1,7 +1,5 @@
 import type { Metadata } from 'next';
 
-export const runtime = 'edge';
-
 import { Geist, Geist_Mono } from 'next/font/google';
 import { Navbar } from '@/components/navbar';
 import { ConvexClientProvider } from '@/app/ConvexClientProvider';
