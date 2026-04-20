@@ -39,8 +39,9 @@ export const list = query({
         .collect();
       
       let previewUrl = null;
-      if (photos.length > 0) {
-        previewUrl = await ctx.storage.getUrl(photos[0].storageId);
+      const firstPhoto = photos[0];
+      if (firstPhoto?.storageId) {
+        previewUrl = await ctx.storage.getUrl(firstPhoto.storageId);
       }
 
       return {
@@ -79,7 +80,9 @@ export const remove = mutation({
     
     for (const photo of photos) {
       // Delete storage and ratings for each photo
-      await ctx.storage.delete(photo.storageId);
+      if (photo.storageId) {
+        await ctx.storage.delete(photo.storageId);
+      }
       const ratings = await ctx.db
         .query("ratings")
         .withIndex("by_photo", (q) => q.eq("photoId", photo._id))

@@ -215,7 +215,7 @@ export const listPaginated = query({
 
           const url = photo.r2Key 
             ? `${process.env.R2_PUBLIC_URL}/${photo.r2Key}`
-            : await ctx.storage.getUrl(photo.storageId!);
+            : photo.storageId ? await ctx.storage.getUrl(photo.storageId) : null;
 
           return {
             ...photo,
