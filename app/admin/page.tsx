@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 import { LoginForm } from '@/components/login-form';
 import { Suspense } from 'react';
 
-export default async function AdminLoginPage() {
+export default function AdminLoginPage() {
   return (
     <Suspense>
       <AdminLoginContent />

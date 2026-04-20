@@ -33,27 +33,25 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <ViewTransitions>
-      <html
-        lang='en'
-        className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
-        suppressHydrationWarning
-      >
-        <body className='min-h-full flex flex-col'>
-          <ThemeProvider attribute='class' defaultTheme='system' enableSystem disableTransitionOnChange>
-            <ConvexClientProvider>
-              <AdminInitializer />
-              <Suspense>
+    <html
+      lang='en'
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      suppressHydrationWarning
+    >
+      <body className='min-h-full flex flex-col'>
+        <ThemeProvider attribute='class' defaultTheme='system' enableSystem disableTransitionOnChange>
+          <ConvexClientProvider>
+            <Suspense>
+              <ViewTransitions>
+                <AdminInitializer />
                 <Navbar />
-              </Suspense>
-              <Suspense>
                 {children}
-              </Suspense>
-              <Toaster position='top-right' closeButton />
-            </ConvexClientProvider>
-          </ThemeProvider>
-        </body>
-      </html>
-    </ViewTransitions>
+                <Toaster position='top-right' closeButton />
+              </ViewTransitions>
+            </Suspense>
+          </ConvexClientProvider>
+        </ThemeProvider>
+      </body>
+    </html>
   );
 }
