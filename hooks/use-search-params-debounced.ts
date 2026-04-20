@@ -1,17 +1,24 @@
 'use client';
 
 import { useSearchParams, useRouter, usePathname } from 'next/navigation';
-import { useEffect, useState, useCallback } from 'react';
-import { useDebouncedCallback, useDebouncedValue } from '@mantine/hooks';
+import { useCallback, useState } from 'react';
+import { useDebouncedCallback } from '@mantine/hooks';
 
-export function useSearchParamsDebounced(key: string, delay: number = 300) {
+export function useSearchParamsDebounced(key: string, delay: number = 200) {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
   
-  const initialValue = searchParams.get(key) || '';
+  const urlValue = searchParams.get(key) || '';
+  const [value, setValue] = useState(urlValue);
+  const [prevUrlValue, setPrevUrlValue] = useState(urlValue);
 
-  const setSearchValue = useDebouncedCallback((newValue: string) => {
+  if (urlValue !== prevUrlValue) {
+    setPrevUrlValue(urlValue);
+    setValue(urlValue);
+  }
+
+  const debouncedSetURL = useDebouncedCallback((newValue: string) => {
     const params = new URLSearchParams(searchParams.toString());
     if (newValue) {
       params.set(key, newValue);
@@ -22,5 +29,10 @@ export function useSearchParamsDebounced(key: string, delay: number = 300) {
     router.replace(`${pathname}?${params.toString()}`, { scroll: false });
   }, delay);
 
-  return [initialValue, setSearchValue] as const;
+  const onChange = useCallback((newValue: string) => {
+    setValue(newValue);
+    debouncedSetURL(newValue);
+  }, [debouncedSetURL]);
+
+  return [value, onChange] as const;
 }

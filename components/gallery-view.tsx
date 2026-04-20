@@ -5,7 +5,7 @@ import { api } from '@/convex/_generated/api';
 import { PhotoCard, PhotoCardSkeleton } from '@/components/photo-card';
 import { usePhotoStore } from '@/lib/store';
 import { useIntersection } from '@mantine/hooks';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useDeferredValue } from 'react';
 import { PhotoModal } from '@/components/photo-modal';
 import { SortPopover, type SortOrder } from '@/components/sort-popover';
 import { FilterSheet, type FilterState } from '@/components/filter-sheet';
@@ -38,7 +38,8 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
 
   // Sync state with URL
   const sortOrder = (searchParams.get('sort') as SortOrder) || 'newest';
-  const searchTerm = searchParams.get('fileName') || undefined;
+  const searchTerm = searchParams.get('fileName') || '';
+  const deferredSearchTerm = useDeferredValue(searchTerm);
   const filters: FilterState = useMemo(
     () => ({
       minRating: searchParams.get('rating') ? Number.parseInt(searchParams.get('rating')!, 10) : null,
@@ -120,7 +121,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
           sortOrder,
           minRating: filters.minRating ?? undefined,
           color: filters.color ?? undefined,
-          searchTerm
+          searchTerm: searchTerm || undefined
         }
       : 'skip',
     { initialNumItems: ITEMS_PER_PAGE }
@@ -133,7 +134,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
   }, [entry?.isIntersecting, status, loadMore]);
 
   const photos = useMemo(() => {
-    return convexPhotos.map((p) => ({
+    const mapped = convexPhotos.map((p) => ({
       id: p._id,
       imageUrl: p.url ?? '',
       avgRating: p.avgRating,
@@ -143,7 +144,15 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
       caption: p.caption,
       filename: p.filename
     }));
-  }, [convexPhotos]);
+
+    if (!deferredSearchTerm) return mapped;
+
+    const lowerSearch = deferredSearchTerm.toLowerCase();
+    return mapped.filter(p => 
+      p.filename?.toLowerCase().includes(lowerSearch) ||
+      p.caption?.toLowerCase().includes(lowerSearch)
+    );
+  }, [convexPhotos, deferredSearchTerm]);
 
   const isGalleryLoading = gallerySlug && gallery === undefined;
   const isPhotosLoading = status === 'LoadingFirstPage';
@@ -224,7 +233,9 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
               </div>
             ) : photos.length === 0 ? (
               <div className='flex flex-col items-center justify-center py-20 text-center'>
-                <p className='text-muted-foreground'>This gallery is empty</p>
+                <p className='text-muted-foreground'>
+                  {searchTerm ? 'No photos match your search' : 'This gallery is empty'}
+                </p>
               </div>
             ) : (
               <>

@@ -1,7 +1,8 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
-import { Camera, Search, LogOut } from 'lucide-react';
+import { Camera, Search, LogOut, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { usePhotoStore } from '@/lib/store';
 import { adminLogout } from '@/app/admin/actions';
@@ -11,6 +12,30 @@ import { useSearchParamsDebounced } from '@/hooks/use-search-params-debounced';
 import { UploadButton } from './upload-button';
 import { ThemeToggle } from './theme-toggle';
 
+function SearchInput({
+  value,
+  onChange,
+  className
+}: Readonly<{
+  value: string;
+  onChange: (val: string) => void;
+  className?: string;
+}>) {
+  return (
+    <div className={`relative w-full ${className}`}>
+      <Search className='absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground' />
+      <input
+        suppressHydrationWarning
+        type='search'
+        placeholder='Search photos...'
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className='w-full rounded-md border border-input bg-background px-9 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
+      />
+    </div>
+  );
+}
+
 export function Navbar() {
   
   const { isAdmin, setIsAdmin } = usePhotoStore();
@@ -18,6 +43,15 @@ export function Navbar() {
   const pathname = usePathname();
   const [searchValue, setSearchValue] = useSearchParamsDebounced('fileName');
   const isGalleryPage = pathname.startsWith('/gallery/');
+  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
+  const [prevIsGalleryPage, setPrevIsGalleryPage] = useState(isGalleryPage);
+
+  if (isGalleryPage !== prevIsGalleryPage) {
+    setPrevIsGalleryPage(isGalleryPage);
+    if (!isGalleryPage) {
+      setIsMobileSearchOpen(false);
+    }
+  }
 
   const handleLogout = async () => {
     await adminLogout();
@@ -47,25 +81,20 @@ export function Navbar() {
 
         {isGalleryPage && (
           <div className='flex-1 max-w-sm mx-4 hidden md:flex'>
-            <div className='relative w-full'>
-              <Search className='absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground' />
-              <input
-                suppressHydrationWarning
-                type='search'
-                placeholder='Search photos...'
-                defaultValue={searchValue}
-                onChange={(e) => setSearchValue(e.target.value)}
-                className='w-full rounded-md border border-input bg-background px-9 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
-              />
-            </div>
+            <SearchInput value={searchValue} onChange={setSearchValue} />
           </div>
         )}
 
         <div className='flex items-center gap-2'>
           <ThemeToggle />
           {isGalleryPage && (
-            <Button variant='ghost' size='icon' className='md:hidden'>
-              <Search className='h-5 w-5' />
+            <Button
+              variant='ghost'
+              size='icon'
+              className='md:hidden'
+              onClick={() => setIsMobileSearchOpen(!isMobileSearchOpen)}
+            >
+              {isMobileSearchOpen ? <X className='h-5 w-5' /> : <Search className='h-5 w-5' />}
             </Button>
           )}
           {isAdmin && (
@@ -78,6 +107,11 @@ export function Navbar() {
           )}
         </div>
       </div>
+      {isGalleryPage && isMobileSearchOpen && (
+        <div className='border-t p-4 md:hidden animate-in slide-in-from-top-2 duration-200'>
+          <SearchInput value={searchValue} onChange={setSearchValue} />
+        </div>
+      )}
     </nav>
   );
 }
