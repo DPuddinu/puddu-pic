@@ -1,12 +1,13 @@
 'use client';
 
-import { useSearchParams, useRouter, usePathname } from 'next/navigation';
+import { useSearchParams, usePathname } from 'next/navigation';
+import { useTransitionRouter } from 'next-view-transitions';
 import { useCallback, useState } from 'react';
 import { useDebouncedCallback } from '@mantine/hooks';
 
 export function useSearchParamsDebounced(key: string, delay: number = 200) {
   const searchParams = useSearchParams();
-  const router = useRouter();
+  const router = useTransitionRouter();
   const pathname = usePathname();
   
   const urlValue = searchParams.get(key) || '';

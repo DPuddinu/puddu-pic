@@ -1,11 +1,11 @@
 'use client';
 
-import Link from 'next/link';
+import { Link, useTransitionRouter } from 'next-view-transitions';
 import { Camera, Search, LogOut, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { usePhotoStore } from '@/lib/store';
 import { adminLogout } from '@/app/admin/actions';
-import { useRouter, usePathname, useSearchParams } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { useSearchParamsDebounced } from '@/hooks/use-search-params-debounced';
 
 import { UploadButton } from './upload-button';
@@ -37,7 +37,7 @@ function SearchInput({
 
 export function Navbar() {
   const { isAdmin, setIsAdmin } = usePhotoStore();
-  const router = useRouter();
+  const router = useTransitionRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const isSearchOpen = searchParams.has('fileName');

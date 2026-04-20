@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Loader2, Plus, Pencil, Trash2, Folder, Database, Check } from 'lucide-react';
-import Link from 'next/link';
+import { Link } from 'next-view-transitions';
 import { Id } from '@/convex/_generated/dataModel';
 import { to } from '@/lib/utils';
 
@@ -145,7 +145,12 @@ export function GalleriesList({ initialGalleries }: { initialGalleries?: any[] }
             </div>
           ) : (
             <div className='flex items-center justify-between'>
-              <CardTitle className='text-base truncate'>{gallery.name}</CardTitle>
+              <CardTitle
+                className='text-base truncate'
+                style={{ viewTransitionName: `gallery-name-${gallery.slug}` }}
+              >
+                {gallery.name}
+              </CardTitle>
               <div className='flex items-center gap-1  transition-opacity'>
                 <Button size='icon-xs' variant='ghost' onClick={() => { setEditingId(gallery._id); setEditingName(gallery.name); }}>
                   <Pencil className='size-4' />

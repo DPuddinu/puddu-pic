@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useTransitionRouter } from 'next-view-transitions';
 import { adminLogin } from '@/app/admin/actions';
 import { Button } from '@/components/ui/button';
 import { usePhotoStore } from '@/lib/store';
@@ -11,7 +11,7 @@ import { toast } from 'sonner';
 
 export function LoginForm() {
   const [isLoading, setIsLoading] = useState(false);
-  const router = useRouter();
+  const router = useTransitionRouter();
   const setIsAdmin = usePhotoStore((state) => state.setIsAdmin);
 
   async function handleSubmit(event: React.SubmitEvent<HTMLFormElement>) {

@@ -9,12 +9,12 @@ import { useEffect, useMemo, useState, useDeferredValue } from 'react';
 import { PhotoModal } from '@/components/photo-modal';
 import { SortPopover, type SortOrder } from '@/components/sort-popover';
 import { FilterSheet, type FilterState } from '@/components/filter-sheet';
-import { useSearchParams, useRouter, usePathname } from 'next/navigation';
+import { useSearchParams, usePathname } from 'next/navigation';
 import { Id } from '@/convex/_generated/dataModel';
 import { UploadButton } from '@/components/upload-button';
 import { Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import Link from 'next/link';
+import { Link, useTransitionRouter } from 'next-view-transitions';
 import { to } from '@/lib/utils';
 import { toast } from 'sonner';
 
@@ -26,7 +26,7 @@ interface GalleryViewProps {
 }
 
 export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
-  const router = useRouter();
+  const router = useTransitionRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
@@ -205,7 +205,12 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
           <section className='space-y-4'>
             <div className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
               <div className='flex flex-col gap-1'>
-                <h2 className='text-2xl font-bold tracking-tight'>{gallery?.name}</h2>
+                <h2
+                  className='text-2xl font-bold tracking-tight'
+                  style={{ viewTransitionName: `gallery-name-${gallerySlug}` }}
+                >
+                  {gallery?.name}
+                </h2>
                 {selectedPhotoIds.size > 0 && (
                   <p className='text-xs text-muted-foreground'>
                     {selectedPhotoIds.size} photo{selectedPhotoIds.size > 1 ? 's' : ''} selected

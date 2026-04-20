@@ -25,31 +25,35 @@ import { ThemeProvider } from '@/components/providers/theme-provider';
 import { Toaster } from '@/components/ui/sonner';
 import { Suspense } from 'react';
 
+import { ViewTransitions } from 'next-view-transitions';
+
 export default function RootLayout({
   children
 }: Readonly<{
   children: React.ReactNode;
 }>) {
   return (
-    <html
-      lang='en'
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
-      suppressHydrationWarning
-    >
-      <body className='min-h-full flex flex-col'>
-        <ThemeProvider attribute='class' defaultTheme='system' enableSystem disableTransitionOnChange>
-          <ConvexClientProvider>
-            <AdminInitializer />
-            <Suspense>
-              <Navbar />
-            </Suspense>
-            <Suspense>
-              {children}
-            </Suspense>
-            <Toaster position='top-right' closeButton />
-          </ConvexClientProvider>
-        </ThemeProvider>
-      </body>
-    </html>
+    <ViewTransitions>
+      <html
+        lang='en'
+        className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+        suppressHydrationWarning
+      >
+        <body className='min-h-full flex flex-col'>
+          <ThemeProvider attribute='class' defaultTheme='system' enableSystem disableTransitionOnChange>
+            <ConvexClientProvider>
+              <AdminInitializer />
+              <Suspense>
+                <Navbar />
+              </Suspense>
+              <Suspense>
+                {children}
+              </Suspense>
+              <Toaster position='top-right' closeButton />
+            </ConvexClientProvider>
+          </ThemeProvider>
+        </body>
+      </html>
+    </ViewTransitions>
   );
 }
