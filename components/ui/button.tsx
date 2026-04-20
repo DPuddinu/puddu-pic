@@ -48,6 +48,7 @@ const Button = React.forwardRef<
   return (
     <ButtonPrimitive
       ref={ref}
+      suppressHydrationWarning
       data-slot="button"
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}

@@ -3,14 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "bun --bun next dev",
+    "build": "bun --bun next build",
+    "start": "bun --bun next start",
     "convex:dev": "convex dev",
     "convex:deploy": "convex deploy",
-    "build": "next build",
-    "start": "next start",
     "lint": "eslint"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1032.0",
+    "@aws-sdk/s3-request-presigner": "^3.1032.0",
     "@base-ui/react": "^1.4.0",
     "@mantine/hooks": "^9.0.2",
     "class-variance-authority": "^0.7.1",

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef } from "react";
-import { useMutation } from "convex/react";
+import { useMutation, useAction } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Id } from "@/convex/_generated/dataModel";
 import { to } from "@/lib/utils";
@@ -13,7 +13,8 @@ export function usePhotoUpload(galleryId?: Id<"galleries">) {
   const [progress, setProgress] = useState(0);
   const [uploadStats, setUploadStats] = useState({ completed: 0, total: 0 });
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const generateUploadUrl = useMutation(api.photos.generateUploadUrl);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  const getR2UploadUrl = useAction(api.r2.getUploadUrl);
   const sendPhoto = useMutation(api.photos.sendPhoto);
 
   const uploadFile = async (
@@ -21,10 +22,13 @@ export function usePhotoUpload(galleryId?: Id<"galleries">) {
     onProgress: (loaded: number, total: number) => void
   ): Promise<void> => {
     if (!galleryId) throw new Error("No gallery selected");
-    const postUrl = await generateUploadUrl();
+    const { uploadUrl, key } = await getR2UploadUrl({
+      filename: file.name,
+      contentType: file.type,
+    });
 
     const xhr = new XMLHttpRequest();
-    const promise = new Promise<{ storageId: string }>((resolve, reject) => {
+    const promise = new Promise<void>((resolve, reject) => {
       xhr.upload.addEventListener("progress", (e) => {
         if (e.lengthComputable) {
           onProgress(e.loaded, e.total);
@@ -33,7 +37,7 @@ export function usePhotoUpload(galleryId?: Id<"galleries">) {
 
       xhr.addEventListener("load", () => {
         if (xhr.status >= 200 && xhr.status < 300) {
-          resolve(JSON.parse(xhr.responseText));
+          resolve();
         } else {
           reject(new Error(`Failed to upload "${file.name}": status ${xhr.status}`));
         }
@@ -43,14 +47,14 @@ export function usePhotoUpload(galleryId?: Id<"galleries">) {
       xhr.addEventListener("abort", () => reject(new Error(`Upload of "${file.name}" aborted`)));
     });
 
-    xhr.open("POST", postUrl);
+    xhr.open("PUT", uploadUrl);
     xhr.setRequestHeader("Content-Type", file.type);
     xhr.send(file);
 
-    const { storageId } = await promise;
+    await promise;
     
     await sendPhoto({ 
-      storageId: storageId as Id<"_storage">,
+      r2Key: key,
       galleryId,
       filename: file.name 
     });
@@ -118,6 +122,7 @@ export function usePhotoUpload(galleryId?: Id<"galleries">) {
     setProgress(0);
     setUploadStats({ completed: 0, total: 0 });
     if (fileInputRef.current) fileInputRef.current.value = "";
+    if (folderInputRef.current) folderInputRef.current.value = "";
   };
 
   return {
@@ -125,7 +130,9 @@ export function usePhotoUpload(galleryId?: Id<"galleries">) {
     progress,
     uploadStats,
     fileInputRef,
+    folderInputRef,
     handleUpload,
     startUpload: () => fileInputRef.current?.click(),
+    startFolderUpload: () => folderInputRef.current?.click(),
   };
 }

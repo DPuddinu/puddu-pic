@@ -34,7 +34,7 @@ export function LoginForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className='mt-8 space-y-6'>
+    <form onSubmit={handleSubmit} className='mt-8 space-y-6' suppressHydrationWarning>
       <div className='space-y-4 rounded-md'>
         <div>
           <label htmlFor='username' className='text-sm font-medium'>
@@ -47,6 +47,7 @@ export function LoginForm() {
             required
             className='mt-1'
             placeholder='Enter your username'
+            suppressHydrationWarning
           />
         </div>
         <div>
@@ -60,11 +61,12 @@ export function LoginForm() {
             required
             className='mt-1'
             placeholder='••••••••'
+            suppressHydrationWarning
           />
         </div>
       </div>
 
-      <Button type='submit' className='w-full' disabled={isLoading}>
+      <Button type='submit' className='w-full' disabled={isLoading} suppressHydrationWarning>
         {isLoading ? 'Logging in...' : 'Login'}
       </Button>
     </form>

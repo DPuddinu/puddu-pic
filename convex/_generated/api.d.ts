@@ -11,6 +11,7 @@
 import type * as galleries from "../galleries.js";
 import type * as migrations from "../migrations.js";
 import type * as photos from "../photos.js";
+import type * as r2 from "../r2.js";
 
 import type {
   ApiFromModules,
@@ -22,6 +23,7 @@ declare const fullApi: ApiFromModules<{
   galleries: typeof galleries;
   migrations: typeof migrations;
   photos: typeof photos;
+  r2: typeof r2;
 }>;
 
 /**

@@ -3,7 +3,8 @@ import { v } from "convex/values";
 
 export default defineSchema({
   photos: defineTable({
-    storageId: v.id("_storage"),
+    storageId: v.optional(v.id("_storage")),
+    r2Key: v.optional(v.string()),
     galleryId: v.optional(v.id("galleries")),
     caption: v.optional(v.string()),
     filename: v.optional(v.string()),

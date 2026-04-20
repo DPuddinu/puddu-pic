@@ -53,7 +53,8 @@ export const generateUploadUrl = mutation({
 
 export const sendPhoto = mutation({
   args: { 
-    storageId: v.id("_storage"), 
+    storageId: v.optional(v.id("_storage")),
+    r2Key: v.optional(v.string()),
     galleryId: v.id("galleries"),
     caption: v.optional(v.string()),
     filename: v.optional(v.string()),
@@ -61,6 +62,7 @@ export const sendPhoto = mutation({
   handler: async (ctx, args) => {
     await ctx.db.insert("photos", {
       storageId: args.storageId,
+      r2Key: args.r2Key,
       galleryId: args.galleryId,
       caption: args.caption,
       filename: args.filename,
@@ -130,10 +132,12 @@ export const updateColor = mutation({
 export const deletePhoto = mutation({
   args: { photoId: v.id("photos") },
   handler: async (ctx, args) => {
-    // Delete the storage file first
     const photo = await ctx.db.get(args.photoId);
     if (photo) {
-      await ctx.storage.delete(photo.storageId);
+      if (photo.storageId) {
+        await ctx.storage.delete(photo.storageId);
+      }
+      // Note: R2 deletion should be handled by an action if needed
       
       // Delete associated ratings
       const ratings = await ctx.db
@@ -209,9 +213,13 @@ export const listPaginated = query({
             userRating = rating?.rating ?? 0;
           }
 
+          const url = photo.r2Key 
+            ? `${process.env.R2_PUBLIC_URL}/${photo.r2Key}`
+            : await ctx.storage.getUrl(photo.storageId!);
+
           return {
             ...photo,
-            url: await ctx.storage.getUrl(photo.storageId),
+            url,
             avgRating: photo.avgRating ?? 0,
             userRating,
             totalRatings: photo.totalRatings ?? 0,
