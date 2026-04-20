@@ -22,14 +22,16 @@ const ITEMS_PER_PAGE = 12;
 
 interface GalleryViewProps {
   readonly gallerySlug?: string;
+  readonly initialGallery?: any;
 }
 
-export function GalleryView({ gallerySlug }: GalleryViewProps) {
+export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  const gallery = useQuery(api.galleries.getBySlug, gallerySlug ? { slug: gallerySlug } : 'skip');
+  const galleryQuery = useQuery(api.galleries.getBySlug, gallerySlug ? { slug: gallerySlug } : 'skip');
+  const gallery = galleryQuery ?? initialGallery;
 
   const [selectedPhotoIndex, setSelectedPhotoIndex] = useState<number | null>(null);
   const [selectedPhotoIds, setSelectedPhotoIds] = useState<Set<Id<'photos'>>>(new Set());

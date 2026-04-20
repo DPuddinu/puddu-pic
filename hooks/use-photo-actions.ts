@@ -22,9 +22,10 @@ export function usePhotoActions(photoId: string) {
   };
 
   const handleColorSelect = async (color: string, currentColor?: string) => {
+    const newColor = currentColor === color ? undefined : color;
     await updateColor({
       photoId: photoId as Id<"photos">,
-      color: currentColor === color ? undefined : color,
+      color: newColor,
     });
   };
 

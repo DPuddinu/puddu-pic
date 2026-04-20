@@ -2,7 +2,7 @@
 
 import { X, ChevronLeft, ChevronRight } from 'lucide-react';
 import Image from 'next/image';
-import { useEffect, useState, useRef, useCallback } from 'react';
+import { useEffect, useState, useRef, useCallback, useOptimistic } from 'react';
 import { StarRating } from './star-rating';
 import { useMutation } from 'convex/react';
 import { api } from '@/convex/_generated/api';
@@ -42,6 +42,22 @@ export function PhotoModal({ photos, initialIndex, onClose }: PhotoModalProps) {
   const ratePhoto = useMutation(api.photos.ratePhoto);
   const updateColor = useMutation(api.photos.updateColor);
   const fingerprint = usePhotoStore((state) => state.fingerprint);
+
+  const [optimisticPhotos, setOptimisticPhotos] = useOptimistic(
+    photos,
+    (state, action: { type: 'rate' | 'color'; id: string; value: any }) => {
+      return state.map((p) => {
+        if (p.id !== action.id) return p;
+        if (action.type === 'rate') {
+          return { ...p, userRating: action.value };
+        }
+        if (action.type === 'color') {
+          return { ...p, color: action.value };
+        }
+        return p;
+      });
+    }
+  );
 
   const scrollToIndex = useCallback((index: number, behavior: ScrollBehavior = 'smooth') => {
     if (!scrollRef.current) return;
@@ -87,7 +103,7 @@ export function PhotoModal({ photos, initialIndex, onClose }: PhotoModalProps) {
     const { scrollLeft, clientWidth } = scrollRef.current;
     if (clientWidth === 0) return;
     const newIndex = Math.round(scrollLeft / clientWidth);
-    if (newIndex !== currentIndex && newIndex >= 0 && newIndex < photos.length) {
+    if (newIndex !== currentIndex && newIndex >= 0 && newIndex < optimisticPhotos.length) {
       setCurrentIndex(newIndex);
     }
   };
@@ -117,10 +133,11 @@ export function PhotoModal({ photos, initialIndex, onClose }: PhotoModalProps) {
     }
   };
 
-  const currentPhoto = photos[currentIndex];
+  const currentPhoto = optimisticPhotos[currentIndex];
 
   const handleRate = async (newRating: number) => {
     if (!fingerprint || !currentPhoto) return;
+    setOptimisticPhotos({ type: 'rate', id: currentPhoto.id, value: newRating });
     await ratePhoto({
       photoId: currentPhoto.id as Id<'photos'>,
       rating: newRating,
@@ -130,9 +147,11 @@ export function PhotoModal({ photos, initialIndex, onClose }: PhotoModalProps) {
 
   const handleColorSelect = async (newColor: string) => {
     if (!currentPhoto) return;
+    const value = currentPhoto.color === newColor ? undefined : newColor;
+    setOptimisticPhotos({ type: 'color', id: currentPhoto.id, value });
     await updateColor({
       photoId: currentPhoto.id as Id<'photos'>,
-      color: currentPhoto.color === newColor ? undefined : newColor
+      color: value
     });
   };
 
@@ -162,7 +181,7 @@ export function PhotoModal({ photos, initialIndex, onClose }: PhotoModalProps) {
           aria-label='Photo carousel'
           className='flex size-full overflow-x-auto snap-x snap-mandatory no-scrollbar select-none scroll-smooth'
         >
-          {photos.map((photo, index) => (
+          {optimisticPhotos.map((photo, index) => (
             <div 
               key={photo.id} 
               className='relative shrink-0 size-full snap-start flex items-center justify-center p-4'

@@ -12,13 +12,48 @@ import Link from 'next/link';
 import { Id } from '@/convex/_generated/dataModel';
 import { to } from '@/lib/utils';
 
-export function GalleriesList() {
+export function GalleriesList({ initialGalleries }: { initialGalleries?: any[] }) {
   const { isAdmin } = usePhotoStore();
-  const galleries = useQuery(api.galleries.list);
+  const galleriesQuery = useQuery(api.galleries.list);
+  const galleries = galleriesQuery ?? initialGalleries;
   const storageUsage = useQuery(api.photos.getStorageUsage);
-  const createGallery = useMutation(api.galleries.create);
-  const deleteGallery = useMutation(api.galleries.remove);
-  const updateGalleryName = useMutation(api.galleries.updateName);
+  const createGallery = useMutation(api.galleries.create).withOptimisticUpdate((localStore, args) => {
+    const existing = localStore.getQuery(api.galleries.list);
+    if (existing) {
+      localStore.setQuery(api.galleries.list, {}, [
+        {
+          _id: 'optimistic' as Id<'galleries'>,
+          _creationTime: Date.now(),
+          createdAt: Date.now(),
+          name: args.name,
+          slug: args.name.toLowerCase().replaceAll(/\s+/g, '-'),
+          photoCount: 0,
+          previewUrl: null,
+        },
+        ...existing,
+      ]);
+    }
+  });
+  const deleteGallery = useMutation(api.galleries.remove).withOptimisticUpdate((localStore, args) => {
+    const existing = localStore.getQuery(api.galleries.list);
+    if (existing) {
+      localStore.setQuery(
+        api.galleries.list,
+        {},
+        existing.filter((g) => g._id !== args.id)
+      );
+    }
+  });
+  const updateGalleryName = useMutation(api.galleries.updateName).withOptimisticUpdate((localStore, args) => {
+    const existing = localStore.getQuery(api.galleries.list);
+    if (existing) {
+      localStore.setQuery(
+        api.galleries.list,
+        {},
+        existing.map((g) => (g._id === args.id ? { ...g, name: args.name } : g))
+      );
+    }
+  });
 
   const inputRef = useRef<HTMLInputElement>(null);
   const [editingId, setEditingId] = useState<Id<'galleries'> | null>(null);
@@ -82,7 +117,7 @@ export function GalleriesList() {
   } else {
     galleriesContent = galleries.map((gallery) => (
       <Card key={gallery._id} className='overflow-hidden group hover:border-primary transition-colors'>
-        <Link href={`/gallery/${gallery.slug}`}>
+        <Link href={`/gallery/${gallery.slug}`} prefetch={true}>
           <div className='relative aspect-video bg-muted overflow-hidden'>
             {gallery.previewUrl ? (
               <img src={gallery.previewUrl} alt={gallery.name} className='object-cover size-full group-hover:scale-105 transition-transform' />
