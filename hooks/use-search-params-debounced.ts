@@ -11,12 +11,6 @@ export function useSearchParamsDebounced(key: string, delay: number = 200) {
   
   const urlValue = searchParams.get(key) || '';
   const [value, setValue] = useState(urlValue);
-  const [prevUrlValue, setPrevUrlValue] = useState(urlValue);
-
-  if (urlValue !== prevUrlValue) {
-    setPrevUrlValue(urlValue);
-    setValue(urlValue);
-  }
 
   const debouncedSetURL = useDebouncedCallback((newValue: string) => {
     const params = new URLSearchParams(searchParams.toString());

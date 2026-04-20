@@ -1,12 +1,11 @@
 'use client';
 
-import { useState } from 'react';
 import Link from 'next/link';
 import { Camera, Search, LogOut, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { usePhotoStore } from '@/lib/store';
 import { adminLogout } from '@/app/admin/actions';
-import { useRouter, usePathname } from 'next/navigation';
+import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 import { useSearchParamsDebounced } from '@/hooks/use-search-params-debounced';
 
 import { UploadButton } from './upload-button';
@@ -37,22 +36,23 @@ function SearchInput({
 }
 
 export function Navbar() {
-  
   const { isAdmin, setIsAdmin } = usePhotoStore();
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const isSearchOpen = searchParams.has('fileName');
   const [searchValue, setSearchValue] = useSearchParamsDebounced('fileName');
   const isGalleryPage = pathname.startsWith('/gallery/');
-  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
-  const [prevIsGalleryPage, setPrevIsGalleryPage] = useState(isGalleryPage);
-
-  if (isGalleryPage !== prevIsGalleryPage) {
-    setPrevIsGalleryPage(isGalleryPage);
-    if (!isGalleryPage) {
-      setIsMobileSearchOpen(false);
+  
+  const toggleSearch = () => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (isSearchOpen) {
+      params.delete('fileName');
+    } else {
+      params.set('fileName', '');
     }
-  }
-
+    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+  };
   const handleLogout = async () => {
     await adminLogout();
     setIsAdmin(false);
@@ -64,7 +64,7 @@ export function Navbar() {
       <div suppressHydrationWarning className='container flex h-16 items-center justify-between mx-auto px-4'>
         <div className='flex items-center gap-2'>
           <Link href='/' className='flex items-center gap-2 font-bold text-xl tracking-tight'>
-            <Camera className='h-6 w-6 text-primary' />
+            <Camera className='size-6 text-primary' />
             <span>PudduPics</span>
           </Link>
           {isAdmin && (
@@ -92,22 +92,22 @@ export function Navbar() {
               variant='ghost'
               size='icon'
               className='md:hidden'
-              onClick={() => setIsMobileSearchOpen(!isMobileSearchOpen)}
+              onClick={toggleSearch}
             >
-              {isMobileSearchOpen ? <X className='h-5 w-5' /> : <Search className='h-5 w-5' />}
+              {isSearchOpen ? <X className='size-5' /> : <Search className='size-5' />}
             </Button>
           )}
           {isAdmin && (
             <>
               <UploadButton />
               <Button variant='ghost' size='icon' onClick={handleLogout} title='Logout'>
-                <LogOut className='h-5 w-5' />
+                <LogOut className='size-5' />
               </Button>
             </>
           )}
         </div>
       </div>
-      {isGalleryPage && isMobileSearchOpen && (
+      {isGalleryPage && isSearchOpen && (
         <div className='border-t p-4 md:hidden animate-in slide-in-from-top-2 duration-200'>
           <SearchInput value={searchValue} onChange={setSearchValue} />
         </div>
