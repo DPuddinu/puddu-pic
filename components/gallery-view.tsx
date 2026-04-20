@@ -38,6 +38,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
 
   // Sync state with URL
   const sortOrder = (searchParams.get('sort') as SortOrder) || 'newest';
+  const searchTerm = searchParams.get('fileName') || undefined;
   const filters: FilterState = useMemo(
     () => ({
       minRating: searchParams.get('rating') ? Number.parseInt(searchParams.get('rating')!, 10) : null,
@@ -118,7 +119,8 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
           clientFingerprint: fingerprint ?? undefined,
           sortOrder,
           minRating: filters.minRating ?? undefined,
-          color: filters.color ?? undefined
+          color: filters.color ?? undefined,
+          searchTerm
         }
       : 'skip',
     { initialNumItems: ITEMS_PER_PAGE }
@@ -143,9 +145,10 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
     }));
   }, [convexPhotos]);
 
-  const isLoading = (gallerySlug && gallery === undefined) || (gallery !== null && gallery !== undefined && status === 'LoadingFirstPage');
+  const isGalleryLoading = gallerySlug && gallery === undefined;
+  const isPhotosLoading = status === 'LoadingFirstPage';
 
-  if (!gallerySlug && !isLoading) {
+  if (!gallerySlug && !isGalleryLoading) {
     return (
       <div className='flex flex-col items-center justify-center py-20 text-center'>
         <p className='text-muted-foreground text-lg'>Select a gallery to view photos.</p>
@@ -156,7 +159,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
     );
   }
 
-  if (gallery === null && !isLoading) {
+  if (gallery === null && !isGalleryLoading) {
     return (
       <div className='flex flex-col items-center justify-center py-20 text-center'>
         <p className='text-muted-foreground text-lg'>Gallery not found.</p>
@@ -167,7 +170,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
     );
   }
 
-  if (isLoading) {
+  if (isGalleryLoading) {
     return (
       <div className='flex-1 bg-zinc-50 dark:bg-black'>
         <main className='container mx-auto py-8 px-4'>
@@ -213,7 +216,13 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
               </div>
             </div>
 
-            {photos.length === 0 ? (
+            {isPhotosLoading ? (
+              <div className='grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3'>
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <PhotoCardSkeleton key={`photos-skeleton-${i}`} />
+                ))}
+              </div>
+            ) : photos.length === 0 ? (
               <div className='flex flex-col items-center justify-center py-20 text-center'>
                 <p className='text-muted-foreground'>This gallery is empty</p>
               </div>

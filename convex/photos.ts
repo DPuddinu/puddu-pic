@@ -166,8 +166,57 @@ export const listPaginated = query({
     sortOrder: v.optional(v.string()), // newest, rating-high, rating-low
     minRating: v.optional(v.number()),
     color: v.optional(v.string()),
+    searchTerm: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    if (args.searchTerm) {
+      const photos = await ctx.db
+        .query("photos")
+        .withSearchIndex("search_photos", (q) =>
+          q.search("filename", args.searchTerm!).eq("galleryId", args.galleryId)
+        )
+        .filter((q) =>
+          q.and(
+            args.minRating ? q.gte(q.field("avgRating"), args.minRating) : true,
+            args.color ? q.eq(q.field("color"), args.color) : true
+          )
+        )
+        .paginate(args.paginationOpts);
+
+      return {
+        ...photos,
+        page: await Promise.all(
+          photos.page.map(async (photo) => {
+            let userRating = 0;
+            const fingerprint = args.clientFingerprint;
+            if (fingerprint) {
+              const rating = await ctx.db
+                .query("ratings")
+                .withIndex("by_photo_and_fingerprint", (q) =>
+                  q.eq("photoId", photo._id).eq("clientFingerprint", fingerprint)
+                )
+                .unique();
+              userRating = rating?.rating ?? 0;
+            }
+
+            const url = photo.r2Key
+              ? `${process.env.R2_PUBLIC_URL}/${photo.r2Key}`
+              : photo.storageId
+                ? await ctx.storage.getUrl(photo.storageId)
+                : null;
+
+            return {
+              ...photo,
+              url,
+              avgRating: photo.avgRating ?? 0,
+              userRating,
+              totalRatings: photo.totalRatings ?? 0,
+            };
+          })
+        ),
+      };
+    }
+
     const photoQuery = (() => {
       if (args.color) {
         if (args.sortOrder === "rating-high") {

@@ -12,11 +12,11 @@ import { UploadButton } from './upload-button';
 import { ThemeToggle } from './theme-toggle';
 
 export function Navbar() {
+  
   const { isAdmin, setIsAdmin } = usePhotoStore();
   const router = useRouter();
   const pathname = usePathname();
-  const [initialValue, setSearchValue] = useSearchParamsDebounced('fileName');
-  console.log(initialValue);
+  const [searchValue, setSearchValue] = useSearchParamsDebounced('fileName');
   const isGalleryPage = pathname.startsWith('/gallery/');
 
   const handleLogout = async () => {
@@ -53,7 +53,7 @@ export function Navbar() {
                 suppressHydrationWarning
                 type='search'
                 placeholder='Search photos...'
-                defaultValue={initialValue}
+                defaultValue={searchValue}
                 onChange={(e) => setSearchValue(e.target.value)}
                 className='w-full rounded-md border border-input bg-background px-9 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
               />

@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 
 import { Geist, Geist_Mono } from 'next/font/google';
 import { Navbar } from '@/components/navbar';
-import { ConvexClientProvider } from '@/app/ConvexClientProvider';
+import { ConvexClientProvider } from '@/components/providers/convex-provider';
 import { AdminInitializer } from '@/lib/admin-initializer';
 import './globals.css';
 
@@ -21,7 +21,7 @@ export const metadata: Metadata = {
   description: 'Share your best pictures with your clients'
 };
 
-import { ThemeProvider } from '@/components/theme-provider';
+import { ThemeProvider } from '@/components/providers/theme-provider';
 import { Toaster } from '@/components/ui/sonner';
 import { Suspense } from 'react';
 

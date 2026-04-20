@@ -20,7 +20,11 @@ export default defineSchema({
     .index("by_gallery_createdAt", ["galleryId", "createdAt"])
     .index("by_gallery_avgRating", ["galleryId", "avgRating"])
     .index("by_gallery_color_createdAt", ["galleryId", "color", "createdAt"])
-    .index("by_gallery_color_avgRating", ["galleryId", "color", "avgRating"]),
+    .index("by_gallery_color_avgRating", ["galleryId", "color", "avgRating"])
+    .searchIndex("search_photos", {
+      searchField: "filename",
+      filterFields: ["galleryId"],
+    }),
 
   galleries: defineTable({
     name: v.string(),
