@@ -43,7 +43,9 @@ export default function RootLayout({
             <Suspense>
               <Navbar />
             </Suspense>
-            {children}
+            <Suspense>
+              {children}
+            </Suspense>
             <Toaster position='top-right' closeButton />
           </ConvexClientProvider>
         </ThemeProvider>
