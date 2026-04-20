@@ -173,7 +173,7 @@ export function GalleriesList({ initialGalleries }: { initialGalleries?: any[] }
           <Card className='md:col-span-2'>
             <CardHeader>
               <CardTitle>Storage Usage</CardTitle>
-              <CardDescription>Monitor your Convex storage limits.</CardDescription>
+              <CardDescription>Monitor your Cloudflare R2 storage limits.</CardDescription>
             </CardHeader>
             <CardContent>
               <div className='flex items-center gap-4'>

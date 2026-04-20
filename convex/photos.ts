@@ -21,15 +21,11 @@ export const countAllPhotosByGallery = query({
 export const getStorageUsage = query({
   args: {},
   handler: async (ctx) => {
-    // This is a simplified way to get usage since Convex doesn't have a direct "get total storage" API
-    // but we can sum the sizes of all files if we had them.
-    // For now, we'll return a placeholder or just total count.
-    // In a real app, you'd track this in a separate table or use Convex's internal metrics if available.
     const photos = await ctx.db.query("photos").collect();
     return {
       count: photos.length,
-      // Convex free tier is 1GB, Pro is 100GB+
-      limit: 1024 * 1024 * 1024, // 1GB in bytes
+      // Cloudflare R2 free tier is 10GB
+      limit: 10 * 1024 * 1024 * 1024, // 10GB in bytes
     };
   },
 });

@@ -16,7 +16,7 @@ export function Navbar() {
   const router = useRouter();
   const pathname = usePathname();
   const [initialValue, setSearchValue] = useSearchParamsDebounced('fileName');
-
+  console.log(initialValue);
   const isGalleryPage = pathname.startsWith('/gallery/');
 
   const handleLogout = async () => {
