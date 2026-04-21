@@ -147,7 +147,6 @@ export function GalleriesList({ initialGalleries }: { initialGalleries?: any[] }
             <div className='flex items-center justify-between'>
               <CardTitle
                 className='text-base truncate'
-                style={{ viewTransitionName: `gallery-name-${gallery.slug}` }}
               >
                 {gallery.name}
               </CardTitle>

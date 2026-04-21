@@ -207,7 +207,6 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
               <div className='flex flex-col gap-1'>
                 <h2
                   className='text-2xl font-bold tracking-tight'
-                  style={{ viewTransitionName: `gallery-name-${gallerySlug}` }}
                 >
                   {gallery?.name}
                 </h2>
