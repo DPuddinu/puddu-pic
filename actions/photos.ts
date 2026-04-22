@@ -2,7 +2,7 @@
 
 import { db } from '@/db';
 import { photos, ratings } from '@/db/schema';
-import { eq, and, desc, asc } from 'drizzle-orm';
+import { eq, and } from 'drizzle-orm';
 import { revalidatePath, revalidateTag } from 'next/cache';
 import { deleteR2Object } from '@/lib/r2';
 import { getCachedPhotosPaginated } from '@/lib/data';
@@ -22,8 +22,8 @@ export async function sendPhotoAction(args: {
     totalRatings: 0,
   });
 
-  revalidateTag('galleries');
-  revalidateTag(`photos-${args.galleryId}`);
+  revalidateTag('galleries', 'max');
+  revalidateTag(`photos-${args.galleryId}`, 'max');
   revalidatePath('/galleries');
   revalidatePath('/', 'layout');
 }
@@ -75,7 +75,7 @@ export async function ratePhotoAction(args: {
     .where(eq(photos.id, args.photoId));
 
   if (photo.galleryId) {
-    revalidateTag(`photos-${photo.galleryId}`);
+    revalidateTag(`photos-${photo.galleryId}`, 'max');
   }
   
   return { avgRating, totalRatings };
@@ -90,7 +90,7 @@ export async function updatePhotoColorAction(photoId: string, color?: string) {
     .where(eq(photos.id, photoId));
 
   if (photo.galleryId) {
-    revalidateTag(`photos-${photo.galleryId}`);
+    revalidateTag(`photos-${photo.galleryId}`, 'max');
   }
 }
 
@@ -112,8 +112,8 @@ export async function deletePhotoAction(photoId: string) {
     await db.delete(photos).where(eq(photos.id, photoId));
     
     if (photo.galleryId) {
-      revalidateTag(`photos-${photo.galleryId}`);
-      revalidateTag('galleries');
+      revalidateTag(`photos-${photo.galleryId}`, 'max');
+      revalidateTag('galleries', 'max');
     }
   }
 }

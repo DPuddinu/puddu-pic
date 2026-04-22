@@ -26,7 +26,7 @@ export async function createGalleryAction(name: string) {
     slug,
   }).returning();
 
-  revalidateTag('galleries');
+  revalidateTag('galleries', 'max');
   revalidatePath('/galleries');
   return newGallery;
 }
@@ -81,7 +81,7 @@ export async function updateGalleryNameAction(id: string, name: string) {
     .set({ name })
     .where(eq(galleries.id, id));
   
-  revalidateTag('galleries');
+  revalidateTag('galleries', 'max');
   revalidatePath('/galleries');
   revalidatePath(`/gallery/${id}`);
 }
@@ -90,6 +90,6 @@ export async function deleteGalleryAction(id: string) {
   // Photos and ratings will be deleted via cascade in schema
   await db.delete(galleries).where(eq(galleries.id, id));
   
-  revalidateTag('galleries');
+  revalidateTag('galleries', 'max');
   revalidatePath('/galleries');
 }

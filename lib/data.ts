@@ -7,7 +7,7 @@ import { eq, and, gte, desc, asc, or, like } from "drizzle-orm";
 export async function getCachedGalleryBySlug(slug: string) {
   "use cache";
   cacheTag(`gallery-${slug}`, "galleries");
-  cacheLife("minutes");
+  cacheLife("max");
 
   return await getGalleryBySlugAction(slug);
 }
@@ -15,7 +15,7 @@ export async function getCachedGalleryBySlug(slug: string) {
 export async function getCachedGalleries() {
   "use cache";
   cacheTag("galleries");
-  cacheLife("minutes");
+  cacheLife("max");
 
   return await listGalleriesAction();
 }
@@ -23,7 +23,7 @@ export async function getCachedGalleries() {
 export async function getCachedStorageUsage() {
   "use cache";
   cacheTag("photos", "galleries");
-  cacheLife("minutes");
+  cacheLife("max");
 
   const allPhotos = await db.select().from(photos);
   return {
@@ -45,7 +45,7 @@ export async function getCachedPhotosPaginated(args: {
 }) {
   "use cache";
   cacheTag(`photos-${args.galleryId}`, `photos-${args.galleryId}-${args.sortOrder}-${args.minRating}-${args.color}-${args.searchTerm}`);
-  cacheLife("minutes");
+  cacheLife("max");
 
   const { galleryId, clientFingerprint, limit, offset, sortOrder, minRating, color, searchTerm } = args;
 
