@@ -1,13 +1,15 @@
-import { fetchQuery } from "convex/nextjs";
-import { api } from "@/convex/_generated/api";
 import { cacheLife, cacheTag } from "next/cache";
+import { getGalleryBySlugAction, listGalleriesAction } from "@/actions/galleries";
+import { db } from "@/db";
+import { photos, ratings } from "@/db/schema";
+import { eq, and, gte, desc, asc, or, like } from "drizzle-orm";
 
 export async function getCachedGalleryBySlug(slug: string) {
   "use cache";
-  cacheTag(`gallery-${slug}`);
+  cacheTag(`gallery-${slug}`, "galleries");
   cacheLife("minutes");
 
-  return await fetchQuery(api.galleries.getBySlug, { slug });
+  return await getGalleryBySlugAction(slug);
 }
 
 export async function getCachedGalleries() {
@@ -15,5 +17,111 @@ export async function getCachedGalleries() {
   cacheTag("galleries");
   cacheLife("minutes");
 
-  return await fetchQuery(api.galleries.list);
+  return await listGalleriesAction();
+}
+
+export async function getCachedStorageUsage() {
+  "use cache";
+  cacheTag("photos", "galleries");
+  cacheLife("minutes");
+
+  const allPhotos = await db.select().from(photos);
+  return {
+    count: allPhotos.length,
+    // Cloudflare R2 free tier is 10GB
+    limit: 10 * 1024 * 1024 * 1024, // 10GB in bytes
+  };
+}
+
+export async function getCachedPhotosPaginated(args: {
+  galleryId: string;
+  clientFingerprint?: string;
+  limit: number;
+  offset: number;
+  sortOrder?: string;
+  minRating?: number;
+  color?: string;
+  searchTerm?: string;
+}) {
+  "use cache";
+  cacheTag(`photos-${args.galleryId}`, `photos-${args.galleryId}-${args.sortOrder}-${args.minRating}-${args.color}-${args.searchTerm}`);
+  cacheLife("minutes");
+
+  const { galleryId, clientFingerprint, limit, offset, sortOrder, minRating, color, searchTerm } = args;
+
+  let whereClause = eq(photos.galleryId, galleryId);
+  
+  if (minRating) {
+    whereClause = and(whereClause, gte(photos.avgRating, minRating)) as any;
+  }
+  
+  if (color) {
+    whereClause = and(whereClause, eq(photos.color, color)) as any;
+  }
+  
+  if (searchTerm) {
+    const searchPattern = `%${searchTerm}%`;
+    whereClause = and(
+      whereClause,
+      or(
+        like(photos.filename, searchPattern),
+        like(photos.caption, searchPattern)
+      )
+    ) as any;
+  }
+
+  let orderBy: any[];
+  switch (sortOrder) {
+    case 'rating-high':
+      orderBy = [desc(photos.avgRating), desc(photos.createdAt)];
+      break;
+    case 'rating-low':
+      orderBy = [asc(photos.avgRating), desc(photos.createdAt)];
+      break;
+    default:
+      orderBy = [desc(photos.createdAt)];
+  }
+
+  const results = await db.select()
+    .from(photos)
+    .where(whereClause)
+    .orderBy(...orderBy)
+    .limit(limit)
+    .offset(offset);
+
+  const page = await Promise.all(
+    results.map(async (photo) => {
+      let userRating = 0;
+      if (clientFingerprint) {
+        const rating = await db.select()
+          .from(ratings)
+          .where(and(
+            eq(ratings.photoId, photo.id),
+            eq(ratings.clientFingerprint, clientFingerprint)
+          ))
+          .then(res => res[0]);
+        userRating = rating?.rating ?? 0;
+      }
+
+      const url = photo.r2Key
+        ? `${process.env.R2_PUBLIC_URL}/${photo.r2Key}`
+        : null;
+
+      return {
+        ...photo,
+        _id: photo.id, // Compatibility
+        url,
+        avgRating: photo.avgRating ?? 0,
+        userRating,
+        totalRatings: photo.totalRatings ?? 0,
+      };
+    })
+  );
+
+  const hasMore = results.length === limit;
+
+  return {
+    page,
+    hasMore,
+  };
 }

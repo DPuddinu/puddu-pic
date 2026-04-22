@@ -4,11 +4,9 @@ import { X, ChevronLeft, ChevronRight } from 'lucide-react';
 import Image from 'next/image';
 import { useEffect, useState, useRef, useCallback, useOptimistic } from 'react';
 import { StarRating } from './star-rating';
-import { useMutation } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 import { usePhotoStore } from '@/lib/store';
-import { Id } from '@/convex/_generated/dataModel';
 import { cn } from '@/lib/utils';
+import { ratePhotoAction, updatePhotoColorAction } from '@/actions/photos';
 
 const SELECTION_COLORS = [
   { name: 'red', class: 'bg-red-500' },
@@ -39,8 +37,6 @@ export function PhotoModal({ photos, initialIndex, onClose }: PhotoModalProps) {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const scrollRef = useRef<HTMLDivElement>(null);
   
-  const ratePhoto = useMutation(api.photos.ratePhoto);
-  const updateColor = useMutation(api.photos.updateColor);
   const fingerprint = usePhotoStore((state) => state.fingerprint);
 
   const [optimisticPhotos, setOptimisticPhotos] = useOptimistic(
@@ -138,8 +134,8 @@ export function PhotoModal({ photos, initialIndex, onClose }: PhotoModalProps) {
   const handleRate = async (newRating: number) => {
     if (!fingerprint || !currentPhoto) return;
     setOptimisticPhotos({ type: 'rate', id: currentPhoto.id, value: newRating });
-    await ratePhoto({
-      photoId: currentPhoto.id as Id<'photos'>,
+    await ratePhotoAction({
+      photoId: currentPhoto.id,
       rating: newRating,
       clientFingerprint: fingerprint
     });
@@ -149,10 +145,7 @@ export function PhotoModal({ photos, initialIndex, onClose }: PhotoModalProps) {
     if (!currentPhoto) return;
     const value = currentPhoto.color === newColor ? undefined : newColor;
     setOptimisticPhotos({ type: 'color', id: currentPhoto.id, value });
-    await updateColor({
-      photoId: currentPhoto.id as Id<'photos'>,
-      color: value
-    });
+    await updatePhotoColorAction(currentPhoto.id, value);
   };
 
   if (!currentPhoto) return null;
@@ -173,6 +166,7 @@ export function PhotoModal({ photos, initialIndex, onClose }: PhotoModalProps) {
         >
           <ChevronLeft className='size-6 md:size-8' />
         </button>
+
 
         <div 
           ref={scrollRef}
@@ -224,8 +218,6 @@ export function PhotoModal({ photos, initialIndex, onClose }: PhotoModalProps) {
                 ))}
               </div>
             </div>
-            
-            
           </div>
         </div>
 

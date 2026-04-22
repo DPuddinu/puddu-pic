@@ -2,7 +2,6 @@ import type { Metadata } from 'next';
 
 import { Geist, Geist_Mono } from 'next/font/google';
 import { Navbar } from '@/components/navbar';
-import { ConvexClientProvider } from '@/components/providers/convex-provider';
 import { AdminInitializer } from '@/lib/admin-initializer';
 import './globals.css';
 
@@ -40,16 +39,14 @@ export default function RootLayout({
     >
       <body className='min-h-full flex flex-col'>
         <ThemeProvider attribute='class' defaultTheme='system' enableSystem disableTransitionOnChange>
-          <ConvexClientProvider>
-            <Suspense>
-              <ViewTransitions>
-                <AdminInitializer />
-                <Navbar />
-                {children}
-                <Toaster position='top-right' closeButton />
-              </ViewTransitions>
-            </Suspense>
-          </ConvexClientProvider>
+          <Suspense>
+            <ViewTransitions>
+              <AdminInitializer />
+              <Navbar />
+              {children}
+              <Toaster position='top-right' closeButton />
+            </ViewTransitions>
+          </Suspense>
         </ThemeProvider>
       </body>
     </html>

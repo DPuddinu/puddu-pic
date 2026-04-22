@@ -1,62 +1,58 @@
 'use client';
 
-import { useRef, useState } from 'react';
-import { useQuery, useMutation } from 'convex/react';
-import { api } from '@/convex/_generated/api';
+import { useRef, useState, useEffect, useCallback, useOptimistic } from 'react';
 import { usePhotoStore } from '@/lib/store';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Loader2, Plus, Pencil, Trash2, Folder, Database, Check } from 'lucide-react';
 import { Link } from 'next-view-transitions';
-import { Id } from '@/convex/_generated/dataModel';
 import { to } from '@/lib/utils';
+import { listGalleriesAction, createGalleryAction, updateGalleryNameAction, deleteGalleryAction } from '@/actions/galleries';
+import { getStorageUsageAction } from '@/actions/photos';
 
-export function GalleriesList({ initialGalleries }: { initialGalleries?: any[] }) {
+export function GalleriesList({ 
+  initialGalleries, 
+  initialStorageUsage 
+}: { 
+  initialGalleries?: any[];
+  initialStorageUsage?: { count: number; limit: number };
+}) {
   const { isAdmin } = usePhotoStore();
-  const galleriesQuery = useQuery(api.galleries.list);
-  const galleries = galleriesQuery ?? initialGalleries;
-  const storageUsage = useQuery(api.photos.getStorageUsage);
-  const createGallery = useMutation(api.galleries.create).withOptimisticUpdate((localStore, args) => {
-    const existing = localStore.getQuery(api.galleries.list);
-    if (existing) {
-      localStore.setQuery(api.galleries.list, {}, [
-        {
-          _id: 'optimistic' as Id<'galleries'>,
-          _creationTime: Date.now(),
-          createdAt: Date.now(),
-          name: args.name,
-          slug: args.name.toLowerCase().replaceAll(/\s+/g, '-'),
-          photoCount: 0,
-          previewUrl: null,
-        },
-        ...existing,
-      ]);
+  const [galleries, setGalleries] = useState<any[] | undefined>(initialGalleries);
+  const [storageUsage, setStorageUsage] = useState<{ count: number; limit: number } | undefined>(initialStorageUsage);
+  
+  const [optimisticGalleries, addOptimisticGallery] = useOptimistic(
+    galleries || [],
+    (state, action: { type: 'add' | 'delete' | 'update'; gallery?: any; id?: string; name?: string }) => {
+      switch (action.type) {
+        case 'add':
+          return [action.gallery, ...state];
+        case 'delete':
+          return state.filter(g => g.id !== action.id);
+        case 'update':
+          return state.map(g => g.id === action.id ? { ...g, name: action.name } : g);
+        default:
+          return state;
+      }
     }
-  });
-  const deleteGallery = useMutation(api.galleries.remove).withOptimisticUpdate((localStore, args) => {
-    const existing = localStore.getQuery(api.galleries.list);
-    if (existing) {
-      localStore.setQuery(
-        api.galleries.list,
-        {},
-        existing.filter((g) => g._id !== args.id)
-      );
-    }
-  });
-  const updateGalleryName = useMutation(api.galleries.updateName).withOptimisticUpdate((localStore, args) => {
-    const existing = localStore.getQuery(api.galleries.list);
-    if (existing) {
-      localStore.setQuery(
-        api.galleries.list,
-        {},
-        existing.map((g) => (g._id === args.id ? { ...g, name: args.name } : g))
-      );
-    }
-  });
+  );
+
+  const fetchData = useCallback(async () => {
+    const [gData, sData] = await Promise.all([
+      listGalleriesAction(),
+      getStorageUsageAction()
+    ]);
+    setGalleries(gData);
+    setStorageUsage(sData);
+  }, []);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
 
   const inputRef = useRef<HTMLInputElement>(null);
-  const [editingId, setEditingId] = useState<Id<'galleries'> | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [isCreating, setIsCreating] = useState(false);
 
@@ -73,24 +69,44 @@ export function GalleriesList({ initialGalleries }: { initialGalleries?: any[] }
     const newGalleryName = inputRef.current?.value;
     if (!newGalleryName?.trim()) return;
     setIsCreating(true);
-    const { error } = await to(createGallery({ name: newGalleryName }));
+
+    const tempId = Math.random().toString();
+    addOptimisticGallery({ 
+      type: 'add', 
+      gallery: { 
+        id: tempId, 
+        name: newGalleryName, 
+        slug: '#', 
+        photoCount: 0, 
+        previewUrl: null 
+      } 
+    });
+
+    const { error } = await to(createGalleryAction(newGalleryName));
     if (!error) {
       inputRef.current!.value = '';
+      fetchData();
     }
     setIsCreating(false);
   };
 
-  const handleUpdateName = async (id: Id<'galleries'>) => {
+  const handleUpdateName = async (id: string) => {
     if (!editingName.trim()) return;
-    const { error } = await to(updateGalleryName({ id, name: editingName }));
+    addOptimisticGallery({ type: 'update', id, name: editingName });
+    const { error } = await to(updateGalleryNameAction(id, editingName));
     if (!error) {
       setEditingId(null);
+      fetchData();
     }
   };
 
-  const handleDelete = async (id: Id<'galleries'>) => {
+  const handleDelete = async (id: string) => {
     if (confirm('Are you sure you want to delete this gallery and all its photos?')) {
-      await to(deleteGallery({ id }));
+      addOptimisticGallery({ type: 'delete', id });
+      const { error } = await to(deleteGalleryAction(id));
+      if (!error) {
+        fetchData();
+      }
     }
   };
 
@@ -107,7 +123,7 @@ export function GalleriesList({ initialGalleries }: { initialGalleries?: any[] }
         </CardContent>
       </Card>
     ));
-  } else if (galleries.length === 0) {
+  } else if (optimisticGalleries.length === 0) {
     galleriesContent = (
       <div className='col-span-full py-20 text-center border-2 border-dashed rounded-xl'>
         <Folder className='size-12 mx-auto text-muted-foreground/30 mb-4' />
@@ -115,8 +131,8 @@ export function GalleriesList({ initialGalleries }: { initialGalleries?: any[] }
       </div>
     );
   } else {
-    galleriesContent = galleries.map((gallery) => (
-      <Card key={gallery._id} className='overflow-hidden group hover:border-primary transition-colors'>
+    galleriesContent = optimisticGalleries.map((gallery) => (
+      <Card key={gallery.id} className='overflow-hidden group hover:border-primary transition-colors'>
         <Link href={`/gallery/${gallery.slug}`} prefetch={true}>
           <div className='relative aspect-video bg-muted overflow-hidden'>
             {gallery.previewUrl ? (
@@ -132,14 +148,14 @@ export function GalleriesList({ initialGalleries }: { initialGalleries?: any[] }
           </div>
         </Link>
         <CardHeader className='p-4 space-y-0'>
-          {editingId === gallery._id ? (
+          {editingId === gallery.id ? (
             <div className='flex items-center gap-2'>
               <Input
                 value={editingName}
                 onChange={(e) => setEditingName(e.target.value)}
                 autoFocus
               />
-              <Button size='icon-xs' onClick={() => handleUpdateName(gallery._id)}>
+              <Button size='icon-xs' onClick={() => handleUpdateName(gallery.id)}>
                 <Check className='size-4' />
               </Button>
             </div>
@@ -151,10 +167,10 @@ export function GalleriesList({ initialGalleries }: { initialGalleries?: any[] }
                 {gallery.name}
               </CardTitle>
               <div className='flex items-center gap-1  transition-opacity'>
-                <Button size='icon-xs' variant='ghost' onClick={() => { setEditingId(gallery._id); setEditingName(gallery.name); }}>
+                <Button size='icon-xs' variant='ghost' onClick={() => { setEditingId(gallery.id); setEditingName(gallery.name); }}>
                   <Pencil className='size-4' />
                 </Button>
-                <Button size='icon-xs' variant='ghost' className='text-destructive hover:bg-destructive/10' onClick={() => handleDelete(gallery._id)}>
+                <Button size='icon-xs' variant='ghost' className='text-destructive hover:bg-destructive/10' onClick={() => handleDelete(gallery.id)}>
                   <Trash2 className='size-4' />
                 </Button>
               </div>

@@ -1,7 +1,7 @@
 import { isAdmin } from '@/lib/auth';
 import { redirect } from 'next/navigation';
 import { GalleriesList } from '@/components/galleries-list';
-import { getCachedGalleries } from '@/lib/data';
+import { getCachedGalleries, getCachedStorageUsage } from '@/lib/data';
 import { Suspense } from 'react';
 
 async function HomeContent() {
@@ -11,9 +11,12 @@ async function HomeContent() {
     redirect('/admin');
   }
 
-  const initialGalleries = await getCachedGalleries();
+  const [initialGalleries, initialStorageUsage] = await Promise.all([
+    getCachedGalleries(),
+    getCachedStorageUsage()
+  ]);
 
-  return <GalleriesList initialGalleries={initialGalleries} />;
+  return <GalleriesList initialGalleries={initialGalleries} initialStorageUsage={initialStorageUsage} />;
 }
 
 export default function Home() {

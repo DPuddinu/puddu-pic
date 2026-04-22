@@ -1,0 +1,137 @@
+'use server';
+
+import { db } from '@/db';
+import { photos, ratings } from '@/db/schema';
+import { eq, and, desc, asc } from 'drizzle-orm';
+import { revalidatePath, revalidateTag } from 'next/cache';
+import { deleteR2Object } from '@/lib/r2';
+import { getCachedPhotosPaginated } from '@/lib/data';
+
+export async function sendPhotoAction(args: {
+  r2Key?: string;
+  galleryId: string;
+  caption?: string;
+  filename?: string;
+}) {
+  await db.insert(photos).values({
+    r2Key: args.r2Key,
+    galleryId: args.galleryId,
+    caption: args.caption,
+    filename: args.filename,
+    avgRating: 0,
+    totalRatings: 0,
+  });
+
+  revalidateTag('galleries');
+  revalidateTag(`photos-${args.galleryId}`);
+  revalidatePath('/galleries');
+  revalidatePath('/', 'layout');
+}
+
+export async function ratePhotoAction(args: {
+  photoId: string;
+  rating: number;
+  clientFingerprint: string;
+}) {
+  const photo = await db.select().from(photos).where(eq(photos.id, args.photoId)).then(res => res[0]);
+  if (!photo) throw new Error("Photo not found");
+
+  const existing = await db.select()
+    .from(ratings)
+    .where(and(
+      eq(ratings.photoId, args.photoId),
+      eq(ratings.clientFingerprint, args.clientFingerprint)
+    ))
+    .then(res => res[0]);
+
+  if (existing) {
+    if (existing.rating === args.rating) {
+      await db.delete(ratings).where(eq(ratings.id, existing.id));
+    } else {
+      await db.update(ratings)
+        .set({ rating: args.rating })
+        .where(eq(ratings.id, existing.id));
+    }
+  } else {
+    await db.insert(ratings).values({
+      photoId: args.photoId,
+      rating: args.rating,
+      clientFingerprint: args.clientFingerprint,
+    });
+  }
+
+  // Update aggregate rating
+  const allRatings = await db.select()
+    .from(ratings)
+    .where(eq(ratings.photoId, args.photoId));
+
+  const totalRatings = allRatings.length;
+  const avgRating = totalRatings > 0
+    ? allRatings.reduce((acc, r) => acc + r.rating, 0) / totalRatings
+    : 0;
+
+  await db.update(photos)
+    .set({ avgRating, totalRatings })
+    .where(eq(photos.id, args.photoId));
+
+  if (photo.galleryId) {
+    revalidateTag(`photos-${photo.galleryId}`);
+  }
+  
+  return { avgRating, totalRatings };
+}
+
+export async function updatePhotoColorAction(photoId: string, color?: string) {
+  const photo = await db.select().from(photos).where(eq(photos.id, photoId)).then(res => res[0]);
+  if (!photo) return;
+
+  await db.update(photos)
+    .set({ color })
+    .where(eq(photos.id, photoId));
+
+  if (photo.galleryId) {
+    revalidateTag(`photos-${photo.galleryId}`);
+  }
+}
+
+export async function deletePhotoAction(photoId: string) {
+  const photo = await db.select()
+    .from(photos)
+    .where(eq(photos.id, photoId))
+    .then(res => res[0]);
+
+  if (photo) {
+    if (photo.r2Key) {
+      try {
+        await deleteR2Object(photo.r2Key);
+      } catch (error) {
+        console.error('Failed to delete R2 object:', error);
+      }
+    }
+    
+    await db.delete(photos).where(eq(photos.id, photoId));
+    
+    if (photo.galleryId) {
+      revalidateTag(`photos-${photo.galleryId}`);
+      revalidateTag('galleries');
+    }
+  }
+}
+
+export async function listPhotosPaginatedAction(args: {
+  galleryId: string;
+  clientFingerprint?: string;
+  limit: number;
+  offset: number;
+  sortOrder?: string;
+  minRating?: number;
+  color?: string;
+  searchTerm?: string;
+}) {
+  return await getCachedPhotosPaginated(args);
+}
+
+export async function getStorageUsageAction() {
+  const { getCachedStorageUsage } = await import('@/lib/data');
+  return await getCachedStorageUsage();
+}

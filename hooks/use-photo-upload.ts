@@ -1,31 +1,25 @@
 "use client";
 
 import { useState, useRef } from "react";
-import { useMutation, useAction } from "convex/react";
-import { api } from "@/convex/_generated/api";
-import { Id } from "@/convex/_generated/dataModel";
 import { to } from "@/lib/utils";
+import { getR2UploadUrlAction } from "@/actions/r2";
+import { sendPhotoAction } from "@/actions/photos";
 
 const CONCURRENCY_LIMIT = 5;
 
-export function usePhotoUpload(galleryId?: Id<"galleries">) {
+export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void) {
   const [isUploading, setIsUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [uploadStats, setUploadStats] = useState({ completed: 0, total: 0 });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
-  const getR2UploadUrl = useAction(api.r2.getUploadUrl);
-  const sendPhoto = useMutation(api.photos.sendPhoto);
 
   const uploadFile = async (
     file: File, 
     onProgress: (loaded: number, total: number) => void
   ): Promise<void> => {
     if (!galleryId) throw new Error("No gallery selected");
-    const { uploadUrl, key } = await getR2UploadUrl({
-      filename: file.name,
-      contentType: file.type,
-    });
+    const { uploadUrl, key } = await getR2UploadUrlAction(file.name, file.type);
 
     const xhr = new XMLHttpRequest();
     const promise = new Promise<void>((resolve, reject) => {
@@ -53,7 +47,7 @@ export function usePhotoUpload(galleryId?: Id<"galleries">) {
 
     await promise;
     
-    await sendPhoto({ 
+    await sendPhotoAction({ 
       r2Key: key,
       galleryId,
       filename: file.name 
@@ -123,6 +117,8 @@ export function usePhotoUpload(galleryId?: Id<"galleries">) {
     setUploadStats({ completed: 0, total: 0 });
     if (fileInputRef.current) fileInputRef.current.value = "";
     if (folderInputRef.current) folderInputRef.current.value = "";
+    
+    onUploadComplete?.();
   };
 
   return {

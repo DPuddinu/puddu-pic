@@ -1,22 +1,21 @@
 'use client';
 
-import { usePaginatedQuery, useQuery, useMutation } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 import { PhotoCard, PhotoCardSkeleton } from '@/components/photo-card';
 import { usePhotoStore } from '@/lib/store';
 import { useIntersection } from '@mantine/hooks';
-import { useEffect, useMemo, useState, useDeferredValue } from 'react';
+import { useEffect, useMemo, useState, useDeferredValue, useCallback } from 'react';
 import { PhotoModal } from '@/components/photo-modal';
 import { SortPopover, type SortOrder } from '@/components/sort-popover';
 import { FilterSheet, type FilterState } from '@/components/filter-sheet';
 import { useSearchParams, usePathname } from 'next/navigation';
-import { Id } from '@/convex/_generated/dataModel';
 import { UploadButton } from '@/components/upload-button';
 import { Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Link, useTransitionRouter } from 'next-view-transitions';
 import { to } from '@/lib/utils';
 import { toast } from 'sonner';
+import { getGalleryBySlugAction } from '@/actions/galleries';
+import { listPhotosPaginatedAction, deletePhotoAction } from '@/actions/photos';
 
 const ITEMS_PER_PAGE = 12;
 
@@ -30,11 +29,11 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  const galleryQuery = useQuery(api.galleries.getBySlug, gallerySlug ? { slug: gallerySlug } : 'skip');
-  const gallery = galleryQuery ?? initialGallery;
-
+  const [gallery, setGallery] = useState<any>(initialGallery);
+  const [photos, setPhotos] = useState<any[]>([]);
+  const [status, setStatus] = useState<'LoadingFirstPage' | 'CanLoadMore' | 'LoadingMore' | 'Exhausted'>('LoadingFirstPage');
   const [selectedPhotoIndex, setSelectedPhotoIndex] = useState<number | null>(null);
-  const [selectedPhotoIds, setSelectedPhotoIds] = useState<Set<Id<'photos'>>>(new Set());
+  const [selectedPhotoIds, setSelectedPhotoIds] = useState<Set<string>>(new Set());
 
   // Sync state with URL
   const sortOrder = (searchParams.get('sort') as SortOrder) || 'newest';
@@ -48,10 +47,56 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
     [searchParams]
   );
 
-  const { isAdmin } = usePhotoStore();
-  const deletePhoto = useMutation(api.photos.deletePhoto);
+  const { isAdmin, fingerprint } = usePhotoStore();
 
-  const handlePhotoClick = (e: React.MouseEvent, index: number, photoId: Id<'photos'>) => {
+  const fetchGallery = useCallback(async () => {
+    if (!gallerySlug) return;
+    const g = await getGalleryBySlugAction(gallerySlug);
+    setGallery(g);
+  }, [gallerySlug]);
+
+  const loadPhotos = useCallback(async (isFirstPage: boolean = false) => {
+    const id = gallery?.id || gallery?._id;
+    if (!id) return;
+    
+    setStatus(isFirstPage ? 'LoadingFirstPage' : 'LoadingMore');
+    
+    const offset = isFirstPage ? 0 : photos.length;
+    const { page, hasMore } = await listPhotosPaginatedAction({
+      galleryId: id,
+      clientFingerprint: fingerprint ?? undefined,
+      limit: ITEMS_PER_PAGE,
+      offset,
+      sortOrder,
+      minRating: filters.minRating ?? undefined,
+      color: filters.color ?? undefined,
+      searchTerm: searchTerm || undefined
+    });
+
+    const mappedPhotos = page.map((p) => ({
+      id: p.id,
+      imageUrl: p.url ?? '',
+      avgRating: p.avgRating,
+      userRating: p.userRating,
+      totalRatings: p.totalRatings,
+      color: p.color,
+      caption: p.caption,
+      filename: p.filename
+    }));
+
+    setPhotos(prev => isFirstPage ? mappedPhotos : [...prev, ...mappedPhotos]);
+    setStatus(hasMore ? 'CanLoadMore' : 'Exhausted');
+  }, [gallery?.id, fingerprint, sortOrder, filters, searchTerm, photos.length]);
+
+  useEffect(() => {
+    fetchGallery();
+  }, [fetchGallery]);
+
+  useEffect(() => {
+    loadPhotos(true);
+  }, [gallery?.id, gallery?._id, sortOrder, filters.minRating, filters.color, searchTerm]);
+
+  const handlePhotoClick = (e: React.MouseEvent, index: number, photoId: string) => {
     if ((e.metaKey || e.ctrlKey) && isAdmin) {
       e.preventDefault();
       const newSelected = new Set(selectedPhotoIds);
@@ -70,10 +115,11 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
     if (selectedPhotoIds.size === 0) return;
     if (confirm(`Are you sure you want to delete ${selectedPhotoIds.size} selected photos?`)) {
       const ids = Array.from(selectedPhotoIds);
-      const { error } = await to(Promise.all(ids.map((id) => deletePhoto({ photoId: id }))));
+      const { error } = await to(Promise.all(ids.map((id) => deletePhotoAction(id))));
       if (!error) {
         toast.success(`Deleted ${ids.length} photos`);
         setSelectedPhotoIds(new Set());
+        loadPhotos(true); // Reload current page
       }
     }
   };
@@ -103,56 +149,25 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
     router.push(`${pathname}?${params.toString()}`, { scroll: false });
   };
 
-  const fingerprint = usePhotoStore((state) => state.fingerprint);
   const { ref: loadMoreRef, entry } = useIntersection({
     threshold: 0.1,
   });
 
-  const {
-    results: convexPhotos,
-    status,
-    loadMore
-  } = usePaginatedQuery(
-    api.photos.listPaginated,
-    gallery?._id
-      ? {
-          galleryId: gallery._id,
-          clientFingerprint: fingerprint ?? undefined,
-          sortOrder,
-          minRating: filters.minRating ?? undefined,
-          color: filters.color ?? undefined,
-          searchTerm: searchTerm || undefined
-        }
-      : 'skip',
-    { initialNumItems: ITEMS_PER_PAGE }
-  );
-
   useEffect(() => {
     if (entry?.isIntersecting && status === 'CanLoadMore') {
-      loadMore(ITEMS_PER_PAGE);
+      loadPhotos();
     }
-  }, [entry?.isIntersecting, status, loadMore]);
+  }, [entry?.isIntersecting, status, loadPhotos]);
 
-  const photos = useMemo(() => {
-    const mapped = convexPhotos.map((p) => ({
-      id: p._id,
-      imageUrl: p.url ?? '',
-      avgRating: p.avgRating,
-      userRating: p.userRating,
-      totalRatings: p.totalRatings,
-      color: p.color,
-      caption: p.caption,
-      filename: p.filename
-    }));
-
-    if (!deferredSearchTerm) return mapped;
+  const filteredPhotos = useMemo(() => {
+    if (!deferredSearchTerm) return photos;
 
     const lowerSearch = deferredSearchTerm.toLowerCase();
-    return mapped.filter(p => 
+    return photos.filter(p => 
       p.filename?.toLowerCase().includes(lowerSearch) ||
       p.caption?.toLowerCase().includes(lowerSearch)
     );
-  }, [convexPhotos, deferredSearchTerm]);
+  }, [photos, deferredSearchTerm]);
 
   const isGalleryLoading = gallerySlug && gallery === undefined;
   const isPhotosLoading = status === 'LoadingFirstPage';
@@ -223,7 +238,10 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
                     Delete Selected
                   </Button>
                 )}
-                <UploadButton galleryId={gallery?._id} />
+                <UploadButton 
+                  galleryId={gallery?.id || gallery?._id} 
+                  onUploadComplete={() => loadPhotos(true)} 
+                />
                 <FilterSheet filters={filters} onFiltersChange={setFilters} />
                 <SortPopover value={sortOrder} onChange={setSortOrder} />
               </div>
@@ -232,19 +250,23 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
             {isPhotosLoading ? (
               <div className='grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3'>
                 {Array.from({ length: 6 }).map((_, i) => (
-                  <PhotoCardSkeleton key={`photos-skeleton-${i}`} />
+                  <PhotoCardSkeleton key={`photos-skeleton-${String(i)}`} />
                 ))}
               </div>
-            ) : photos.length === 0 ? (
+            ) : null}
+
+            {!isPhotosLoading && filteredPhotos.length === 0 && (
               <div className='flex flex-col items-center justify-center py-20 text-center'>
                 <p className='text-muted-foreground'>
                   {searchTerm ? 'No photos match your search' : 'This gallery is empty'}
                 </p>
               </div>
-            ) : (
+            )}
+
+            {!isPhotosLoading && filteredPhotos.length > 0 && (
               <>
                 <div className='grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3'>
-                  {photos.map((photo, index) => (
+                  {filteredPhotos.map((photo, index) => (
                     <PhotoCard
                       key={photo.id}
                       id={photo.id}
@@ -255,8 +277,8 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
                       color={photo.color}
                       caption={photo.caption}
                       filename={photo.filename}
-                      isSelected={selectedPhotoIds.has(photo.id as Id<'photos'>)}
-                      onClick={(e) => handlePhotoClick(e, index, photo.id as Id<'photos'>)}
+                      isSelected={selectedPhotoIds.has(photo.id)}
+                      onClick={(e) => handlePhotoClick(e, index, photo.id)}
                     />
                   ))}
                 </div>
@@ -265,7 +287,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
                   {status === 'LoadingMore' && (
                     <div className='grid w-full grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3'>
                       {Array.from({ length: 3 }).map((_, i) => (
-                        <PhotoCardSkeleton key={`loading-skeleton-${gallery?._id}-${i}`} />
+                        <PhotoCardSkeleton key={`loading-skeleton-${gallery?.id}-${i}`} />
                       ))}
                     </div>
                   )}
@@ -277,7 +299,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
       </main>
 
       {selectedPhotoIndex !== null && (
-        <PhotoModal photos={photos} initialIndex={selectedPhotoIndex} onClose={() => setSelectedPhotoIndex(null)} />
+        <PhotoModal photos={filteredPhotos} initialIndex={selectedPhotoIndex} onClose={() => setSelectedPhotoIndex(null)} />
       )}
     </div>
   );

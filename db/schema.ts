@@ -1,0 +1,29 @@
+import { sqliteTable, text, integer, real } from 'drizzle-orm/sqlite-core';
+import { createId } from '@paralleldrive/cuid2';
+
+export const galleries = sqliteTable('galleries', {
+  id: text('id').primaryKey().$defaultFn(() => createId()),
+  name: text('name').notNull(),
+  slug: text('slug').notNull().unique(),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
+});
+
+export const photos = sqliteTable('photos', {
+  id: text('id').primaryKey().$defaultFn(() => createId()),
+  storageId: text('storage_id'), // Convex legacy
+  r2Key: text('r2_key'),
+  galleryId: text('gallery_id').references(() => galleries.id, { onDelete: 'cascade' }),
+  caption: text('caption'),
+  filename: text('filename'),
+  color: text('color'),
+  avgRating: real('avg_rating').default(0),
+  totalRatings: integer('total_ratings').default(0),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
+});
+
+export const ratings = sqliteTable('ratings', {
+  id: text('id').primaryKey().$defaultFn(() => createId()),
+  photoId: text('photo_id').notNull().references(() => photos.id, { onDelete: 'cascade' }),
+  rating: integer('rating').notNull(), // 1 to 5
+  clientFingerprint: text('client_fingerprint').notNull(),
+});

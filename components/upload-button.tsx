@@ -3,10 +3,15 @@
 import { usePhotoUpload } from "@/hooks/use-photo-upload";
 import { Button } from "@/components/ui/button";
 import { Loader2, Upload, File, Folder } from "lucide-react";
-import { Id } from "@/convex/_generated/dataModel";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
-export function UploadButton({ galleryId }: { galleryId?: Id<"galleries"> }) {
+export function UploadButton({ 
+  galleryId, 
+  onUploadComplete 
+}: { 
+  galleryId?: string;
+  onUploadComplete?: () => void;
+}) {
   const {
     isUploading,
     progress,
@@ -16,7 +21,7 @@ export function UploadButton({ galleryId }: { galleryId?: Id<"galleries"> }) {
     handleUpload,
     startUpload,
     startFolderUpload,
-  } = usePhotoUpload(galleryId);
+  } = usePhotoUpload(galleryId, onUploadComplete);
 
   if (!galleryId) return null;
 
