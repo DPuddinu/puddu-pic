@@ -9,13 +9,14 @@ import { SortPopover, type SortOrder } from '@/components/sort-popover';
 import { FilterSheet, type FilterState } from '@/components/filter-sheet';
 import { useSearchParams, usePathname } from 'next/navigation';
 import { UploadButton } from '@/components/upload-button';
-import { Trash2 } from 'lucide-react';
+import { Pencil, Save, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Link, useTransitionRouter } from 'next-view-transitions';
 import { to } from '@/lib/utils';
 import { toast } from 'sonner';
-import { getGalleryBySlugAction } from '@/actions/galleries';
+import { getGalleryBySlugAction, updateGalleryNameAction } from '@/actions/galleries';
 import { listPhotosPaginatedAction, deletePhotoAction } from '@/actions/photos';
+import { getNextOptimisticRatingState } from '@/lib/rating';
 
 const ITEMS_PER_PAGE = 12;
 
@@ -34,6 +35,9 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
   const [status, setStatus] = useState<'LoadingFirstPage' | 'CanLoadMore' | 'LoadingMore' | 'Exhausted'>('LoadingFirstPage');
   const [selectedPhotoIndex, setSelectedPhotoIndex] = useState<number | null>(null);
   const [selectedPhotoIds, setSelectedPhotoIds] = useState<Set<string>>(new Set());
+  const [isEditingGalleryName, setIsEditingGalleryName] = useState(false);
+  const [galleryNameInput, setGalleryNameInput] = useState(initialGallery?.name ?? '');
+  const [isSavingGalleryName, setIsSavingGalleryName] = useState(false);
 
   // Sync state with URL
   const sortOrder = (searchParams.get('sort') as SortOrder) || 'newest';
@@ -53,6 +57,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
     if (!gallerySlug) return;
     const g = await getGalleryBySlugAction(gallerySlug);
     setGallery(g);
+    setGalleryNameInput(g?.name ?? '');
   }, [gallerySlug]);
 
   const loadPhotos = useCallback(async (isFirstPage: boolean = false) => {
@@ -122,6 +127,69 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
         loadPhotos(true); // Reload current page
       }
     }
+  };
+
+  const handlePhotoRateOptimistic = useCallback((photoId: string, newRating: number) => {
+    setPhotos((prev) =>
+      prev.map((photo) => {
+        if (photo.id !== photoId) return photo;
+        const next = getNextOptimisticRatingState(
+          {
+            avgRating: photo.avgRating,
+            totalRatings: photo.totalRatings,
+            userRating: photo.userRating,
+          },
+          newRating
+        );
+        return { ...photo, ...next };
+      })
+    );
+  }, []);
+
+  const handlePhotoRateConfirmed = useCallback(
+    (photoId: string, result: { avgRating: number; totalRatings: number; userRating: number }) => {
+      setPhotos((prev) => prev.map((photo) => (photo.id === photoId ? { ...photo, ...result } : photo)));
+    },
+    []
+  );
+
+  const handlePhotoColorOptimistic = useCallback((photoId: string, newColor: string | undefined) => {
+    setPhotos((prev) => prev.map((photo) => (photo.id === photoId ? { ...photo, color: newColor } : photo)));
+  }, []);
+
+  const handlePhotoColorConfirmed = useCallback((photoId: string, result: { color?: string } | null) => {
+    if (!result) return;
+    setPhotos((prev) => prev.map((photo) => (photo.id === photoId ? { ...photo, color: result.color } : photo)));
+  }, []);
+
+  const handleSaveGalleryName = async () => {
+    const id = gallery?.id || gallery?._id;
+    const nextName = galleryNameInput.trim();
+    if (!id || !nextName) return;
+    const previousName = gallery?.name;
+    if (nextName === previousName) {
+      setIsEditingGalleryName(false);
+      return;
+    }
+
+    if (gallery) {
+      setGallery({ ...gallery, name: nextName });
+    }
+    setIsEditingGalleryName(false);
+    setIsSavingGalleryName(true);
+    const { error } = await to(updateGalleryNameAction(id, nextName));
+    setIsSavingGalleryName(false);
+
+    if (error) {
+      if (gallery) {
+        setGallery({ ...gallery, name: previousName });
+      }
+      setGalleryNameInput(previousName ?? '');
+      toast.error('Could not save gallery name');
+      return;
+    }
+
+    toast.success('Gallery name updated');
   };
 
   const setSortOrder = (newOrder: SortOrder) => {
@@ -220,11 +288,47 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
           <section className='space-y-4'>
             <div className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
               <div className='flex flex-col gap-1'>
-                <h2
-                  className='text-2xl font-bold tracking-tight'
-                >
-                  {gallery?.name}
-                </h2>
+                <div className='flex items-center gap-2'>
+                  {isEditingGalleryName ? (
+                    <input
+                      value={galleryNameInput}
+                      onChange={(e) => setGalleryNameInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          void handleSaveGalleryName();
+                        }
+                        if (e.key === 'Escape') {
+                          setIsEditingGalleryName(false);
+                          setGalleryNameInput(gallery?.name ?? '');
+                        }
+                      }}
+                      className='h-9 rounded-md border bg-background px-3 text-2xl font-bold tracking-tight'
+                      disabled={isSavingGalleryName}
+                      autoFocus
+                    />
+                  ) : (
+                    <h2 className='text-2xl font-bold tracking-tight'>{gallery?.name}</h2>
+                  )}
+                  {isAdmin && (
+                    <Button
+                      type='button'
+                      variant='ghost'
+                      size='icon'
+                      onClick={() => {
+                        if (isEditingGalleryName) {
+                          void handleSaveGalleryName();
+                          return;
+                        }
+                        setGalleryNameInput(gallery?.name ?? '');
+                        setIsEditingGalleryName(true);
+                      }}
+                      disabled={isSavingGalleryName}
+                      aria-label={isEditingGalleryName ? 'Save gallery name' : 'Edit gallery name'}
+                    >
+                      {isEditingGalleryName ? <Save className='size-4' /> : <Pencil className='size-4' />}
+                    </Button>
+                  )}
+                </div>
                 {selectedPhotoIds.size > 0 && (
                   <p className='text-xs text-muted-foreground'>
                     {selectedPhotoIds.size} photo{selectedPhotoIds.size > 1 ? 's' : ''} selected
@@ -279,6 +383,10 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
                       filename={photo.filename}
                       isSelected={selectedPhotoIds.has(photo.id)}
                       onClick={(e) => handlePhotoClick(e, index, photo.id)}
+                      onRateOptimistic={(newRating) => handlePhotoRateOptimistic(photo.id, newRating)}
+                      onRateConfirmed={(result) => handlePhotoRateConfirmed(photo.id, result)}
+                      onColorOptimistic={(newColor) => handlePhotoColorOptimistic(photo.id, newColor)}
+                      onColorConfirmed={(result) => handlePhotoColorConfirmed(photo.id, result)}
                     />
                   ))}
                 </div>
@@ -299,7 +407,12 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
       </main>
 
       {selectedPhotoIndex !== null && (
-        <PhotoModal photos={filteredPhotos} initialIndex={selectedPhotoIndex} onClose={() => setSelectedPhotoIndex(null)} />
+        <PhotoModal
+          photos={filteredPhotos}
+          initialIndex={selectedPhotoIndex}
+          onClose={() => setSelectedPhotoIndex(null)}
+          onPhotoRated={handlePhotoRateConfirmed}
+        />
       )}
     </div>
   );

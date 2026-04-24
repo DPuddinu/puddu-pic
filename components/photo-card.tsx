@@ -25,10 +25,19 @@ interface PhotoCardProps {
   readonly filename?: string;
   readonly isSelected?: boolean;
   readonly onClick?: (e: React.MouseEvent) => void;
+  readonly onRateOptimistic?: (newRating: number) => void;
+  readonly onRateConfirmed?: (result: { avgRating: number; totalRatings: number; userRating: number }) => void;
+  readonly onColorOptimistic?: (newColor: string | undefined) => void;
+  readonly onColorConfirmed?: (result: { color?: string } | null) => void;
 }
 
-export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, color, caption, filename, isSelected, onClick }: PhotoCardProps) {
-  const { handleRate, handleColorSelect, handleDelete, isAdmin, fingerprint } = usePhotoActions(id);
+export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, color, caption, filename, isSelected, onClick, onRateOptimistic, onRateConfirmed, onColorOptimistic, onColorConfirmed }: PhotoCardProps) {
+  const { handleRate, handleColorSelect, handleDelete, isAdmin, fingerprint } = usePhotoActions(id, {
+    onRateOptimistic,
+    onRateConfirmed,
+    onColorOptimistic,
+    onColorConfirmed,
+  });
 
   return (
     <div className={cn(

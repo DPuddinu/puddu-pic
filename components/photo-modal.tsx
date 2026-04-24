@@ -7,6 +7,7 @@ import { StarRating } from './star-rating';
 import { usePhotoStore } from '@/lib/store';
 import { cn } from '@/lib/utils';
 import { ratePhotoAction, updatePhotoColorAction } from '@/actions/photos';
+import { getNextOptimisticRatingState } from '@/lib/rating';
 
 const SELECTION_COLORS = [
   { name: 'red', class: 'bg-red-500' },
@@ -31,9 +32,11 @@ interface PhotoModalProps {
   readonly photos: readonly Photo[];
   readonly initialIndex: number;
   readonly onClose: () => void;
+  readonly onPhotoRated?: (photoId: string, rating: { avgRating: number; totalRatings: number; userRating: number }) => void;
+  readonly onPhotoColorChanged?: (photoId: string, color: { color?: string } | null) => void;
 }
 
-export function PhotoModal({ photos, initialIndex, onClose }: PhotoModalProps) {
+export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhotoColorChanged }: PhotoModalProps) {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const scrollRef = useRef<HTMLDivElement>(null);
   
@@ -41,11 +44,28 @@ export function PhotoModal({ photos, initialIndex, onClose }: PhotoModalProps) {
 
   const [optimisticPhotos, setOptimisticPhotos] = useOptimistic(
     photos,
-    (state, action: { type: 'rate' | 'color'; id: string; value: any }) => {
+    (
+      state,
+      action:
+        | { type: 'rate'; id: string; value: number }
+        | { type: 'rateConfirmed'; id: string; value: { avgRating: number; totalRatings: number; userRating: number } }
+        | { type: 'color'; id: string; value: string | undefined }
+    ) => {
       return state.map((p) => {
         if (p.id !== action.id) return p;
         if (action.type === 'rate') {
-          return { ...p, userRating: action.value };
+          const next = getNextOptimisticRatingState(
+            {
+              avgRating: p.avgRating,
+              totalRatings: p.totalRatings,
+              userRating: p.userRating,
+            },
+            action.value
+          );
+          return { ...p, ...next };
+        }
+        if (action.type === 'rateConfirmed') {
+          return { ...p, ...action.value };
         }
         if (action.type === 'color') {
           return { ...p, color: action.value };
@@ -134,18 +154,22 @@ export function PhotoModal({ photos, initialIndex, onClose }: PhotoModalProps) {
   const handleRate = async (newRating: number) => {
     if (!fingerprint || !currentPhoto) return;
     setOptimisticPhotos({ type: 'rate', id: currentPhoto.id, value: newRating });
-    await ratePhotoAction({
+    const result = await ratePhotoAction({
       photoId: currentPhoto.id,
       rating: newRating,
       clientFingerprint: fingerprint
     });
+    setOptimisticPhotos({ type: 'rateConfirmed', id: currentPhoto.id, value: result });
+    onPhotoRated?.(currentPhoto.id, result);
   };
 
   const handleColorSelect = async (newColor: string) => {
     if (!currentPhoto) return;
     const value = currentPhoto.color === newColor ? undefined : newColor;
     setOptimisticPhotos({ type: 'color', id: currentPhoto.id, value });
-    await updatePhotoColorAction(currentPhoto.id, value);
+    onPhotoColorChanged?.(currentPhoto.id, { color: value });
+    const result = await updatePhotoColorAction(currentPhoto.id, value);
+    onPhotoColorChanged?.(currentPhoto.id, result);
   };
 
   if (!currentPhoto) return null;
@@ -168,10 +192,9 @@ export function PhotoModal({ photos, initialIndex, onClose }: PhotoModalProps) {
         </button>
 
 
-        <div 
+        <section
           ref={scrollRef}
           onScroll={handleScroll}
-          role='region'
           aria-label='Photo carousel'
           className='flex size-full overflow-x-auto snap-x snap-mandatory no-scrollbar select-none scroll-smooth'
         >
@@ -191,7 +214,7 @@ export function PhotoModal({ photos, initialIndex, onClose }: PhotoModalProps) {
               />
             </div>
           ))}
-        </div>
+        </section>
 
         <div className='absolute bottom-4 md:bottom-10 left-1/2 -translate-x-1/2 w-full max-w-sm px-4 z-110'>
           <div className='flex flex-col items-center gap-2.5 p-4 bg-black/40 hover:bg-black/50 rounded-3xl border border-white/10 backdrop-blur-xl transition-all shadow-2xl'>

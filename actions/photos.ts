@@ -1,7 +1,7 @@
 'use server';
 
 import { db } from '@/db';
-import { photos, ratings } from '@/db/schema';
+import { photos, ratings, galleries } from '@/db/schema';
 import { eq, and } from 'drizzle-orm';
 import { revalidatePath, revalidateTag } from 'next/cache';
 import { deleteR2Object } from '@/lib/r2';
@@ -44,13 +44,16 @@ export async function ratePhotoAction(args: {
     ))
     .then(res => res[0]);
 
+  let userRating: number;
   if (existing) {
     if (existing.rating === args.rating) {
       await db.delete(ratings).where(eq(ratings.id, existing.id));
+      userRating = 0;
     } else {
       await db.update(ratings)
         .set({ rating: args.rating })
         .where(eq(ratings.id, existing.id));
+      userRating = args.rating;
     }
   } else {
     await db.insert(ratings).values({
@@ -58,6 +61,7 @@ export async function ratePhotoAction(args: {
       rating: args.rating,
       clientFingerprint: args.clientFingerprint,
     });
+    userRating = args.rating;
   }
 
   // Update aggregate rating
@@ -76,14 +80,23 @@ export async function ratePhotoAction(args: {
 
   if (photo.galleryId) {
     revalidateTag(`photos-${photo.galleryId}`, 'max');
+    const gallery = await db.select({ slug: galleries.slug })
+      .from(galleries)
+      .where(eq(galleries.id, photo.galleryId))
+      .then((res) => res[0]);
+    if (gallery?.slug) {
+      revalidatePath(`/gallery/${gallery.slug}`);
+    }
   }
   
-  return { avgRating, totalRatings };
+  revalidatePath('/');
+
+  return { avgRating, totalRatings, userRating };
 }
 
 export async function updatePhotoColorAction(photoId: string, color?: string) {
   const photo = await db.select().from(photos).where(eq(photos.id, photoId)).then(res => res[0]);
-  if (!photo) return;
+  if (!photo) return null;
 
   await db.update(photos)
     .set({ color })
@@ -91,7 +104,18 @@ export async function updatePhotoColorAction(photoId: string, color?: string) {
 
   if (photo.galleryId) {
     revalidateTag(`photos-${photo.galleryId}`, 'max');
+    const gallery = await db.select({ slug: galleries.slug })
+      .from(galleries)
+      .where(eq(galleries.id, photo.galleryId))
+      .then((res) => res[0]);
+    if (gallery?.slug) {
+      revalidatePath(`/gallery/${gallery.slug}`);
+    }
   }
+
+  revalidatePath('/');
+
+  return { color };
 }
 
 export async function deletePhotoAction(photoId: string) {
