@@ -24,14 +24,15 @@ interface PhotoCardProps {
   readonly caption?: string;
   readonly filename?: string;
   readonly isSelected?: boolean;
-  readonly onClick?: (e: React.MouseEvent) => void;
+  readonly onImageClick?: () => void;
+  readonly onSelectClick?: (e: React.MouseEvent) => void;
   readonly onRateOptimistic?: (newRating: number) => void;
   readonly onRateConfirmed?: (result: { avgRating: number; totalRatings: number; userRating: number }) => void;
   readonly onColorOptimistic?: (newColor: string | undefined) => void;
   readonly onColorConfirmed?: (result: { color?: string } | null) => void;
 }
 
-export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, color, caption, filename, isSelected, onClick, onRateOptimistic, onRateConfirmed, onColorOptimistic, onColorConfirmed }: PhotoCardProps) {
+export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, color, caption, filename, isSelected, onImageClick, onSelectClick, onRateOptimistic, onRateConfirmed, onColorOptimistic, onColorConfirmed }: PhotoCardProps) {
   const { handleRate, handleColorSelect, handleDelete, isAdmin, fingerprint } = usePhotoActions(id, {
     onRateOptimistic,
     onRateConfirmed,
@@ -55,7 +56,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
       )}
       <button
         className='relative aspect-4/5 w-full bg-muted overflow-hidden cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-primary'
-        onClick={onClick}
+        onClick={onImageClick}
         type='button'
         aria-label='View photo'
       >
@@ -79,7 +80,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
         )}
       </button>
 
-      <div className='p-4 space-y-3'>
+      <div className='p-4 space-y-3 cursor-pointer' onClick={onSelectClick}>
         <div className='space-y-1'>
           {caption && (
             <h3 className='font-medium text-sm line-clamp-1' title={caption}>
@@ -92,7 +93,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
             </p>
           )}
         </div>
-        <div className='flex items-center justify-between'>
+        <div className='flex items-center justify-between' onClick={(e) => e.stopPropagation()}>
           <div className='space-y-1'>
             <StarRating rating={userRating || avgRating} onRate={handleRate} interactive={!!fingerprint} size='sm' />
             <p className='text-[10px] text-muted-foreground font-medium uppercase tracking-wider'>

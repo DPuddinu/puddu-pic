@@ -9,7 +9,7 @@ import { SortPopover, type SortOrder } from '@/components/sort-popover';
 import { FilterSheet, type FilterState } from '@/components/filter-sheet';
 import { useSearchParams, usePathname } from 'next/navigation';
 import { UploadButton } from '@/components/upload-button';
-import { Pencil, Save, Trash2 } from 'lucide-react';
+import { Copy, Pencil, Save, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Link, useTransitionRouter } from 'next-view-transitions';
 import { to } from '@/lib/utils';
@@ -101,19 +101,19 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
     loadPhotos(true);
   }, [gallery?.id, gallery?._id, sortOrder, filters.minRating, filters.color, searchTerm]);
 
-  const handlePhotoClick = (e: React.MouseEvent, index: number, photoId: string) => {
-    if ((e.metaKey || e.ctrlKey) && isAdmin) {
-      e.preventDefault();
-      const newSelected = new Set(selectedPhotoIds);
-      if (newSelected.has(photoId)) {
-        newSelected.delete(photoId);
-      } else {
-        newSelected.add(photoId);
-      }
-      setSelectedPhotoIds(newSelected);
+  const handlePhotoSelectClick = (e: React.MouseEvent, photoId: string) => {
+    e.preventDefault();
+    const newSelected = new Set(selectedPhotoIds);
+    if (newSelected.has(photoId)) {
+      newSelected.delete(photoId);
     } else {
-      setSelectedPhotoIndex(index);
+      newSelected.add(photoId);
     }
+    setSelectedPhotoIds(newSelected);
+  };
+
+  const handlePhotoImageClick = (index: number) => {
+    setSelectedPhotoIndex(index);
   };
 
   const handleDeleteSelected = async () => {
@@ -237,6 +237,52 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
     );
   }, [photos, deferredSearchTerm]);
 
+  const selectedFilenamesCsv = useMemo(() => {
+    const filenames = filteredPhotos
+      .filter((photo) => selectedPhotoIds.has(photo.id))
+      .map((photo) => photo.filename)
+      .filter((filename): filename is string => Boolean(filename));
+    return filenames.join(',');
+  }, [filteredPhotos, selectedPhotoIds]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'a') return;
+
+      const target = event.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        (target instanceof HTMLElement && target.isContentEditable)
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      setSelectedPhotoIds(new Set(filteredPhotos.map((photo) => photo.id)));
+    };
+
+    globalThis.addEventListener('keydown', handleKeyDown);
+    return () => {
+      globalThis.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [filteredPhotos]);
+
+  const handleCopySelectionForLightroom = async () => {
+    if (!selectedFilenamesCsv) return;
+    if (!navigator.clipboard) {
+      toast.error('Clipboard is not available');
+      return;
+    }
+    const { error } = await to(navigator.clipboard.writeText(selectedFilenamesCsv));
+    if (error) {
+      toast.error('Could not copy selected filenames');
+      return;
+    }
+    toast.success('Selected filenames copied');
+  };
+
   const isGalleryLoading = gallerySlug && gallery === undefined;
   const isPhotosLoading = status === 'LoadingFirstPage';
 
@@ -336,8 +382,22 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
                 )}
               </div>
               <div className='flex items-center gap-2'>
+                {selectedPhotoIds.size > 0 && (
+                  <>
+                    <Button variant='secondary' onClick={handleCopySelectionForLightroom}>
+                      <Copy className='mr-2 size-4' />
+                      Copy Lightroom String
+                    </Button>
+                    <input
+                      readOnly
+                      value={selectedFilenamesCsv}
+                      className='h-9 w-72 rounded-md border bg-background px-3 text-xs'
+                      aria-label='Selected filenames for Lightroom'
+                    />
+                  </>
+                )}
                 {selectedPhotoIds.size > 0 && isAdmin && (
-                  <Button variant='destructive' size='sm' onClick={handleDeleteSelected}>
+                  <Button variant='destructive' onClick={handleDeleteSelected}>
                     <Trash2 className='mr-2 size-4' />
                     Delete Selected
                   </Button>
@@ -382,7 +442,8 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
                       caption={photo.caption}
                       filename={photo.filename}
                       isSelected={selectedPhotoIds.has(photo.id)}
-                      onClick={(e) => handlePhotoClick(e, index, photo.id)}
+                      onImageClick={() => handlePhotoImageClick(index)}
+                      onSelectClick={(e) => handlePhotoSelectClick(e, photo.id)}
                       onRateOptimistic={(newRating) => handlePhotoRateOptimistic(photo.id, newRating)}
                       onRateConfirmed={(result) => handlePhotoRateConfirmed(photo.id, result)}
                       onColorOptimistic={(newColor) => handlePhotoColorOptimistic(photo.id, newColor)}
