@@ -402,10 +402,12 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
                     Delete Selected
                   </Button>
                 )}
-                <UploadButton 
-                  galleryId={gallery?.id || gallery?._id} 
-                  onUploadComplete={() => loadPhotos(true)} 
-                />
+                {isAdmin && (
+                  <UploadButton
+                    galleryId={gallery?.id || gallery?._id}
+                    onUploadComplete={() => loadPhotos(true)}
+                  />
+                )}
                 <FilterSheet filters={filters} onFiltersChange={setFilters} />
                 <SortPopover value={sortOrder} onChange={setSortOrder} />
               </div>
