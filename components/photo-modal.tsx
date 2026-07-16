@@ -22,6 +22,9 @@ const PRIORITY_RADIUS = 2;
 const RENDER_ALL_LIMIT = 36;
 const MODAL_IMAGE_SIZES = '100vw';
 const MODAL_IMAGE_QUALITY = 75;
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 4;
+const ZOOM_EPS = 0.02;
 
 interface Photo {
   id: string;
@@ -48,26 +51,239 @@ interface ModalSlideProps {
   readonly photo: Photo;
   readonly shouldRender: boolean;
   readonly priority: boolean;
+  readonly isActive: boolean;
+  readonly onZoomChange: (zoomed: boolean) => void;
 }
 
-function ModalSlide({ photo, shouldRender, priority }: ModalSlideProps) {
+function clampZoom(scale: number) {
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale));
+}
+
+function touchDistance(a: Touch, b: Touch) {
+  return Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
+}
+
+function touchMidpoint(a: Touch, b: Touch) {
+  return {
+    x: (a.clientX + b.clientX) / 2,
+    y: (a.clientY + b.clientY) / 2,
+  };
+}
+
+function clampPan(scale: number, x: number, y: number, width: number, height: number) {
+  if (scale <= 1 + ZOOM_EPS) return { x: 0, y: 0 };
+  const maxX = ((scale - 1) * width) / 2;
+  const maxY = ((scale - 1) * height) / 2;
+  return {
+    x: Math.min(maxX, Math.max(-maxX, x)),
+    y: Math.min(maxY, Math.max(-maxY, y)),
+  };
+}
+
+function ModalSlide({ photo, shouldRender, priority, isActive, onZoomChange }: ModalSlideProps) {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const scaleRef = useRef(1);
+  const xRef = useRef(0);
+  const yRef = useRef(0);
+  const pinchRef = useRef<{
+    distance: number;
+    scale: number;
+    x: number;
+    y: number;
+  } | null>(null);
+  const panRef = useRef<{
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
+  const onZoomChangeRef = useRef(onZoomChange);
+  const [touchLocked, setTouchLocked] = useState(false);
+
+  useEffect(() => {
+    onZoomChangeRef.current = onZoomChange;
+  }, [onZoomChange]);
+
+  function applyTransform() {
+    const el = contentRef.current;
+    if (!el) return;
+    el.style.transform = `translate3d(${xRef.current}px, ${yRef.current}px, 0) scale(${scaleRef.current})`;
+  }
+
+  function reportZoom() {
+    const zoomed = scaleRef.current > 1 + ZOOM_EPS;
+    setTouchLocked(zoomed);
+    onZoomChangeRef.current(zoomed);
+  }
+
+  function resetZoom(notify: boolean) {
+    scaleRef.current = 1;
+    xRef.current = 0;
+    yRef.current = 0;
+    pinchRef.current = null;
+    panRef.current = null;
+    applyTransform();
+    setTouchLocked(false);
+    if (notify) onZoomChangeRef.current(false);
+  }
+
+  useEffect(() => {
+    if (!isActive) resetZoom(false);
+  }, [isActive]);
+
+  useEffect(() => {
+    if (!shouldRender || !isActive) return;
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+
+    const settlePan = () => {
+      const rect = viewport.getBoundingClientRect();
+      const next = clampPan(scaleRef.current, xRef.current, yRef.current, rect.width, rect.height);
+      xRef.current = next.x;
+      yRef.current = next.y;
+      if (scaleRef.current <= 1 + ZOOM_EPS) {
+        scaleRef.current = 1;
+        xRef.current = 0;
+        yRef.current = 0;
+      }
+      applyTransform();
+      reportZoom();
+    };
+
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length === 2) {
+        const a = event.touches.item(0);
+        const b = event.touches.item(1);
+        if (!a || !b) return;
+        setTouchLocked(true);
+        onZoomChangeRef.current(true);
+        pinchRef.current = {
+          distance: touchDistance(a, b),
+          scale: scaleRef.current,
+          x: xRef.current,
+          y: yRef.current,
+        };
+        panRef.current = null;
+        return;
+      }
+
+      if (event.touches.length === 1 && scaleRef.current > 1 + ZOOM_EPS) {
+        const t = event.touches.item(0);
+        if (!t) return;
+        pinchRef.current = null;
+        panRef.current = {
+          startX: t.clientX,
+          startY: t.clientY,
+          originX: xRef.current,
+          originY: yRef.current,
+        };
+      }
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (event.touches.length === 2 && pinchRef.current) {
+        event.preventDefault();
+        const a = event.touches.item(0);
+        const b = event.touches.item(1);
+        if (!a || !b) return;
+
+        const pinch = pinchRef.current;
+        if (pinch.distance <= 0) return;
+
+        const nextScale = clampZoom(pinch.scale * (touchDistance(a, b) / pinch.distance));
+        const mid = touchMidpoint(a, b);
+        const rect = viewport.getBoundingClientRect();
+        const offsetX = mid.x - rect.left - rect.width / 2;
+        const offsetY = mid.y - rect.top - rect.height / 2;
+        const focalX = (offsetX - pinch.x) / pinch.scale;
+        const focalY = (offsetY - pinch.y) / pinch.scale;
+
+        scaleRef.current = nextScale;
+        xRef.current = offsetX - focalX * nextScale;
+        yRef.current = offsetY - focalY * nextScale;
+
+        const clamped = clampPan(nextScale, xRef.current, yRef.current, rect.width, rect.height);
+        xRef.current = clamped.x;
+        yRef.current = clamped.y;
+        applyTransform();
+        reportZoom();
+        return;
+      }
+
+      if (event.touches.length === 1 && panRef.current && scaleRef.current > 1 + ZOOM_EPS) {
+        event.preventDefault();
+        const t = event.touches.item(0);
+        if (!t) return;
+        const pan = panRef.current;
+        const rect = viewport.getBoundingClientRect();
+        const next = clampPan(
+          scaleRef.current,
+          pan.originX + (t.clientX - pan.startX),
+          pan.originY + (t.clientY - pan.startY),
+          rect.width,
+          rect.height
+        );
+        xRef.current = next.x;
+        yRef.current = next.y;
+        applyTransform();
+      }
+    };
+
+    const onTouchEnd = (event: TouchEvent) => {
+      if (event.touches.length < 2) {
+        pinchRef.current = null;
+      }
+      if (event.touches.length === 0) {
+        panRef.current = null;
+        settlePan();
+      } else if (event.touches.length === 1 && scaleRef.current > 1 + ZOOM_EPS) {
+        const t = event.touches.item(0);
+        if (!t) return;
+        panRef.current = {
+          startX: t.clientX,
+          startY: t.clientY,
+          originX: xRef.current,
+          originY: yRef.current,
+        };
+      }
+    };
+
+    viewport.addEventListener('touchstart', onTouchStart, { passive: true });
+    viewport.addEventListener('touchmove', onTouchMove, { passive: false });
+    viewport.addEventListener('touchend', onTouchEnd);
+    viewport.addEventListener('touchcancel', onTouchEnd);
+
+    return () => {
+      viewport.removeEventListener('touchstart', onTouchStart);
+      viewport.removeEventListener('touchmove', onTouchMove);
+      viewport.removeEventListener('touchend', onTouchEnd);
+      viewport.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [shouldRender, isActive, photo.id]);
+
   if (!shouldRender) {
     return <div className='relative size-full shrink-0 snap-center snap-always bg-black' />;
   }
 
   return (
     <div className='relative size-full shrink-0 snap-center snap-always bg-black'>
-      <div className='absolute inset-4'>
-        <Image
-          src={photo.imageUrl}
-          alt={photo.caption || photo.filename || 'Photo'}
-          fill
-          sizes={MODAL_IMAGE_SIZES}
-          quality={MODAL_IMAGE_QUALITY}
-          priority={priority}
-          className='object-contain object-center pointer-events-none'
-          draggable={false}
-        />
+      <div
+        ref={viewportRef}
+        className={cn('absolute inset-4 overflow-hidden', touchLocked ? 'touch-none' : 'touch-pan-x')}
+      >
+        <div ref={contentRef} className='relative size-full origin-center will-change-transform'>
+          <Image
+            src={photo.imageUrl}
+            alt={photo.caption || photo.filename || 'Photo'}
+            fill
+            sizes={MODAL_IMAGE_SIZES}
+            quality={MODAL_IMAGE_QUALITY}
+            priority={priority}
+            className='object-contain object-center pointer-events-none'
+            draggable={false}
+          />
+        </div>
       </div>
     </div>
   );
@@ -169,6 +385,7 @@ function PhotoModalChrome({
 
 export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhotoColorChanged, onIndexChange, onNearEnd }: PhotoModalProps) {
   const [currentIndex, setCurrentIndex] = useState(() => clampIndex(initialIndex, photos.length));
+  const [isZoomed, setIsZoomed] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const currentIndexRef = useRef(currentIndex);
   const committedIndexRef = useRef(currentIndex);
@@ -184,6 +401,7 @@ export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhot
 
   useEffect(() => {
     currentIndexRef.current = currentIndex;
+    setIsZoomed(false);
   }, [currentIndex]);
 
   useEffect(() => {
@@ -437,7 +655,10 @@ export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhot
       <section
         ref={scrollRef}
         aria-label='Photo carousel'
-        className='grid size-full min-w-0 grid-flow-col auto-cols-[100%] overflow-x-auto overscroll-x-contain snap-x snap-mandatory no-scrollbar select-none touch-pan-x'
+        className={cn(
+          'grid size-full min-w-0 grid-flow-col auto-cols-[100%] overscroll-x-contain snap-x snap-mandatory no-scrollbar select-none',
+          isZoomed ? 'overflow-hidden touch-none' : 'overflow-x-auto touch-pan-x'
+        )}
       >
         {optimisticPhotos.map((photo, index) => {
           const distance = Math.abs(index - currentIndex);
@@ -450,6 +671,8 @@ export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhot
               photo={photo}
               shouldRender={shouldRender}
               priority={priority}
+              isActive={index === currentIndex}
+              onZoomChange={setIsZoomed}
             />
           );
         })}
