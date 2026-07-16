@@ -44,6 +44,7 @@ export function StarRating({
             type="button"
             disabled={!interactive}
             onClick={() => onRate?.(star)}
+            aria-label={`Rate ${star} star${star === 1 ? '' : 's'}`}
             className={cn(
               "transition-all",
               interactive ? "hover:scale-110 cursor-pointer" : "cursor-default",

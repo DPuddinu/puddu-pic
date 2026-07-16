@@ -18,3 +18,13 @@ export async function isAdmin() {
     return false;
   }
 }
+
+export async function getAuth() {
+  return { isAdmin: await isAdmin() };
+}
+
+export async function requireAuth() {
+  if (!(await isAdmin())) {
+    throw new Error('Unauthorized');
+  }
+}

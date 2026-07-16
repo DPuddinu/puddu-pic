@@ -54,7 +54,7 @@ function FilterContent({ filters, onFiltersChange }: FilterContentProps) {
         <div className='flex items-center justify-between'>
           <h3 className='text-sm font-medium'>Filter by rating</h3>
           {filters.minRating !== null && (
-            <button onClick={() => onFiltersChange({ ...filters, minRating: null })} className='text-[10px] text-muted-foreground hover:underline'>
+            <button type='button' onClick={() => onFiltersChange({ ...filters, minRating: null })} className='text-[10px] text-muted-foreground hover:underline'>
               Clear
             </button>
           )}
@@ -78,7 +78,7 @@ function FilterContent({ filters, onFiltersChange }: FilterContentProps) {
         <div className='flex items-center justify-between'>
           <h3 className='text-sm font-medium'>Filter by color</h3>
           {filters.color !== null && (
-            <button onClick={() => onFiltersChange({ ...filters, color: null })} className='text-[10px] text-muted-foreground hover:underline'>
+            <button type='button' onClick={() => onFiltersChange({ ...filters, color: null })} className='text-[10px] text-muted-foreground hover:underline'>
               Clear
             </button>
           )}

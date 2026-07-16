@@ -2,7 +2,7 @@
 
 import { SignJWT } from 'jose';
 import { cookies } from 'next/headers';
-import { JWT_SECRET } from '@/lib/auth';
+import { getAuth, JWT_SECRET } from '@/lib/auth';
 
 export async function adminLogin(formData: FormData) {
   const username = formData.get('username');
@@ -33,6 +33,7 @@ export async function adminLogin(formData: FormData) {
 }
 
 export async function adminLogout() {
+  await getAuth();
   const cookieStore = await cookies();
   cookieStore.delete('admin_token');
   return { success: true };

@@ -8,6 +8,7 @@ export default function NotFound() {
           src='/pepe-404-polygonal.png'
           alt='Pepe the cat looking lost'
           fill
+          sizes='70vh'
           className='object-cover grayscale'
           priority
         />

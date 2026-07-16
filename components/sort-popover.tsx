@@ -37,6 +37,7 @@ export function SortPopover({ value, onChange }: SortPopoverProps) {
           {SORT_OPTIONS.map((option) => (
             <button
               key={option.value}
+              type='button'
               onClick={() => {
                 onChange(option.value);
                 setOpen(false);

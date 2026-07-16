@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Loader2, Plus, Pencil, Trash2, Folder, Database, Check } from 'lucide-react';
 import { Link } from 'next-view-transitions';
+import Image from 'next/image';
 import { to } from '@/lib/utils';
 import { listGalleriesAction, createGalleryAction, updateGalleryNameAction, deleteGalleryAction } from '@/actions/galleries';
 import { getStorageUsageAction } from '@/actions/photos';
@@ -136,7 +137,13 @@ export function GalleriesList({
         <Link href={`/gallery/${gallery.slug}`} prefetch={true}>
           <div className='relative aspect-video bg-muted overflow-hidden'>
             {gallery.previewUrl ? (
-              <img src={gallery.previewUrl} alt={gallery.name} className='object-cover size-full group-hover:scale-105 transition-transform' />
+              <Image
+                src={gallery.previewUrl}
+                alt={gallery.name}
+                fill
+                sizes='(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw'
+                className='object-cover group-hover:scale-105 transition-transform'
+              />
             ) : (
               <div className='flex items-center justify-center size-full text-muted-foreground'>
                 <Folder className='size-10' />

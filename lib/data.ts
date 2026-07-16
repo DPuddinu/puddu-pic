@@ -1,8 +1,36 @@
 import { cacheLife, cacheTag } from "next/cache";
-import { listGalleriesAction } from "@/actions/galleries";
 import { db } from "@/db";
 import { galleries, photos, ratings } from "@/db/schema";
 import { eq, and, gte, desc, asc, or, like } from "drizzle-orm";
+
+export async function listGalleriesWithPreviews() {
+  const allGalleries = await db.select()
+    .from(galleries)
+    .orderBy(desc(galleries.createdAt));
+
+  return await Promise.all(
+    allGalleries.map(async (g) => {
+      const galleryPhotos = await db.select()
+        .from(photos)
+        .where(eq(photos.galleryId, g.id));
+
+      let previewUrl = null;
+      const firstPhoto = galleryPhotos[0];
+      if (firstPhoto) {
+        previewUrl = firstPhoto.r2Key
+          ? `${process.env.R2_PUBLIC_URL}/${firstPhoto.r2Key}`
+          : null;
+      }
+
+      return {
+        ...g,
+        _id: g.id, // For compatibility with Convex frontend
+        photoCount: galleryPhotos.length,
+        previewUrl,
+      };
+    })
+  );
+}
 
 export async function getCachedGalleryBySlug(slug: string) {
   "use cache";
@@ -34,7 +62,7 @@ export async function getCachedGalleries() {
   cacheTag("galleries");
   cacheLife("max");
 
-  return await listGalleriesAction();
+  return await listGalleriesWithPreviews();
 }
 
 export async function getCachedStorageUsage() {

@@ -2,7 +2,7 @@
 
 import { X, ChevronLeft, ChevronRight } from 'lucide-react';
 import Image from 'next/image';
-import { useEffect, useState, useRef, useCallback, useOptimistic } from 'react';
+import { useEffect, useState, useRef, useOptimistic, useLayoutEffect } from 'react';
 import { StarRating } from './star-rating';
 import { usePhotoStore } from '@/lib/store';
 import { cn } from '@/lib/utils';
@@ -16,6 +16,12 @@ const SELECTION_COLORS = [
   { name: 'green', class: 'bg-emerald-500' },
   { name: 'blue', class: 'bg-blue-500' },
 ];
+
+const KEEP_RADIUS = 5;
+const PRIORITY_RADIUS = 2;
+const RENDER_ALL_LIMIT = 36;
+const MODAL_IMAGE_SIZES = '100vw';
+const MODAL_IMAGE_QUALITY = 75;
 
 interface Photo {
   id: string;
@@ -39,42 +45,26 @@ interface PhotoModalProps {
 
 interface ModalSlideProps {
   readonly photo: Photo;
-  readonly isActive: boolean;
+  readonly shouldRender: boolean;
   readonly priority: boolean;
 }
 
-function ModalSlide({ photo, isActive, priority }: ModalSlideProps) {
-  const [loaded, setLoaded] = useState(false);
-
-  if (!isActive) {
-    return <div className='relative size-full snap-center' />;
+function ModalSlide({ photo, shouldRender, priority }: ModalSlideProps) {
+  if (!shouldRender) {
+    return <div className='relative size-full shrink-0 snap-center snap-always bg-black' />;
   }
 
   return (
-    <div className='relative size-full snap-center'>
+    <div className='relative size-full shrink-0 snap-center snap-always bg-black'>
       <div className='absolute inset-4'>
         <Image
           src={photo.imageUrl}
-          alt=''
-          aria-hidden
+          alt={photo.caption || photo.filename || 'Photo'}
           fill
-          sizes='(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw'
+          sizes={MODAL_IMAGE_SIZES}
+          quality={MODAL_IMAGE_QUALITY}
           priority={priority}
           className='object-contain object-center pointer-events-none'
-          draggable={false}
-        />
-        <Image
-          src={photo.imageUrl}
-          alt={photo.caption || 'Full resolution'}
-          fill
-          sizes='100vw'
-          quality={70}
-          priority={priority}
-          onLoad={() => setLoaded(true)}
-          className={cn(
-            'object-contain object-center pointer-events-none transition-opacity duration-300',
-            loaded ? 'opacity-100' : 'opacity-0'
-          )}
           draggable={false}
         />
       </div>
@@ -82,15 +72,121 @@ function ModalSlide({ photo, isActive, priority }: ModalSlideProps) {
   );
 }
 
+function clampIndex(index: number, length: number) {
+  if (length <= 0) return 0;
+  return Math.min(Math.max(0, index), length - 1);
+}
+
+function indexFromScroll(scrollLeft: number, width: number, length: number) {
+  if (width <= 0 || length <= 0) return 0;
+  return clampIndex(Math.round(scrollLeft / width), length);
+}
+
+function PhotoModalChrome({
+  currentPhoto,
+  fingerprint,
+  onClose,
+  onPrev,
+  onNext,
+  onRate,
+  onColorSelect,
+  children,
+}: {
+  readonly currentPhoto: Photo;
+  readonly fingerprint: string | null;
+  readonly onClose: () => void;
+  readonly onPrev: () => void;
+  readonly onNext: () => void;
+  readonly onRate: (rating: number) => void;
+  readonly onColorSelect: (color: string) => void;
+  readonly children: React.ReactNode;
+}) {
+  return (
+    <div className='fixed inset-0 z-100 flex items-center justify-center bg-black photo-modal-open group/modal'>
+      <button
+        type='button'
+        onClick={onClose}
+        aria-label='Close photo'
+        className='absolute top-6 right-6 z-110 p-2.5 rounded-full bg-black/50 hover:bg-black/70 text-white active:scale-90 border border-white/10'
+      >
+        <X className='size-6' />
+      </button>
+
+      <div className='relative flex size-full min-w-0 items-center justify-center overflow-hidden'>
+        <button
+          type='button'
+          onClick={onPrev}
+          aria-label='Previous photo'
+          className='absolute left-4 md:left-6 z-110 p-3 md:p-4 rounded-full bg-black/50 hover:bg-black/70 text-white active:scale-90 border border-white/10 flex items-center justify-center opacity-0 group-hover/modal:opacity-100 transition-opacity cursor-pointer'
+        >
+          <ChevronLeft className='size-6 md:size-8' />
+        </button>
+
+        {children}
+
+        <div className='absolute bottom-4 md:bottom-10 left-1/2 -translate-x-1/2 w-full max-w-sm px-4 z-110'>
+          <div className='flex flex-col items-center gap-2.5 p-4 bg-black/70 rounded-3xl border border-white/10 shadow-2xl'>
+            <div className='flex items-center justify-between gap-3 w-full'>
+              <StarRating
+                rating={currentPhoto.userRating || currentPhoto.avgRating}
+                onRate={onRate}
+                interactive={!!fingerprint}
+                size='sm'
+              />
+              <div className='flex gap-3'>
+                {SELECTION_COLORS.map((c) => (
+                  <button
+                    key={c.name}
+                    type='button'
+                    onClick={() => onColorSelect(c.name)}
+                    className={cn(
+                      'size-3 rounded-full transition-all hover:scale-125 active:scale-95',
+                      c.class,
+                      currentPhoto.color === c.name ? 'ring-2 ring-offset-2 ring-white scale-110' : 'opacity-40 hover:opacity-100'
+                    )}
+                    title={`Mark as ${c.name}`}
+                    aria-label={`Mark as ${c.name}`}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <button
+          type='button'
+          onClick={onNext}
+          aria-label='Next photo'
+          className='absolute right-4 md:right-6 z-110 p-3 md:p-4 rounded-full bg-black/50 hover:bg-black/70 text-white active:scale-90 border border-white/10 flex items-center justify-center opacity-0 group-hover/modal:opacity-100 transition-opacity cursor-pointer'
+        >
+          <ChevronRight className='size-6 md:size-8' />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhotoColorChanged, onIndexChange }: PhotoModalProps) {
-  const [currentIndex, setCurrentIndex] = useState(initialIndex);
+  const [currentIndex, setCurrentIndex] = useState(() => clampIndex(initialIndex, photos.length));
   const scrollRef = useRef<HTMLDivElement>(null);
-  const currentIndexRef = useRef(initialIndex);
-  const lastNavIndexRef = useRef(-1);
-  
+  const currentIndexRef = useRef(currentIndex);
+  const committedIndexRef = useRef(currentIndex);
+  const initialIndexRef = useRef(initialIndex);
+  const photoCountRef = useRef(photos.length);
+  const onIndexChangeRef = useRef(onIndexChange);
+  const onCloseRef = useRef(onClose);
+  const scrollRafRef = useRef(0);
+
   const fingerprint = usePhotoStore((state) => state.fingerprint);
 
-  currentIndexRef.current = currentIndex;
+  useEffect(() => {
+    currentIndexRef.current = currentIndex;
+  }, [currentIndex]);
+
+  useEffect(() => {
+    onIndexChangeRef.current = onIndexChange;
+    onCloseRef.current = onClose;
+  }, [onIndexChange, onClose]);
 
   const [optimisticPhotos, setOptimisticPhotos] = useOptimistic(
     photos,
@@ -125,60 +221,115 @@ export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhot
     }
   );
 
-  const scrollToIndex = useCallback((index: number, behavior: ScrollBehavior = 'smooth') => {
-    if (!scrollRef.current) return;
-    scrollRef.current.scrollTo({
-      left: index * scrollRef.current.clientWidth,
-      behavior,
-    });
-  }, []);
-
-  const goToIndex = useCallback(
-    (index: number, behavior: ScrollBehavior = 'smooth') => {
-      const len = optimisticPhotos.length;
-      if (len === 0) return;
-      const nextIndex = ((index % len) + len) % len;
-      lastNavIndexRef.current = nextIndex;
-      currentIndexRef.current = nextIndex;
-      setCurrentIndex(nextIndex);
-      scrollToIndex(nextIndex, behavior);
-      onIndexChange?.(nextIndex);
-    },
-    [optimisticPhotos.length, onIndexChange, scrollToIndex]
-  );
+  const photoCount = optimisticPhotos.length;
+  const renderAll = photoCount <= RENDER_ALL_LIMIT;
 
   useEffect(() => {
-    if (initialIndex === lastNavIndexRef.current) {
-      setCurrentIndex(initialIndex);
-      return;
+    photoCountRef.current = photoCount;
+  }, [photoCount]);
+
+  const scrollToIndex = (index: number, behavior: ScrollBehavior = 'smooth') => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({
+      left: index * el.clientWidth,
+      behavior,
+    });
+  };
+
+  const commitIndex = (index: number, syncUrl: boolean) => {
+    const nextIndex = clampIndex(index, photoCountRef.current);
+    if (currentIndexRef.current !== nextIndex) {
+      currentIndexRef.current = nextIndex;
+      setCurrentIndex(nextIndex);
     }
-    lastNavIndexRef.current = initialIndex;
-    currentIndexRef.current = initialIndex;
-    setCurrentIndex(initialIndex);
-    scrollToIndex(initialIndex, 'instant');
-  }, [initialIndex, scrollToIndex]);
+    if (syncUrl && committedIndexRef.current !== nextIndex) {
+      committedIndexRef.current = nextIndex;
+      initialIndexRef.current = nextIndex;
+      onIndexChangeRef.current?.(nextIndex);
+    }
+  };
+
+  const goToIndexRef = useRef<(index: number, behavior?: ScrollBehavior) => void>(() => {});
+  useEffect(() => {
+    goToIndexRef.current = (index: number, behavior: ScrollBehavior = 'smooth') => {
+      const len = photoCountRef.current;
+      if (len === 0) return;
+      const nextIndex = ((index % len) + len) % len;
+      const crossed = Math.abs(nextIndex - currentIndexRef.current) > 1;
+      const clamped = clampIndex(nextIndex, len);
+      if (currentIndexRef.current !== clamped) {
+        currentIndexRef.current = clamped;
+        setCurrentIndex(clamped);
+      }
+      if (committedIndexRef.current !== clamped) {
+        committedIndexRef.current = clamped;
+        onIndexChangeRef.current?.(clamped);
+      }
+      const el = scrollRef.current;
+      if (el) {
+        el.scrollTo({
+          left: clamped * el.clientWidth,
+          behavior: crossed ? 'instant' : behavior,
+        });
+      }
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (initialIndexRef.current === initialIndex) return;
+    initialIndexRef.current = initialIndex;
+    const nextIndex = clampIndex(initialIndex, photoCountRef.current);
+    committedIndexRef.current = nextIndex;
+    currentIndexRef.current = nextIndex;
+    setCurrentIndex(nextIndex);
+    scrollToIndex(nextIndex, 'instant');
+  }, [initialIndex]);
+
+  useLayoutEffect(() => {
+    scrollToIndex(currentIndexRef.current, 'instant');
+  }, []);
 
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
 
-    const alignToNearest = () => {
+    let scrollEndTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
+    const supportsScrollEnd = 'onscrollend' in globalThis;
+
+    const syncFromScroll = (syncUrl: boolean) => {
       const width = el.clientWidth;
-      if (width === 0) return;
-      const newIndex = Math.min(
-        Math.max(0, Math.round(el.scrollLeft / width)),
-        optimisticPhotos.length - 1
-      );
-      const target = newIndex * width;
-      if (Math.abs(el.scrollLeft - target) > 1) {
-        el.scrollTo({ left: target, behavior: 'instant' });
+      const newIndex = indexFromScroll(el.scrollLeft, width, photoCountRef.current);
+      if (syncUrl) {
+        const target = newIndex * width;
+        if (width > 0 && Math.abs(el.scrollLeft - target) > 1) {
+          el.scrollTo({ left: target, behavior: 'instant' });
+        }
       }
-      if (newIndex !== lastNavIndexRef.current) {
-        lastNavIndexRef.current = newIndex;
-        currentIndexRef.current = newIndex;
-        setCurrentIndex(newIndex);
-        onIndexChange?.(newIndex);
+      commitIndex(newIndex, syncUrl);
+    };
+
+    const handleScroll = () => {
+      if (scrollRafRef.current) return;
+      scrollRafRef.current = requestAnimationFrame(() => {
+        scrollRafRef.current = 0;
+        syncFromScroll(false);
+      });
+
+      if (!supportsScrollEnd) {
+        if (scrollEndTimer !== undefined) globalThis.clearTimeout(scrollEndTimer);
+        scrollEndTimer = globalThis.setTimeout(() => {
+          syncFromScroll(true);
+        }, 120);
       }
+    };
+
+    const handleScrollEnd = () => {
+      if (scrollRafRef.current) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = 0;
+      }
+      syncFromScroll(true);
     };
 
     const handleResize = () => {
@@ -189,30 +340,38 @@ export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhot
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        goToIndex(currentIndexRef.current - 1);
+        goToIndexRef.current(currentIndexRef.current - 1);
       }
       if (e.key === 'ArrowRight') {
         e.preventDefault();
-        goToIndex(currentIndexRef.current + 1);
+        goToIndexRef.current(currentIndexRef.current + 1);
       }
     };
 
-    el.addEventListener('scrollend', alignToNearest);
+    el.addEventListener('scroll', handleScroll, { passive: true });
+    if (supportsScrollEnd) {
+      el.addEventListener('scrollend', handleScrollEnd);
+    }
     globalThis.addEventListener('resize', handleResize);
     globalThis.addEventListener('keydown', handleKeyDown);
 
     return () => {
-      el.removeEventListener('scrollend', alignToNearest);
+      if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
+      globalThis.clearTimeout(scrollEndTimer);
+      el.removeEventListener('scroll', handleScroll);
+      if (supportsScrollEnd) {
+        el.removeEventListener('scrollend', handleScrollEnd);
+      }
       globalThis.removeEventListener('resize', handleResize);
       globalThis.removeEventListener('keydown', handleKeyDown);
     };
-  }, [goToIndex, onClose, onIndexChange, optimisticPhotos.length]);
+  }, []);
 
-  const handlePrev = () => goToIndex(currentIndexRef.current - 1);
-  const handleNext = () => goToIndex(currentIndexRef.current + 1);
+  const handlePrev = () => goToIndexRef.current(currentIndexRef.current - 1);
+  const handleNext = () => goToIndexRef.current(currentIndexRef.current + 1);
 
   const currentPhoto = optimisticPhotos[currentIndex];
 
@@ -240,77 +399,35 @@ export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhot
   if (!currentPhoto) return null;
 
   return (
-    <div className='fixed inset-0 z-100 flex items-center justify-center bg-black/95 backdrop-blur-sm animate-in fade-in duration-200 photo-modal-open group/modal'>
-      <button
-        onClick={onClose}
-        className='absolute top-6 right-6 z-110 p-2.5 rounded-full bg-black/20 hover:bg-black/40 text-white backdrop-blur-md active:scale-90 border border-white/10'
+    <PhotoModalChrome
+      currentPhoto={currentPhoto}
+      fingerprint={fingerprint}
+      onClose={onClose}
+      onPrev={handlePrev}
+      onNext={handleNext}
+      onRate={handleRate}
+      onColorSelect={handleColorSelect}
+    >
+      <section
+        ref={scrollRef}
+        aria-label='Photo carousel'
+        className='grid size-full min-w-0 grid-flow-col auto-cols-[100%] overflow-x-auto overscroll-x-contain snap-x snap-mandatory no-scrollbar select-none touch-pan-x'
       >
-        <X className='size-6' />
-      </button>
+        {optimisticPhotos.map((photo, index) => {
+          const distance = Math.abs(index - currentIndex);
+          const shouldRender = renderAll || distance <= KEEP_RADIUS;
+          const priority = distance <= PRIORITY_RADIUS;
 
-      <div className='relative flex size-full min-w-0 items-center justify-center overflow-hidden'>
-        <button
-          onClick={handlePrev}
-          className='absolute left-4 md:left-6 z-110 p-3 md:p-4 rounded-full bg-black/20 hover:bg-black/40 text-white backdrop-blur-md active:scale-90 border border-white/10 flex items-center justify-center opacity-0 group-hover/modal:opacity-100 transition-all cursor-pointer'
-        >
-          <ChevronLeft className='size-6 md:size-8' />
-        </button>
-
-
-        <section
-          ref={scrollRef}
-          aria-label='Photo carousel'
-          className='grid size-full min-w-0 grid-flow-col auto-cols-[100%] overflow-x-auto snap-x snap-mandatory no-scrollbar select-none'
-        >
-          {optimisticPhotos.map((photo, index) => {
-            const len = optimisticPhotos.length;
-            const forwardDistance = (index - currentIndex + len) % len;
-            const backwardDistance = (currentIndex - index + len) % len;
-            const circularDistance = Math.min(forwardDistance, backwardDistance);
-            const isActive = circularDistance <= 2;
-            const shouldPreload = forwardDistance <= 2 || backwardDistance <= 1;
-
-            return (
-              <ModalSlide key={photo.id} photo={photo} isActive={isActive} priority={shouldPreload} />
-            );
-          })}
-        </section>
-
-        <div className='absolute bottom-4 md:bottom-10 left-1/2 -translate-x-1/2 w-full max-w-sm px-4 z-110'>
-          <div className='flex flex-col items-center gap-2.5 p-4 bg-black/40 hover:bg-black/50 rounded-3xl border border-white/10 backdrop-blur-xl transition-all shadow-2xl'>
-            <div className='flex items-center justify-between gap-3 w-full'>
-              <StarRating
-                rating={currentPhoto.userRating || currentPhoto.avgRating}
-                onRate={handleRate}
-                interactive={!!fingerprint}
-                size='sm'
-              />
-              <div className='flex gap-3'>
-                {SELECTION_COLORS.map((c) => (
-                  <button
-                    key={c.name}
-                    type='button'
-                    onClick={() => handleColorSelect(c.name)}
-                    className={cn(
-                      'size-3 rounded-full transition-all hover:scale-125 active:scale-95',
-                      c.class,
-                      currentPhoto.color === c.name ? 'ring-2 ring-offset-2 ring-white scale-110' : 'opacity-40 hover:opacity-100'
-                    )}
-                    title={`Mark as ${c.name}`}
-                  />
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <button
-          onClick={handleNext}
-          className='absolute right-4 md:right-6 z-110 p-3 md:p-4 rounded-full bg-black/20 hover:bg-black/40 text-white backdrop-blur-md active:scale-90 border border-white/10 flex items-center justify-center opacity-0 group-hover/modal:opacity-100 transition-all cursor-pointer'
-        >
-          <ChevronRight className='size-6 md:size-8' />
-        </button>
-      </div>
-    </div>
+          return (
+            <ModalSlide
+              key={photo.id}
+              photo={photo}
+              shouldRender={shouldRender}
+              priority={priority}
+            />
+          );
+        })}
+      </section>
+    </PhotoModalChrome>
   );
 }

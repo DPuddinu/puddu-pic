@@ -6,6 +6,7 @@ import { eq, and, gte, like, or } from 'drizzle-orm';
 import { revalidatePath, updateTag } from 'next/cache';
 import { deleteR2Object, getR2DownloadUrl } from '@/lib/r2';
 import { getCachedPhotosPaginated } from '@/lib/data';
+import { getAuth, requireAuth } from '@/lib/auth';
 
 export async function sendPhotoAction(args: {
   r2Key?: string;
@@ -13,6 +14,8 @@ export async function sendPhotoAction(args: {
   caption?: string;
   filename?: string;
 }) {
+  await requireAuth();
+
   await db.insert(photos).values({
     r2Key: args.r2Key,
     galleryId: args.galleryId,
@@ -32,6 +35,8 @@ export async function ratePhotoAction(args: {
   rating: number;
   clientFingerprint: string;
 }) {
+  await getAuth();
+
   const photo = await db.select().from(photos).where(eq(photos.id, args.photoId)).then(res => res[0]);
   if (!photo) throw new Error("Photo not found");
 
@@ -94,6 +99,8 @@ export async function ratePhotoAction(args: {
 }
 
 export async function updatePhotoColorAction(photoId: string, color?: string) {
+  await requireAuth();
+
   const photo = await db.select().from(photos).where(eq(photos.id, photoId)).then(res => res[0]);
   if (!photo) return null;
 
@@ -118,6 +125,8 @@ export async function updatePhotoColorAction(photoId: string, color?: string) {
 }
 
 export async function deletePhotoAction(photoId: string) {
+  await requireAuth();
+
   const photo = await db.select()
     .from(photos)
     .where(eq(photos.id, photoId))
@@ -158,6 +167,7 @@ export async function listPhotosPaginatedAction(args: {
   color?: string;
   searchTerm?: string;
 }) {
+  await getAuth();
   return await getCachedPhotosPaginated(args);
 }
 
@@ -166,6 +176,8 @@ function photoDownloadFilename(filename: string | null, r2Key: string) {
 }
 
 export async function getPhotoDownloadUrlAction(photoId: string) {
+  await getAuth();
+
   const photo = await db.select().from(photos).where(eq(photos.id, photoId)).then((res) => res[0]);
   if (!photo?.r2Key) {
     throw new Error('Photo not found');
@@ -182,6 +194,8 @@ export async function listGalleryDownloadUrlsAction(args: {
   color?: string;
   searchTerm?: string;
 }) {
+  await getAuth();
+
   const conditions = [eq(photos.galleryId, args.galleryId)];
 
   if (args.minRating) {
@@ -225,6 +239,7 @@ export async function listGalleryDownloadUrlsAction(args: {
 }
 
 export async function getStorageUsageAction() {
+  await requireAuth();
   const { getCachedStorageUsage } = await import('@/lib/data');
   return await getCachedStorageUsage();
 }

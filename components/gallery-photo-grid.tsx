@@ -1,0 +1,106 @@
+'use client';
+
+import { PhotoCard, PhotoCardSkeleton } from '@/components/photo-card';
+
+interface GalleryPhoto {
+  id: string;
+  imageUrl: string;
+  avgRating: number;
+  userRating: number;
+  totalRatings: number;
+  color?: string;
+  caption?: string;
+  filename?: string;
+}
+
+interface GalleryPhotoGridProps {
+  readonly photos: readonly GalleryPhoto[];
+  readonly selectedPhotoIds: ReadonlySet<string>;
+  readonly status: 'LoadingFirstPage' | 'CanLoadMore' | 'LoadingMore' | 'Exhausted';
+  readonly isPhotosLoading: boolean;
+  readonly searchTerm: string;
+  readonly galleryId?: string;
+  readonly loadMoreRef: (node: HTMLDivElement | null) => void;
+  readonly onImageClick: (photoId: string) => void;
+  readonly onSelectClick: (e: React.SyntheticEvent, photoId: string) => void;
+  readonly onRateOptimistic: (photoId: string, newRating: number) => void;
+  readonly onRateConfirmed: (photoId: string, result: { avgRating: number; totalRatings: number; userRating: number }) => void;
+  readonly onColorOptimistic: (photoId: string, newColor: string | undefined) => void;
+  readonly onColorConfirmed: (photoId: string, result: { color?: string } | null) => void;
+  readonly onDeleted: (photoId: string) => void;
+}
+
+export function GalleryPhotoGrid({
+  photos,
+  selectedPhotoIds,
+  status,
+  isPhotosLoading,
+  searchTerm,
+  galleryId,
+  loadMoreRef,
+  onImageClick,
+  onSelectClick,
+  onRateOptimistic,
+  onRateConfirmed,
+  onColorOptimistic,
+  onColorConfirmed,
+  onDeleted,
+}: GalleryPhotoGridProps) {
+  if (isPhotosLoading) {
+    return (
+      <div className='grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3'>
+        {Array.from({ length: 6 }).map((_, i) => (
+          <PhotoCardSkeleton key={`photos-skeleton-${String(i)}`} />
+        ))}
+      </div>
+    );
+  }
+
+  if (photos.length === 0) {
+    return (
+      <div className='flex flex-col items-center justify-center py-20 text-center'>
+        <p className='text-muted-foreground'>
+          {searchTerm ? 'No photos match your search' : 'This gallery is empty'}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className='grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3'>
+        {photos.map((photo) => (
+          <PhotoCard
+            key={photo.id}
+            id={photo.id}
+            imageUrl={photo.imageUrl}
+            avgRating={photo.avgRating}
+            userRating={photo.userRating}
+            totalRatings={photo.totalRatings}
+            color={photo.color}
+            caption={photo.caption}
+            filename={photo.filename}
+            isSelected={selectedPhotoIds.has(photo.id)}
+            onImageClick={() => onImageClick(photo.id)}
+            onSelectClick={(e) => onSelectClick(e, photo.id)}
+            onRateOptimistic={(newRating) => onRateOptimistic(photo.id, newRating)}
+            onRateConfirmed={(result) => onRateConfirmed(photo.id, result)}
+            onColorOptimistic={(newColor) => onColorOptimistic(photo.id, newColor)}
+            onColorConfirmed={(result) => onColorConfirmed(photo.id, result)}
+            onDeleted={onDeleted}
+          />
+        ))}
+      </div>
+
+      <div ref={loadMoreRef} className='mt-8 flex justify-center py-4'>
+        {status === 'LoadingMore' && (
+          <div className='grid w-full grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3'>
+            {Array.from({ length: 3 }).map((_, i) => (
+              <PhotoCardSkeleton key={`loading-skeleton-${galleryId}-${i}`} />
+            ))}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}

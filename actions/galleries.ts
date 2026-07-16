@@ -4,8 +4,12 @@ import { db } from '@/db';
 import { galleries, photos } from '@/db/schema';
 import { eq, desc } from 'drizzle-orm';
 import { revalidatePath, revalidateTag } from 'next/cache';
+import { getAuth, requireAuth } from '@/lib/auth';
+import { listGalleriesWithPreviews } from '@/lib/data';
 
 export async function createGalleryAction(name: string) {
+  await requireAuth();
+
   let slug = name
     .toLowerCase()
     .replaceAll(/[^\w\s-]/g, '')
@@ -34,35 +38,13 @@ export async function createGalleryAction(name: string) {
 }
 
 export async function listGalleriesAction() {
-  const allGalleries = await db.select()
-    .from(galleries)
-    .orderBy(desc(galleries.createdAt));
-
-  return await Promise.all(
-    allGalleries.map(async (g) => {
-      const galleryPhotos = await db.select()
-        .from(photos)
-        .where(eq(photos.galleryId, g.id));
-
-      let previewUrl = null;
-      const firstPhoto = galleryPhotos[0];
-      if (firstPhoto) {
-        previewUrl = firstPhoto.r2Key
-          ? `${process.env.R2_PUBLIC_URL}/${firstPhoto.r2Key}`
-          : null;
-      }
-
-      return {
-        ...g,
-        _id: g.id, // For compatibility with Convex frontend
-        photoCount: galleryPhotos.length,
-        previewUrl,
-      };
-    })
-  );
+  await requireAuth();
+  return await listGalleriesWithPreviews();
 }
 
 export async function getGalleryBySlugAction(slug: string) {
+  await getAuth();
+
   const gallery = await db.select()
     .from(galleries)
     .where(eq(galleries.slug, slug))
@@ -82,6 +64,8 @@ export async function getGalleryBySlugAction(slug: string) {
 }
 
 export async function updateGalleryNameAction(id: string, name: string) {
+  await requireAuth();
+
   const existing = await db.select()
     .from(galleries)
     .where(eq(galleries.id, id))
@@ -100,6 +84,8 @@ export async function updateGalleryNameAction(id: string, name: string) {
 }
 
 export async function deleteGalleryAction(id: string) {
+  await requireAuth();
+
   const existing = await db.select()
     .from(galleries)
     .where(eq(galleries.id, id))

@@ -28,7 +28,7 @@ interface PhotoCardProps {
   readonly filename?: string;
   readonly isSelected?: boolean;
   readonly onImageClick?: () => void;
-  readonly onSelectClick?: (e: React.MouseEvent) => void;
+  readonly onSelectClick?: (e: React.SyntheticEvent) => void;
   readonly onRateOptimistic?: (newRating: number) => void;
   readonly onRateConfirmed?: (result: { avgRating: number; totalRatings: number; userRating: number }) => void;
   readonly onColorOptimistic?: (newColor: string | undefined) => void;
@@ -70,9 +70,11 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
       </button>
       {isAdmin && (
         <button
+          type='button'
           onClick={handleDelete}
           className='absolute right-2 top-2 z-10 rounded-full bg-destructive/90 p-1.5 text-destructive-foreground transition-opacity '
           title='Delete photo'
+          aria-label='Delete photo'
         >
           <Trash2 className='size-4' />
         </button>
@@ -89,6 +91,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
             alt='Client Photo'
             fill
             sizes='(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw'
+            quality={75}
             onLoad={() => setLoaded(true)}
             className={cn(
               'object-cover transition-all duration-300 group-hover:scale-105',
@@ -108,7 +111,20 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
         )}
       </button>
 
-      <div className='p-4 space-y-3 cursor-pointer' onClick={onSelectClick}>
+      <div
+        role='button'
+        tabIndex={0}
+        className='p-4 space-y-3 cursor-pointer'
+        onClick={onSelectClick}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelectClick?.(e);
+          }
+        }}
+        aria-label={isSelected ? 'Deselect photo' : 'Select photo'}
+        aria-pressed={isSelected}
+      >
         <div className='space-y-1'>
           {caption && (
             <h3 className='font-medium text-sm line-clamp-1' title={caption}>
@@ -121,7 +137,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
             </p>
           )}
         </div>
-        <div className='flex items-center justify-between' onClick={(e) => e.stopPropagation()}>
+        <div className='flex items-center justify-between' onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
           <div className='space-y-1'>
             <StarRating rating={userRating || avgRating} onRate={handleRate} interactive={!!fingerprint} size='sm' />
             <p className='text-[10px] text-muted-foreground font-medium uppercase tracking-wider'>
@@ -141,6 +157,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
                   color === c.name ? 'ring-2 ring-offset-2 ring-primary scale-110' : 'opacity-40 hover:opacity-100'
                 )}
                 title={`Mark as ${c.name}`}
+                aria-label={`Mark as ${c.name}`}
               />
             ))}
           </div>

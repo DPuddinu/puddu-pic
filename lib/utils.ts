@@ -22,9 +22,3 @@ export async function to<T>(
     }
   }
 }
-
-export function handleError(error: unknown) {
-  const err = error instanceof Error ? error : new Error(String(error))
-  toast.error(err.message)
-  return err
-}
