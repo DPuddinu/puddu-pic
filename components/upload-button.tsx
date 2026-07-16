@@ -26,7 +26,7 @@ export function UploadButton({
   if (!galleryId) return null;
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-2">
       <div className="flex items-center gap-2">
         <input
           type="file"
@@ -53,14 +53,15 @@ export function UploadButton({
             render={
               <Button 
                 disabled={isUploading}
-                className="gap-2"
+                size="sm"
+                className="h-9 gap-2 px-3"
               />
             }
           >
             {isUploading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="size-4 animate-spin" />
             ) : (
-              <Upload className="h-4 w-4" />
+              <Upload className="size-4" />
             )}
             <span>
               {isUploading 

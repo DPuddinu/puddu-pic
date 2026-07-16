@@ -127,7 +127,7 @@ export function FilterSheet({ filters, onFiltersChange }: FilterSheetProps) {
         <DrawerTrigger asChild>
           <Button variant='outline' size='sm' className='h-9 gap-2 px-3'>
             <Filter className={cn('size-4', hasFilters && 'fill-primary text-primary')} />
-            <span>Filters</span>
+            <span>Filter</span>
             {hasFilters && <span className='ml-1 flex size-4 items-center justify-center rounded-full bg-primary text-[10px] text-primary-foreground'>!</span>}
           </Button>
         </DrawerTrigger>
@@ -147,7 +147,7 @@ export function FilterSheet({ filters, onFiltersChange }: FilterSheetProps) {
         render={
           <Button variant='outline' size='sm' className='h-9 gap-2 px-3'>
             <Filter className={cn('size-4', hasFilters && 'fill-primary text-primary')} />
-            <span>Filters</span>
+            <span>Filter</span>
             {hasFilters && <span className='ml-1 flex size-4 items-center justify-center rounded-full bg-primary text-[10px] text-primary-foreground'>!</span>}
           </Button>
         }

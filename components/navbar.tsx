@@ -61,18 +61,18 @@ export function Navbar() {
 
   return (
     <nav className='sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur supports-backdrop-filter:bg-background/60'>
-      <div suppressHydrationWarning className='container flex h-16 items-center justify-between mx-auto px-4'>
-        <div className='flex items-center gap-2'>
-          <Link href='/' className='flex items-center gap-2 font-bold text-xl tracking-tight'>
+      <div suppressHydrationWarning className='container mx-auto flex h-16 min-w-0 items-center justify-between gap-2 px-4'>
+        <div className='flex min-w-0 items-center gap-2'>
+          <Link href='/' className='flex shrink-0 items-center gap-2 font-bold text-xl tracking-tight'>
             <Camera className='size-6 text-primary' />
-            <span>PudduPics</span>
+            <span className='truncate'>PudduPics</span>
           </Link>
           {isAdmin && (
-            <div className='flex items-center gap-2'>
-              <span className='ml-2 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary uppercase tracking-wider'>
+            <div className='flex min-w-0 items-center gap-2'>
+              <span className='hidden rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary uppercase tracking-wider sm:inline'>
                 Admin
               </span>
-              <Link href='/' className='text-sm font-medium hover:text-primary transition-colors'>
+              <Link href='/' className='hidden text-sm font-medium transition-colors hover:text-primary sm:inline'>
                 Galleries
               </Link>
             </div>
@@ -80,12 +80,12 @@ export function Navbar() {
         </div>
 
         {isGalleryPage && (
-          <div className='flex-1 max-w-sm mx-4 hidden md:flex'>
+          <div className='mx-4 hidden max-w-sm flex-1 md:flex'>
             <SearchInput value={searchValue} onChange={setSearchValue} />
           </div>
         )}
 
-        <div className='flex items-center gap-2'>
+        <div className='flex shrink-0 items-center gap-2'>
           <ThemeToggle />
           {isGalleryPage && (
             <Button

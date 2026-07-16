@@ -28,7 +28,7 @@ export function SortPopover({ value, onChange }: SortPopoverProps) {
         render={
           <Button variant='outline' size='sm' className='h-9 gap-2 px-3'>
             <ArrowUpDown className='size-4' />
-            <span>Sort by</span>
+            <span>Sort</span>
           </Button>
         }
       />

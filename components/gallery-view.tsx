@@ -422,7 +422,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
       <main className='container mx-auto py-8 px-4'>
         <div className='flex flex-col gap-8'>
           <section className='space-y-4'>
-            <div className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
+            <div className='flex min-w-0 flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
               <div className='flex flex-col gap-1'>
                 <div className='flex items-center gap-2'>
                   {isEditingGalleryName ? (
@@ -471,25 +471,27 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
                   </p>
                 )}
               </div>
-              <div className='flex items-center gap-2'>
+              <div className='flex min-w-0 flex-wrap items-center gap-2'>
                 {selectedPhotoIds.size > 0 && (
                   <>
-                    <Button variant='secondary' onClick={handleCopySelectionForLightroom}>
+                    <Button variant='secondary' size='sm' className='h-9' onClick={handleCopySelectionForLightroom}>
                       <Copy className='mr-2 size-4' />
-                      Copy Lightroom String
+                      <span className='hidden sm:inline'>Copy Lightroom String</span>
+                      <span className='sm:hidden'>Copy</span>
                     </Button>
                     <input
                       readOnly
                       value={selectedFilenamesCsv}
-                      className='h-9 w-72 rounded-md border bg-background px-3 text-xs'
+                      className='h-9 w-full min-w-0 max-w-72 rounded-md border bg-background px-3 text-xs sm:w-72'
                       aria-label='Selected filenames for Lightroom'
                     />
                   </>
                 )}
                 {selectedPhotoIds.size > 0 && isAdmin && (
-                  <Button variant='destructive' onClick={handleDeleteSelected}>
+                  <Button variant='destructive' size='sm' className='h-9' onClick={handleDeleteSelected}>
                     <Trash2 className='mr-2 size-4' />
-                    Delete Selected
+                    <span className='hidden sm:inline'>Delete Selected</span>
+                    <span className='sm:hidden'>Delete</span>
                   </Button>
                 )}
                 {isAdmin && (
@@ -507,7 +509,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
                   disabled={isDownloadingAll || isPhotosLoading || filteredPhotos.length === 0}
                 >
                   <Download className='size-4' />
-                  <span>{isDownloadingAll ? 'Preparing…' : 'Download all'}</span>
+                  <span>{isDownloadingAll ? 'Preparing…' : 'Download'}</span>
                 </Button>
                 <FilterSheet filters={filters} onFiltersChange={setFilters} />
                 <SortPopover value={sortOrder} onChange={setSortOrder} />
