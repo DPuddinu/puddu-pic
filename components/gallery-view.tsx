@@ -121,6 +121,9 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
           onIndexChange={(index) => g.setPhotoInUrl(g.filteredPhotos[index]?.id ?? null)}
           onNearEnd={g.loadMorePhotos}
           onPhotoRated={g.handlePhotoRateConfirmed}
+          onPhotoColorChanged={(photoId, result) => {
+            if (result) g.handlePhotoColorConfirmed(photoId, result);
+          }}
         />
       )}
     </div>

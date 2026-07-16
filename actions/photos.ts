@@ -105,7 +105,7 @@ export async function updatePhotoColorAction(photoId: string, color?: string) {
   if (!photo) return null;
 
   await db.update(photos)
-    .set({ color })
+    .set({ color: color ?? null })
     .where(eq(photos.id, photoId));
 
   if (photo.galleryId) {
@@ -121,7 +121,7 @@ export async function updatePhotoColorAction(photoId: string, color?: string) {
 
   revalidatePath('/');
 
-  return { color };
+  return { color: color ?? undefined };
 }
 
 export async function deletePhotoAction(photoId: string) {
