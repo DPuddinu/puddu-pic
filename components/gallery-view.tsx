@@ -112,12 +112,13 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
         </div>
       </main>
 
-      {g.selectedPhotoIndex !== null && (
+      {g.photoIdFromUrl !== null && g.selectedPhotoIndex !== null && (
         <PhotoModal
           photos={g.filteredPhotos}
           initialIndex={g.selectedPhotoIndex}
           onClose={() => g.setPhotoInUrl(null)}
           onIndexChange={(index) => g.setPhotoInUrl(g.filteredPhotos[index]?.id ?? null)}
+          onNearEnd={g.loadMorePhotos}
           onPhotoRated={g.handlePhotoRateConfirmed}
         />
       )}

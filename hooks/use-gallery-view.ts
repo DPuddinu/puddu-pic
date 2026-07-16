@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, useDeferredValue } from 'react';
-import { useSearchParams, usePathname } from 'next/navigation';
+import { useSearchParams, usePathname, useRouter } from 'next/navigation';
 import { useTransitionRouter } from 'next-view-transitions';
 import { useIntersection } from '@mantine/hooks';
 import { usePhotoStore } from '@/lib/store';
@@ -29,6 +29,7 @@ export type GalleryPhoto = {
 
 export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: string; _id?: string; name?: string } | null) {
   const router = useTransitionRouter();
+  const softRouter = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
@@ -154,10 +155,16 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
         params.delete('photo');
       }
       const qs = params.toString();
-      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+      softRouter.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
     },
-    [searchParams, pathname, router]
+    [searchParams, pathname, softRouter]
   );
+
+  const loadMorePhotos = useCallback(() => {
+    if (status === 'CanLoadMore') {
+      void loadPhotos(false);
+    }
+  }, [status, loadPhotos]);
 
   const handlePhotoSelectClick = (e: React.SyntheticEvent, photoId: string) => {
     e.preventDefault();
@@ -413,11 +420,13 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     isAdmin,
     filteredPhotos,
     selectedPhotoIndex,
+    photoIdFromUrl,
     selectedFilenamesCsv,
     loadMoreRef,
     isGalleryLoading: Boolean(gallerySlug) && !hasFetchedGallery && gallery === undefined,
     isPhotosLoading: status === 'LoadingFirstPage',
     loadPhotos,
+    loadMorePhotos,
     setPhotoInUrl,
     handlePhotoSelectClick,
     handlePhotoImageClick: (photoId: string) => setPhotoInUrl(photoId),

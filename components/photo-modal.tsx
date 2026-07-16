@@ -41,6 +41,7 @@ interface PhotoModalProps {
   readonly onPhotoRated?: (photoId: string, rating: { avgRating: number; totalRatings: number; userRating: number }) => void;
   readonly onPhotoColorChanged?: (photoId: string, color: { color?: string } | null) => void;
   readonly onIndexChange?: (index: number) => void;
+  readonly onNearEnd?: () => void;
 }
 
 interface ModalSlideProps {
@@ -166,7 +167,7 @@ function PhotoModalChrome({
   );
 }
 
-export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhotoColorChanged, onIndexChange }: PhotoModalProps) {
+export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhotoColorChanged, onIndexChange, onNearEnd }: PhotoModalProps) {
   const [currentIndex, setCurrentIndex] = useState(() => clampIndex(initialIndex, photos.length));
   const scrollRef = useRef<HTMLDivElement>(null);
   const currentIndexRef = useRef(currentIndex);
@@ -175,7 +176,9 @@ export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhot
   const photoCountRef = useRef(photos.length);
   const onIndexChangeRef = useRef(onIndexChange);
   const onCloseRef = useRef(onClose);
+  const onNearEndRef = useRef(onNearEnd);
   const scrollRafRef = useRef(0);
+  const nearEndRequestedForLengthRef = useRef(0);
 
   const fingerprint = usePhotoStore((state) => state.fingerprint);
 
@@ -186,7 +189,8 @@ export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhot
   useEffect(() => {
     onIndexChangeRef.current = onIndexChange;
     onCloseRef.current = onClose;
-  }, [onIndexChange, onClose]);
+    onNearEndRef.current = onNearEnd;
+  }, [onIndexChange, onClose, onNearEnd]);
 
   const [optimisticPhotos, setOptimisticPhotos] = useOptimistic(
     photos,
@@ -228,6 +232,15 @@ export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhot
     photoCountRef.current = photoCount;
   }, [photoCount]);
 
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({
+      left: currentIndexRef.current * el.clientWidth,
+      behavior: 'instant',
+    });
+  }, [photoCount]);
+
   const scrollToIndex = (index: number, behavior: ScrollBehavior = 'smooth') => {
     const el = scrollRef.current;
     if (!el) return;
@@ -237,8 +250,18 @@ export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhot
     });
   };
 
+  const requestMoreIfNeeded = (index: number) => {
+    const len = photoCountRef.current;
+    if (len === 0) return;
+    if (index < len - 3) return;
+    if (nearEndRequestedForLengthRef.current === len) return;
+    nearEndRequestedForLengthRef.current = len;
+    onNearEndRef.current?.();
+  };
+
   const commitIndex = (index: number, syncUrl: boolean) => {
     const nextIndex = clampIndex(index, photoCountRef.current);
+    requestMoreIfNeeded(nextIndex);
     if (currentIndexRef.current !== nextIndex) {
       currentIndexRef.current = nextIndex;
       setCurrentIndex(nextIndex);
@@ -255,22 +278,25 @@ export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhot
     goToIndexRef.current = (index: number, behavior: ScrollBehavior = 'smooth') => {
       const len = photoCountRef.current;
       if (len === 0) return;
-      const nextIndex = ((index % len) + len) % len;
-      const crossed = Math.abs(nextIndex - currentIndexRef.current) > 1;
-      const clamped = clampIndex(nextIndex, len);
+      const clamped = clampIndex(index, len);
+      requestMoreIfNeeded(clamped);
+      if (clamped === currentIndexRef.current && index > currentIndexRef.current) {
+        return;
+      }
       if (currentIndexRef.current !== clamped) {
         currentIndexRef.current = clamped;
         setCurrentIndex(clamped);
       }
       if (committedIndexRef.current !== clamped) {
         committedIndexRef.current = clamped;
+        initialIndexRef.current = clamped;
         onIndexChangeRef.current?.(clamped);
       }
       const el = scrollRef.current;
       if (el) {
         el.scrollTo({
           left: clamped * el.clientWidth,
-          behavior: crossed ? 'instant' : behavior,
+          behavior,
         });
       }
     };
