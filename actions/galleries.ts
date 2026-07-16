@@ -27,7 +27,9 @@ export async function createGalleryAction(name: string) {
   }).returning();
 
   revalidateTag('galleries', 'max');
-  revalidatePath('/galleries');
+  revalidateTag(`gallery-${slug}`, 'max');
+  revalidatePath('/');
+  revalidatePath(`/gallery/${slug}`);
   return newGallery;
 }
 
@@ -68,8 +70,11 @@ export async function getGalleryBySlugAction(slug: string) {
   
   if (gallery) {
     return {
-      ...gallery,
-      _id: gallery.id, // Compatibility
+      id: gallery.id,
+      _id: gallery.id,
+      name: gallery.name,
+      slug: gallery.slug,
+      createdAt: gallery.createdAt.toISOString(),
     };
   }
   
@@ -77,19 +82,35 @@ export async function getGalleryBySlugAction(slug: string) {
 }
 
 export async function updateGalleryNameAction(id: string, name: string) {
+  const existing = await db.select()
+    .from(galleries)
+    .where(eq(galleries.id, id))
+    .then(res => res[0]);
+
   await db.update(galleries)
     .set({ name })
     .where(eq(galleries.id, id));
   
   revalidateTag('galleries', 'max');
-  revalidatePath('/galleries');
-  revalidatePath(`/gallery/${id}`);
+  if (existing) {
+    revalidateTag(`gallery-${existing.slug}`, 'max');
+    revalidatePath(`/gallery/${existing.slug}`);
+  }
+  revalidatePath('/');
 }
 
 export async function deleteGalleryAction(id: string) {
-  // Photos and ratings will be deleted via cascade in schema
+  const existing = await db.select()
+    .from(galleries)
+    .where(eq(galleries.id, id))
+    .then(res => res[0]);
+
   await db.delete(galleries).where(eq(galleries.id, id));
   
   revalidateTag('galleries', 'max');
-  revalidatePath('/galleries');
+  if (existing) {
+    revalidateTag(`gallery-${existing.slug}`, 'max');
+    revalidatePath(`/gallery/${existing.slug}`);
+  }
+  revalidatePath('/');
 }

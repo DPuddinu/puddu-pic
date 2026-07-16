@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import { Geist, Geist_Mono } from 'next/font/google';
 import { Navbar } from '@/components/navbar';
 import { AdminInitializer } from '@/lib/admin-initializer';
+import { isAdmin } from '@/lib/auth';
 import './globals.css';
 
 const geistSans = Geist({
@@ -26,6 +27,11 @@ import { Suspense } from 'react';
 
 import { ViewTransitions } from 'next-view-transitions';
 
+async function AdminBootstrap() {
+  const admin = await isAdmin();
+  return <AdminInitializer isAdmin={admin} />;
+}
+
 export default function RootLayout({
   children
 }: Readonly<{
@@ -41,7 +47,7 @@ export default function RootLayout({
         <ThemeProvider attribute='class' defaultTheme='system' enableSystem disableTransitionOnChange>
           <Suspense>
             <ViewTransitions>
-              <AdminInitializer />
+              <AdminBootstrap />
               <Navbar />
               {children}
               <Toaster position='top-right' closeButton />

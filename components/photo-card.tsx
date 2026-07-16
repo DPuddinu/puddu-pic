@@ -1,10 +1,12 @@
 'use client';
 
 import Image from 'next/image';
-import { Trash2, Check } from 'lucide-react';
+import { Trash2, Check, Download } from 'lucide-react';
 import { StarRating } from './star-rating';
 import { usePhotoActions } from '@/hooks/use-photo-actions';
-import { cn } from '@/lib/utils';
+import { cn, to } from '@/lib/utils';
+import { getPhotoDownloadUrlAction } from '@/actions/photos';
+import { triggerDownload } from '@/lib/download';
 
 const SELECTION_COLORS = [
   { name: 'red', class: 'bg-red-500' },
@@ -40,11 +42,28 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
     onColorConfirmed,
   });
 
+  const handleDownload = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const { data, error } = await to(getPhotoDownloadUrlAction(id));
+    if (error || !data) return;
+    triggerDownload(data.url, data.filename);
+  };
+
   return (
     <div className={cn(
       'group relative overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm transition-all hover:shadow-md',
       isSelected && 'ring-2 ring-primary ring-offset-2'
     )}>
+      <button
+        type='button'
+        onClick={handleDownload}
+        className='absolute left-2 top-2 z-10 rounded-full bg-black/60 p-1.5 text-white transition-opacity hover:bg-black/80'
+        title='Download photo'
+        aria-label='Download photo'
+      >
+        <Download className='size-4' />
+      </button>
       {isAdmin && (
         <button
           onClick={handleDelete}

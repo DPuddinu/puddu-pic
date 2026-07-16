@@ -2,9 +2,9 @@
 
 import { db } from '@/db';
 import { photos, ratings, galleries } from '@/db/schema';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, gte, like, or } from 'drizzle-orm';
 import { revalidatePath, revalidateTag } from 'next/cache';
-import { deleteR2Object } from '@/lib/r2';
+import { deleteR2Object, getR2DownloadUrl } from '@/lib/r2';
 import { getCachedPhotosPaginated } from '@/lib/data';
 
 export async function sendPhotoAction(args: {
@@ -153,6 +153,69 @@ export async function listPhotosPaginatedAction(args: {
   searchTerm?: string;
 }) {
   return await getCachedPhotosPaginated(args);
+}
+
+function photoDownloadFilename(filename: string | null, r2Key: string) {
+  return filename || r2Key.split('/').pop() || 'photo.jpg';
+}
+
+export async function getPhotoDownloadUrlAction(photoId: string) {
+  const photo = await db.select().from(photos).where(eq(photos.id, photoId)).then((res) => res[0]);
+  if (!photo?.r2Key) {
+    throw new Error('Photo not found');
+  }
+
+  const filename = photoDownloadFilename(photo.filename, photo.r2Key);
+  const url = await getR2DownloadUrl(photo.r2Key, filename);
+  return { url, filename };
+}
+
+export async function listGalleryDownloadUrlsAction(args: {
+  galleryId: string;
+  minRating?: number;
+  color?: string;
+  searchTerm?: string;
+}) {
+  const conditions = [eq(photos.galleryId, args.galleryId)];
+
+  if (args.minRating) {
+    conditions.push(gte(photos.avgRating, args.minRating));
+  }
+
+  if (args.color) {
+    conditions.push(eq(photos.color, args.color));
+  }
+
+  if (args.searchTerm) {
+    const searchPattern = `%${args.searchTerm}%`;
+    const searchCondition = or(
+      like(photos.filename, searchPattern),
+      like(photos.caption, searchPattern)
+    );
+    if (searchCondition) {
+      conditions.push(searchCondition);
+    }
+  }
+
+  const results = await db
+    .select({
+      r2Key: photos.r2Key,
+      filename: photos.filename,
+    })
+    .from(photos)
+    .where(and(...conditions));
+
+  const downloads = await Promise.all(
+    results
+      .filter((photo): photo is { r2Key: string; filename: string | null } => Boolean(photo.r2Key))
+      .map(async (photo) => {
+        const filename = photoDownloadFilename(photo.filename, photo.r2Key);
+        const url = await getR2DownloadUrl(photo.r2Key, filename);
+        return { url, filename };
+      })
+  );
+
+  return downloads;
 }
 
 export async function getStorageUsageAction() {

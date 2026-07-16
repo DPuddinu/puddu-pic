@@ -90,14 +90,6 @@ export function UploadButton({
           </PopoverContent>
         </Popover>
       </div>
-      {isUploading && (
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
-          <div 
-            className="h-full bg-primary transition-all duration-300 ease-out"
-            style={{ width: `${progress}%` }}
-          />
-        </div>
-      )}
     </div>
   );
 }

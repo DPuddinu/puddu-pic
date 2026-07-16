@@ -38,15 +38,19 @@ export async function getR2UploadUrl(filename: string, contentType: string) {
   return { uploadUrl, key };
 }
 
-export async function getR2DownloadUrl(key: string) {
+export async function getR2DownloadUrl(key: string, filename?: string) {
   const client = getR2Client();
   const bucketName = process.env.R2_BUCKET_NAME;
   
   if (!bucketName) throw new Error("R2_BUCKET_NAME is not set");
 
+  const safeFilename = filename?.replace(/["\\]/g, "_");
   const command = new GetObjectCommand({
     Bucket: bucketName,
     Key: key,
+    ResponseContentDisposition: safeFilename
+      ? `attachment; filename="${safeFilename}"`
+      : "attachment",
   });
 
   return await getSignedUrl(client, command, { expiresIn: 3600 });

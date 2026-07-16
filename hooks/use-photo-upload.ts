@@ -102,6 +102,8 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
 
         if (fileError) {
           console.error(`Failed to upload ${file.name}:`, fileError);
+        } else {
+          onUploadComplete?.();
         }
 
         completedCount++;
@@ -117,8 +119,6 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
     setUploadStats({ completed: 0, total: 0 });
     if (fileInputRef.current) fileInputRef.current.value = "";
     if (folderInputRef.current) folderInputRef.current.value = "";
-    
-    onUploadComplete?.();
   };
 
   return {

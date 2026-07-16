@@ -1,15 +1,32 @@
 import { cacheLife, cacheTag } from "next/cache";
-import { getGalleryBySlugAction, listGalleriesAction } from "@/actions/galleries";
+import { listGalleriesAction } from "@/actions/galleries";
 import { db } from "@/db";
-import { photos, ratings } from "@/db/schema";
+import { galleries, photos, ratings } from "@/db/schema";
 import { eq, and, gte, desc, asc, or, like } from "drizzle-orm";
 
 export async function getCachedGalleryBySlug(slug: string) {
   "use cache";
   cacheTag(`gallery-${slug}`, "galleries");
-  cacheLife("max");
 
-  return await getGalleryBySlugAction(slug);
+  const gallery = await db
+    .select()
+    .from(galleries)
+    .where(eq(galleries.slug, slug))
+    .then((res) => res[0]);
+
+  if (!gallery) {
+    cacheLife("seconds");
+    return null;
+  }
+
+  cacheLife("max");
+  return {
+    id: gallery.id,
+    _id: gallery.id,
+    name: gallery.name,
+    slug: gallery.slug,
+    createdAt: gallery.createdAt.toISOString(),
+  };
 }
 
 export async function getCachedGalleries() {

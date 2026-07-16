@@ -9,14 +9,15 @@ import { SortPopover, type SortOrder } from '@/components/sort-popover';
 import { FilterSheet, type FilterState } from '@/components/filter-sheet';
 import { useSearchParams, usePathname } from 'next/navigation';
 import { UploadButton } from '@/components/upload-button';
-import { Copy, Pencil, Save, Trash2 } from 'lucide-react';
+import { Copy, Download, Pencil, Save, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Link, useTransitionRouter } from 'next-view-transitions';
 import { to } from '@/lib/utils';
 import { toast } from 'sonner';
 import { getGalleryBySlugAction, updateGalleryNameAction } from '@/actions/galleries';
-import { listPhotosPaginatedAction, deletePhotoAction } from '@/actions/photos';
+import { listPhotosPaginatedAction, deletePhotoAction, listGalleryDownloadUrlsAction } from '@/actions/photos';
 import { getNextOptimisticRatingState } from '@/lib/rating';
+import { downloadFilesSequentially } from '@/lib/download';
 
 const ITEMS_PER_PAGE = 12;
 
@@ -30,7 +31,8 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  const [gallery, setGallery] = useState<any>(initialGallery);
+  const [gallery, setGallery] = useState<any>(initialGallery ?? undefined);
+  const [hasFetchedGallery, setHasFetchedGallery] = useState(false);
   const [photos, setPhotos] = useState<any[]>([]);
   const [status, setStatus] = useState<'LoadingFirstPage' | 'CanLoadMore' | 'LoadingMore' | 'Exhausted'>('LoadingFirstPage');
   const [selectedPhotoIndex, setSelectedPhotoIndex] = useState<number | null>(null);
@@ -38,6 +40,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
   const [isEditingGalleryName, setIsEditingGalleryName] = useState(false);
   const [galleryNameInput, setGalleryNameInput] = useState(initialGallery?.name ?? '');
   const [isSavingGalleryName, setIsSavingGalleryName] = useState(false);
+  const [isDownloadingAll, setIsDownloadingAll] = useState(false);
 
   // Sync state with URL
   const sortOrder = (searchParams.get('sort') as SortOrder) || 'newest';
@@ -54,17 +57,30 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
   const { isAdmin, fingerprint } = usePhotoStore();
 
   const fetchGallery = useCallback(async () => {
-    if (!gallerySlug) return;
-    const g = await getGalleryBySlugAction(gallerySlug);
-    setGallery(g);
-    setGalleryNameInput(g?.name ?? '');
+    if (!gallerySlug) {
+      setHasFetchedGallery(true);
+      return;
+    }
+    try {
+      const g = await getGalleryBySlugAction(gallerySlug);
+      setGallery(g);
+      setGalleryNameInput(g?.name ?? '');
+    } catch {
+      setGallery(null);
+    } finally {
+      setHasFetchedGallery(true);
+    }
   }, [gallerySlug]);
 
   const loadPhotos = useCallback(async (isFirstPage: boolean = false) => {
     const id = gallery?.id || gallery?._id;
     if (!id) return;
     
-    setStatus(isFirstPage ? 'LoadingFirstPage' : 'LoadingMore');
+    setStatus((prev) => {
+      if (!isFirstPage) return 'LoadingMore';
+      if (prev === 'LoadingFirstPage') return 'LoadingFirstPage';
+      return prev;
+    });
     
     const offset = isFirstPage ? 0 : photos.length;
     const { page, hasMore } = await listPhotosPaginatedAction({
@@ -283,7 +299,36 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
     toast.success('Selected filenames copied');
   };
 
-  const isGalleryLoading = gallerySlug && gallery === undefined;
+  const handleDownloadAll = async () => {
+    const galleryId = gallery?.id || gallery?._id;
+    if (!galleryId || isDownloadingAll) return;
+
+    setIsDownloadingAll(true);
+    try {
+      const { data, error } = await to(
+        listGalleryDownloadUrlsAction({
+          galleryId,
+          minRating: filters.minRating ?? undefined,
+          color: filters.color ?? undefined,
+          searchTerm: searchTerm || undefined,
+        })
+      );
+
+      if (error || !data) return;
+
+      if (data.length === 0) {
+        toast.error('No photos to download');
+        return;
+      }
+
+      toast.success(`Downloading ${data.length} photo${data.length === 1 ? '' : 's'}`);
+      await downloadFilesSequentially(data);
+    } finally {
+      setIsDownloadingAll(false);
+    }
+  };
+
+  const isGalleryLoading = Boolean(gallerySlug) && !hasFetchedGallery && gallery === undefined;
   const isPhotosLoading = status === 'LoadingFirstPage';
 
   if (!gallerySlug && !isGalleryLoading) {
@@ -297,7 +342,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
     );
   }
 
-  if (gallery === null && !isGalleryLoading) {
+  if (hasFetchedGallery && gallery === null) {
     return (
       <div className='flex flex-col items-center justify-center py-20 text-center'>
         <p className='text-muted-foreground text-lg'>Gallery not found.</p>
@@ -408,6 +453,17 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
                     onUploadComplete={() => loadPhotos(true)}
                   />
                 )}
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  className='h-9 gap-2 px-3'
+                  onClick={handleDownloadAll}
+                  disabled={isDownloadingAll || isPhotosLoading || filteredPhotos.length === 0}
+                >
+                  <Download className='size-4' />
+                  <span>{isDownloadingAll ? 'Preparing…' : 'Download all'}</span>
+                </Button>
                 <FilterSheet filters={filters} onFiltersChange={setFilters} />
                 <SortPopover value={sortOrder} onChange={setSortOrder} />
               </div>
