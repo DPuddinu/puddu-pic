@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, useEffect, useCallback, useOptimistic } from 'react';
+import { useRef, useState, useEffect, useOptimistic } from 'react';
 import { usePhotoStore } from '@/lib/store';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -39,18 +39,18 @@ export function GalleriesList({
     }
   );
 
-  const fetchData = useCallback(async () => {
+  async function fetchData() {
     const [gData, sData] = await Promise.all([
       listGalleriesAction(),
       getStorageUsageAction()
     ]);
     setGalleries(gData);
     setStorageUsage(sData);
-  }, []);
+  }
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    void fetchData();
+  }, []);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const [editingId, setEditingId] = useState<string | null>(null);

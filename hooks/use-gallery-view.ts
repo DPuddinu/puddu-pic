@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, useDeferredValue } from 'react';
+import { useEffect, useRef, useState, useDeferredValue } from 'react';
 import { useSearchParams, usePathname, useRouter } from 'next/navigation';
 import { useTransitionRouter } from 'next-view-transitions';
 import { useIntersection } from '@mantine/hooks';
@@ -28,8 +28,8 @@ export type GalleryPhoto = {
 };
 
 export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: string; _id?: string; name?: string } | null) {
-  const router = useTransitionRouter();
-  const softRouter = useRouter();
+  const transitionRouter = useTransitionRouter();
+  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
@@ -53,17 +53,15 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
   const ratingParam = searchParams.get('rating');
   const colorParam = searchParams.get('color');
   const deferredSearchTerm = useDeferredValue(searchTerm);
-  const filters: FilterState = useMemo(
-    () => ({
-      minRating: ratingParam ? Number.parseInt(ratingParam, 10) : null,
-      color: colorParam || null
-    }),
-    [ratingParam, colorParam]
-  );
+  const filters: FilterState = {
+    minRating: ratingParam ? Number.parseInt(ratingParam, 10) : null,
+    color: colorParam || null,
+  };
 
   const { isAdmin, fingerprint } = usePhotoStore();
+  const galleryId = gallery?.id || gallery?._id;
 
-  const fetchGallery = useCallback(async () => {
+  async function fetchGallery() {
     if (!gallerySlug) {
       setHasFetchedGallery(true);
       return;
@@ -77,11 +75,10 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     } finally {
       setHasFetchedGallery(true);
     }
-  }, [gallerySlug]);
+  }
 
-  const loadPhotos = useCallback(async (isFirstPage: boolean = false) => {
-    const id = gallery?.id || gallery?._id;
-    if (!id) return;
+  async function loadPhotos(isFirstPage: boolean = false) {
+    if (!galleryId) return;
     if (!isFirstPage && isLoadingPhotosRef.current) return;
 
     isLoadingPhotosRef.current = true;
@@ -96,14 +93,14 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     const offset = isFirstPage ? 0 : photosLengthRef.current;
     try {
       const { page, hasMore } = await listPhotosPaginatedAction({
-        galleryId: id,
+        galleryId,
         clientFingerprint: fingerprint ?? undefined,
         limit: ITEMS_PER_PAGE,
         offset,
         sortOrder,
         minRating: filters.minRating ?? undefined,
         color: filters.color ?? undefined,
-        searchTerm: searchTerm || undefined
+        searchTerm: searchTerm || undefined,
       });
 
       if (generation !== loadGenerationRef.current) return;
@@ -116,7 +113,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
         totalRatings: p.totalRatings,
         color: p.color ?? undefined,
         caption: p.caption ?? undefined,
-        filename: p.filename ?? undefined
+        filename: p.filename ?? undefined,
       }));
 
       if (isFirstPage) {
@@ -133,7 +130,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
         isLoadingPhotosRef.current = false;
       }
     }
-  }, [gallery?.id, gallery?._id, fingerprint, sortOrder, filters.minRating, filters.color, searchTerm]);
+  }
 
   useEffect(() => {
     photosRef.current = photos;
@@ -141,45 +138,42 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
   }, [photos]);
 
   useEffect(() => {
-    fetchGallery();
-  }, [fetchGallery]);
+    void fetchGallery();
+  }, [gallerySlug]);
 
   useEffect(() => {
-    loadPhotos(true);
-  }, [loadPhotos]);
+    void loadPhotos(true);
+  }, [galleryId, fingerprint, sortOrder, filters.minRating, filters.color, searchTerm]);
 
-  const setPhotoInUrl = useCallback(
-    (photoId: string | null) => {
-      const params = new URLSearchParams(searchParams.toString());
-      if (photoId) {
-        params.set('photo', photoId);
-      } else {
-        params.delete('photo');
-      }
-      const qs = params.toString();
-      softRouter.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
-    },
-    [searchParams, pathname, softRouter]
-  );
+  function setPhotoInUrl(photoId: string | null) {
+    const params = new URLSearchParams(searchParams.toString());
+    if (photoId) {
+      params.set('photo', photoId);
+    } else {
+      params.delete('photo');
+    }
+    const qs = params.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }
 
-  const loadMorePhotos = useCallback(() => {
+  function loadMorePhotos() {
     if (status === 'CanLoadMore') {
       void loadPhotos(false);
     }
-  }, [status, loadPhotos]);
+  }
 
-  const handlePhotoSelectClick = (e: React.SyntheticEvent, photoId: string) => {
+  function handlePhotoSelectClick(e: React.SyntheticEvent, photoId: string) {
     e.preventDefault();
-    const newSelected = new Set(selectedPhotoIds);
-    if (newSelected.has(photoId)) {
-      newSelected.delete(photoId);
+    const next = new Set(selectedPhotoIds);
+    if (next.has(photoId)) {
+      next.delete(photoId);
     } else {
-      newSelected.add(photoId);
+      next.add(photoId);
     }
-    setSelectedPhotoIds(newSelected);
-  };
+    setSelectedPhotoIds(next);
+  }
 
-  const handleDeleteSelected = async () => {
+  async function handleDeleteSelected() {
     if (selectedPhotoIds.size === 0) return;
     if (confirm(`Are you sure you want to delete ${selectedPhotoIds.size} selected photos?`)) {
       const ids = Array.from(selectedPhotoIds);
@@ -188,14 +182,14 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
       const { error } = await to(Promise.all(ids.map((id) => deletePhotoAction(id))));
       if (error) {
         toast.error('Could not delete photos');
-        loadPhotos(true);
+        void loadPhotos(true);
         return;
       }
       toast.success(`Deleted ${ids.length} photos`);
     }
-  };
+  }
 
-  const handlePhotoRateOptimistic = useCallback((photoId: string, newRating: number) => {
+  function handlePhotoRateOptimistic(photoId: string, newRating: number) {
     setPhotos((prev) =>
       prev.map((photo) => {
         if (photo.id !== photoId) return photo;
@@ -210,25 +204,25 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
         return { ...photo, ...next };
       })
     );
-  }, []);
+  }
 
-  const handlePhotoRateConfirmed = useCallback(
-    (photoId: string, result: { avgRating: number; totalRatings: number; userRating: number }) => {
-      setPhotos((prev) => prev.map((photo) => (photo.id === photoId ? { ...photo, ...result } : photo)));
-    },
-    []
-  );
+  function handlePhotoRateConfirmed(
+    photoId: string,
+    result: { avgRating: number; totalRatings: number; userRating: number }
+  ) {
+    setPhotos((prev) => prev.map((photo) => (photo.id === photoId ? { ...photo, ...result } : photo)));
+  }
 
-  const handlePhotoColorOptimistic = useCallback((photoId: string, newColor: string | undefined) => {
+  function handlePhotoColorOptimistic(photoId: string, newColor: string | undefined) {
     setPhotos((prev) => prev.map((photo) => (photo.id === photoId ? { ...photo, color: newColor } : photo)));
-  }, []);
+  }
 
-  const handlePhotoColorConfirmed = useCallback((photoId: string, result: { color?: string } | null) => {
+  function handlePhotoColorConfirmed(photoId: string, result: { color?: string } | null) {
     if (!result) return;
     setPhotos((prev) => prev.map((photo) => (photo.id === photoId ? { ...photo, color: result.color } : photo)));
-  }, []);
+  }
 
-  const handlePhotoDeleted = useCallback((photoId: string) => {
+  function handlePhotoDeleted(photoId: string) {
     setPhotos((prev) => prev.filter((photo) => photo.id !== photoId));
     setSelectedPhotoIds((prev) => {
       if (!prev.has(photoId)) return prev;
@@ -236,9 +230,9 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
       next.delete(photoId);
       return next;
     });
-  }, []);
+  }
 
-  const handleSaveGalleryName = async () => {
+  async function handleSaveGalleryName() {
     const id = gallery?.id || gallery?._id;
     const nextName = galleryNameInput.trim();
     if (!id || !nextName) return;
@@ -266,19 +260,19 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     }
 
     toast.success('Gallery name updated');
-  };
+  }
 
-  const setSortOrder = (newOrder: SortOrder) => {
+  function setSortOrder(newOrder: SortOrder) {
     const params = new URLSearchParams(searchParams.toString());
     if (newOrder === 'newest') {
       params.delete('sort');
     } else {
       params.set('sort', newOrder);
     }
-    router.push(`${pathname}?${params.toString()}`, { scroll: false });
-  };
+    transitionRouter.push(`${pathname}?${params.toString()}`, { scroll: false });
+  }
 
-  const setFilters = (newFilters: FilterState) => {
+  function setFilters(newFilters: FilterState) {
     const params = new URLSearchParams(searchParams.toString());
     if (newFilters.minRating) {
       params.set('rating', newFilters.minRating.toString());
@@ -290,8 +284,8 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     } else {
       params.delete('color');
     }
-    router.push(`${pathname}?${params.toString()}`, { scroll: false });
-  };
+    transitionRouter.push(`${pathname}?${params.toString()}`, { scroll: false });
+  }
 
   const { ref: loadMoreRef, entry } = useIntersection({
     threshold: 0.1,
@@ -299,44 +293,41 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
 
   useEffect(() => {
     if (entry?.isIntersecting && status === 'CanLoadMore') {
-      loadPhotos();
+      void loadPhotos(false);
     }
-  }, [entry?.isIntersecting, status, loadPhotos]);
+  }, [entry?.isIntersecting, status, galleryId, fingerprint, sortOrder, filters.minRating, filters.color, searchTerm]);
 
-  const filteredPhotos = useMemo(() => {
-    if (!deferredSearchTerm) return photos;
+  const filteredPhotos = !deferredSearchTerm
+    ? photos
+    : photos.filter((p) => {
+        const lowerSearch = deferredSearchTerm.toLowerCase();
+        return (
+          p.filename?.toLowerCase().includes(lowerSearch) ||
+          p.caption?.toLowerCase().includes(lowerSearch)
+        );
+      });
 
-    const lowerSearch = deferredSearchTerm.toLowerCase();
-    return photos.filter(p =>
-      p.filename?.toLowerCase().includes(lowerSearch) ||
-      p.caption?.toLowerCase().includes(lowerSearch)
-    );
-  }, [photos, deferredSearchTerm]);
-
-  const selectedPhotoIndex = useMemo(() => {
-    if (!photoIdFromUrl) return null;
-    const index = filteredPhotos.findIndex((photo) => photo.id === photoIdFromUrl);
-    return index === -1 ? null : index;
-  }, [photoIdFromUrl, filteredPhotos]);
+  const selectedPhotoIndex = !photoIdFromUrl
+    ? null
+    : (() => {
+        const index = filteredPhotos.findIndex((photo) => photo.id === photoIdFromUrl);
+        return index === -1 ? null : index;
+      })();
 
   useEffect(() => {
     if (!photoIdFromUrl || status === 'LoadingFirstPage') return;
     const found = filteredPhotos.some((photo) => photo.id === photoIdFromUrl);
     if (found) return;
     if (status === 'CanLoadMore') {
-      loadPhotos();
+      void loadPhotos(false);
     } else if (status === 'Exhausted') {
       setPhotoInUrl(null);
     }
-  }, [photoIdFromUrl, filteredPhotos, status, loadPhotos, setPhotoInUrl]);
+  }, [photoIdFromUrl, filteredPhotos, status, galleryId, fingerprint, sortOrder, filters.minRating, filters.color, searchTerm]);
 
-  const selectedFilenamesCsv = useMemo(() => {
-    return filteredPhotos
-      .flatMap((photo) =>
-        selectedPhotoIds.has(photo.id) && photo.filename ? [photo.filename] : []
-      )
-      .join(',');
-  }, [filteredPhotos, selectedPhotoIds]);
+  const selectedFilenamesCsv = filteredPhotos
+    .flatMap((photo) => (selectedPhotoIds.has(photo.id) && photo.filename ? [photo.filename] : []))
+    .join(',');
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -362,7 +353,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     };
   }, [filteredPhotos]);
 
-  const handleCopySelectionForLightroom = async () => {
+  async function handleCopySelectionForLightroom() {
     if (!selectedFilenamesCsv) return;
     if (!navigator.clipboard) {
       toast.error('Clipboard is not available');
@@ -374,10 +365,9 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
       return;
     }
     toast.success('Selected filenames copied');
-  };
+  }
 
-  const handleDownloadAll = async () => {
-    const galleryId = gallery?.id || gallery?._id;
+  async function handleDownloadAll() {
     if (!galleryId || isDownloadingAll) return;
 
     setIsDownloadingAll(true);
@@ -403,7 +393,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     } finally {
       setIsDownloadingAll(false);
     }
-  };
+  }
 
   return {
     gallery,

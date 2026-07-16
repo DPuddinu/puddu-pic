@@ -114,6 +114,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
 
       {g.photoIdFromUrl !== null && g.selectedPhotoIndex !== null && (
         <PhotoModal
+          key='gallery-photo-modal'
           photos={g.filteredPhotos}
           initialIndex={g.selectedPhotoIndex}
           onClose={() => g.setPhotoInUrl(null)}
