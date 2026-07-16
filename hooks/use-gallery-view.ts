@@ -50,13 +50,15 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
   const sortOrder = (searchParams.get('sort') as SortOrder) || 'newest';
   const searchTerm = searchParams.get('fileName') || '';
   const photoIdFromUrl = searchParams.get('photo');
+  const ratingParam = searchParams.get('rating');
+  const colorParam = searchParams.get('color');
   const deferredSearchTerm = useDeferredValue(searchTerm);
   const filters: FilterState = useMemo(
     () => ({
-      minRating: searchParams.get('rating') ? Number.parseInt(searchParams.get('rating')!, 10) : null,
-      color: searchParams.get('color') || null
+      minRating: ratingParam ? Number.parseInt(ratingParam, 10) : null,
+      color: colorParam || null
     }),
-    [searchParams]
+    [ratingParam, colorParam]
   );
 
   const { isAdmin, fingerprint } = usePhotoStore();
@@ -131,7 +133,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
         isLoadingPhotosRef.current = false;
       }
     }
-  }, [gallery?.id, gallery?._id, fingerprint, sortOrder, filters, searchTerm]);
+  }, [gallery?.id, gallery?._id, fingerprint, sortOrder, filters.minRating, filters.color, searchTerm]);
 
   useEffect(() => {
     photosRef.current = photos;
