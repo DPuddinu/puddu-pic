@@ -2,6 +2,7 @@
 
 import Image from 'next/image';
 import { Trash2, Check, Download } from 'lucide-react';
+import { useState } from 'react';
 import { StarRating } from './star-rating';
 import { usePhotoActions } from '@/hooks/use-photo-actions';
 import { cn, to } from '@/lib/utils';
@@ -36,6 +37,7 @@ interface PhotoCardProps {
 }
 
 export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, color, caption, filename, isSelected, onImageClick, onSelectClick, onRateOptimistic, onRateConfirmed, onColorOptimistic, onColorConfirmed, onDeleted }: PhotoCardProps) {
+  const [loaded, setLoaded] = useState(false);
   const { handleRate, handleColorSelect, handleDelete, isAdmin, fingerprint } = usePhotoActions(id, {
     onRateOptimistic,
     onRateConfirmed,
@@ -87,7 +89,12 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
             alt='Client Photo'
             fill
             sizes='(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw'
-            className={cn('object-cover transition-transform group-hover:scale-105', isSelected && 'opacity-80')}
+            onLoad={() => setLoaded(true)}
+            className={cn(
+              'object-cover transition-all duration-300 group-hover:scale-105',
+              loaded ? 'opacity-100' : 'opacity-0',
+              isSelected && 'opacity-80'
+            )}
           />
         ) : (
           <div className='absolute inset-0 flex items-center justify-center text-muted-foreground/50'>Loading...</div>

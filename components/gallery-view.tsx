@@ -3,7 +3,7 @@
 import { PhotoCard, PhotoCardSkeleton } from '@/components/photo-card';
 import { usePhotoStore } from '@/lib/store';
 import { useIntersection } from '@mantine/hooks';
-import { useEffect, useMemo, useState, useDeferredValue, useCallback } from 'react';
+import { useEffect, useMemo, useState, useDeferredValue, useCallback, useRef } from 'react';
 import { PhotoModal } from '@/components/photo-modal';
 import { SortPopover, type SortOrder } from '@/components/sort-popover';
 import { FilterSheet, type FilterState } from '@/components/filter-sheet';
@@ -40,6 +40,9 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
   const [galleryNameInput, setGalleryNameInput] = useState(initialGallery?.name ?? '');
   const [isSavingGalleryName, setIsSavingGalleryName] = useState(false);
   const [isDownloadingAll, setIsDownloadingAll] = useState(false);
+  const isLoadingPhotosRef = useRef(false);
+  const photosLengthRef = useRef(0);
+  const loadGenerationRef = useRef(0);
 
   // Sync state with URL
   const sortOrder = (searchParams.get('sort') as SortOrder) || 'newest';
@@ -75,39 +78,61 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
   const loadPhotos = useCallback(async (isFirstPage: boolean = false) => {
     const id = gallery?.id || gallery?._id;
     if (!id) return;
-    
+    if (!isFirstPage && isLoadingPhotosRef.current) return;
+
+    isLoadingPhotosRef.current = true;
+    const generation = isFirstPage ? ++loadGenerationRef.current : loadGenerationRef.current;
+
     setStatus((prev) => {
       if (!isFirstPage) return 'LoadingMore';
       if (prev === 'LoadingFirstPage') return 'LoadingFirstPage';
       return prev;
     });
-    
-    const offset = isFirstPage ? 0 : photos.length;
-    const { page, hasMore } = await listPhotosPaginatedAction({
-      galleryId: id,
-      clientFingerprint: fingerprint ?? undefined,
-      limit: ITEMS_PER_PAGE,
-      offset,
-      sortOrder,
-      minRating: filters.minRating ?? undefined,
-      color: filters.color ?? undefined,
-      searchTerm: searchTerm || undefined
-    });
 
-    const mappedPhotos = page.map((p) => ({
-      id: p.id,
-      imageUrl: p.url ?? '',
-      avgRating: p.avgRating,
-      userRating: p.userRating,
-      totalRatings: p.totalRatings,
-      color: p.color,
-      caption: p.caption,
-      filename: p.filename
-    }));
+    const offset = isFirstPage ? 0 : photosLengthRef.current;
+    try {
+      const { page, hasMore } = await listPhotosPaginatedAction({
+        galleryId: id,
+        clientFingerprint: fingerprint ?? undefined,
+        limit: ITEMS_PER_PAGE,
+        offset,
+        sortOrder,
+        minRating: filters.minRating ?? undefined,
+        color: filters.color ?? undefined,
+        searchTerm: searchTerm || undefined
+      });
 
-    setPhotos(prev => isFirstPage ? mappedPhotos : [...prev, ...mappedPhotos]);
-    setStatus(hasMore ? 'CanLoadMore' : 'Exhausted');
-  }, [gallery?.id, fingerprint, sortOrder, filters, searchTerm, photos.length]);
+      if (generation !== loadGenerationRef.current) return;
+
+      const mappedPhotos = page.map((p) => ({
+        id: p.id,
+        imageUrl: p.url ?? '',
+        avgRating: p.avgRating,
+        userRating: p.userRating,
+        totalRatings: p.totalRatings,
+        color: p.color,
+        caption: p.caption,
+        filename: p.filename
+      }));
+
+      setPhotos((prev) => {
+        if (isFirstPage) {
+          photosLengthRef.current = mappedPhotos.length;
+          return mappedPhotos;
+        }
+        const existingIds = new Set(prev.map((photo) => photo.id));
+        const unique = mappedPhotos.filter((photo) => !existingIds.has(photo.id));
+        const next = [...prev, ...unique];
+        photosLengthRef.current = next.length;
+        return next;
+      });
+      setStatus(hasMore ? 'CanLoadMore' : 'Exhausted');
+    } finally {
+      if (generation === loadGenerationRef.current) {
+        isLoadingPhotosRef.current = false;
+      }
+    }
+  }, [gallery?.id, fingerprint, sortOrder, filters, searchTerm]);
 
   useEffect(() => {
     fetchGallery();
@@ -136,7 +161,11 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
     if (selectedPhotoIds.size === 0) return;
     if (confirm(`Are you sure you want to delete ${selectedPhotoIds.size} selected photos?`)) {
       const ids = Array.from(selectedPhotoIds);
-      setPhotos((prev) => prev.filter((photo) => !selectedPhotoIds.has(photo.id)));
+      setPhotos((prev) => {
+        const next = prev.filter((photo) => !selectedPhotoIds.has(photo.id));
+        photosLengthRef.current = next.length;
+        return next;
+      });
       setSelectedPhotoIds(new Set());
       const { error } = await to(Promise.all(ids.map((id) => deletePhotoAction(id))));
       if (error) {
@@ -182,7 +211,11 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
   }, []);
 
   const handlePhotoDeleted = useCallback((photoId: string) => {
-    setPhotos((prev) => prev.filter((photo) => photo.id !== photoId));
+    setPhotos((prev) => {
+      const next = prev.filter((photo) => photo.id !== photoId);
+      photosLengthRef.current = next.length;
+      return next;
+    });
     setSelectedPhotoIds((prev) => {
       if (!prev.has(photoId)) return prev;
       const next = new Set(prev);

@@ -37,11 +37,56 @@ interface PhotoModalProps {
   readonly onIndexChange?: (index: number) => void;
 }
 
+interface ModalSlideProps {
+  readonly photo: Photo;
+  readonly isActive: boolean;
+  readonly priority: boolean;
+}
+
+function ModalSlide({ photo, isActive, priority }: ModalSlideProps) {
+  const [loaded, setLoaded] = useState(false);
+
+  if (!isActive) {
+    return <div className='relative size-full snap-center' />;
+  }
+
+  return (
+    <div className='relative size-full snap-center'>
+      <div className='absolute inset-4'>
+        <Image
+          src={photo.imageUrl}
+          alt=''
+          aria-hidden
+          fill
+          sizes='(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw'
+          priority={priority}
+          className='object-contain object-center pointer-events-none'
+          draggable={false}
+        />
+        <Image
+          src={photo.imageUrl}
+          alt={photo.caption || 'Full resolution'}
+          fill
+          sizes='100vw'
+          quality={70}
+          priority={priority}
+          onLoad={() => setLoaded(true)}
+          className={cn(
+            'object-contain object-center pointer-events-none transition-opacity duration-300',
+            loaded ? 'opacity-100' : 'opacity-0'
+          )}
+          draggable={false}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhotoColorChanged, onIndexChange }: PhotoModalProps) {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const scrollRef = useRef<HTMLDivElement>(null);
   const currentIndexRef = useRef(initialIndex);
-  const lastNavIndexRef = useRef(initialIndex);
+  const lastNavIndexRef = useRef(-1);
   
   const fingerprint = usePhotoStore((state) => state.fingerprint);
 
@@ -217,22 +262,18 @@ export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhot
           aria-label='Photo carousel'
           className='grid size-full min-w-0 grid-flow-col auto-cols-[100%] overflow-x-auto snap-x snap-mandatory no-scrollbar select-none'
         >
-          {optimisticPhotos.map((photo, index) => (
-            <div key={photo.id} className='relative size-full snap-center'>
-              <div className='absolute inset-4'>
-                <Image
-                  src={photo.imageUrl}
-                  alt={photo.caption || 'Full resolution'}
-                  fill
-                  sizes='100vw'
-                  priority={index === initialIndex}
-                  unoptimized
-                  className='object-contain object-center pointer-events-none'
-                  draggable={false}
-                />
-              </div>
-            </div>
-          ))}
+          {optimisticPhotos.map((photo, index) => {
+            const len = optimisticPhotos.length;
+            const forwardDistance = (index - currentIndex + len) % len;
+            const backwardDistance = (currentIndex - index + len) % len;
+            const circularDistance = Math.min(forwardDistance, backwardDistance);
+            const isActive = circularDistance <= 2;
+            const shouldPreload = forwardDistance <= 2 || backwardDistance <= 1;
+
+            return (
+              <ModalSlide key={photo.id} photo={photo} isActive={isActive} priority={shouldPreload} />
+            );
+          })}
         </section>
 
         <div className='absolute bottom-4 md:bottom-10 left-1/2 -translate-x-1/2 w-full max-w-sm px-4 z-110'>
