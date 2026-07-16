@@ -35,7 +35,6 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
   const [hasFetchedGallery, setHasFetchedGallery] = useState(false);
   const [photos, setPhotos] = useState<any[]>([]);
   const [status, setStatus] = useState<'LoadingFirstPage' | 'CanLoadMore' | 'LoadingMore' | 'Exhausted'>('LoadingFirstPage');
-  const [selectedPhotoIndex, setSelectedPhotoIndex] = useState<number | null>(null);
   const [selectedPhotoIds, setSelectedPhotoIds] = useState<Set<string>>(new Set());
   const [isEditingGalleryName, setIsEditingGalleryName] = useState(false);
   const [galleryNameInput, setGalleryNameInput] = useState(initialGallery?.name ?? '');
@@ -45,6 +44,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
   // Sync state with URL
   const sortOrder = (searchParams.get('sort') as SortOrder) || 'newest';
   const searchTerm = searchParams.get('fileName') || '';
+  const photoIdFromUrl = searchParams.get('photo');
   const deferredSearchTerm = useDeferredValue(searchTerm);
   const filters: FilterState = useMemo(
     () => ({
@@ -128,20 +128,23 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
     setSelectedPhotoIds(newSelected);
   };
 
-  const handlePhotoImageClick = (index: number) => {
-    setSelectedPhotoIndex(index);
+  const handlePhotoImageClick = (photoId: string) => {
+    setPhotoInUrl(photoId);
   };
 
   const handleDeleteSelected = async () => {
     if (selectedPhotoIds.size === 0) return;
     if (confirm(`Are you sure you want to delete ${selectedPhotoIds.size} selected photos?`)) {
       const ids = Array.from(selectedPhotoIds);
+      setPhotos((prev) => prev.filter((photo) => !selectedPhotoIds.has(photo.id)));
+      setSelectedPhotoIds(new Set());
       const { error } = await to(Promise.all(ids.map((id) => deletePhotoAction(id))));
-      if (!error) {
-        toast.success(`Deleted ${ids.length} photos`);
-        setSelectedPhotoIds(new Set());
-        loadPhotos(true); // Reload current page
+      if (error) {
+        toast.error('Could not delete photos');
+        loadPhotos(true);
+        return;
       }
+      toast.success(`Deleted ${ids.length} photos`);
     }
   };
 
@@ -176,6 +179,16 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
   const handlePhotoColorConfirmed = useCallback((photoId: string, result: { color?: string } | null) => {
     if (!result) return;
     setPhotos((prev) => prev.map((photo) => (photo.id === photoId ? { ...photo, color: result.color } : photo)));
+  }, []);
+
+  const handlePhotoDeleted = useCallback((photoId: string) => {
+    setPhotos((prev) => prev.filter((photo) => photo.id !== photoId));
+    setSelectedPhotoIds((prev) => {
+      if (!prev.has(photoId)) return prev;
+      const next = new Set(prev);
+      next.delete(photoId);
+      return next;
+    });
   }, []);
 
   const handleSaveGalleryName = async () => {
@@ -233,6 +246,20 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
     router.push(`${pathname}?${params.toString()}`, { scroll: false });
   };
 
+  const setPhotoInUrl = useCallback(
+    (photoId: string | null) => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (photoId) {
+        params.set('photo', photoId);
+      } else {
+        params.delete('photo');
+      }
+      const qs = params.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    },
+    [searchParams, pathname, router]
+  );
+
   const { ref: loadMoreRef, entry } = useIntersection({
     threshold: 0.1,
   });
@@ -252,6 +279,24 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
       p.caption?.toLowerCase().includes(lowerSearch)
     );
   }, [photos, deferredSearchTerm]);
+
+  const selectedPhotoIndex = useMemo(() => {
+    if (!photoIdFromUrl) return null;
+    const index = filteredPhotos.findIndex((photo) => photo.id === photoIdFromUrl);
+    return index === -1 ? null : index;
+  }, [photoIdFromUrl, filteredPhotos]);
+
+  // Keep loading pages until the shared/refreshed photo is found or there's nothing left to load
+  useEffect(() => {
+    if (!photoIdFromUrl || status === 'LoadingFirstPage') return;
+    const found = filteredPhotos.some((photo) => photo.id === photoIdFromUrl);
+    if (found) return;
+    if (status === 'CanLoadMore') {
+      loadPhotos();
+    } else if (status === 'Exhausted') {
+      setPhotoInUrl(null);
+    }
+  }, [photoIdFromUrl, filteredPhotos, status, loadPhotos, setPhotoInUrl]);
 
   const selectedFilenamesCsv = useMemo(() => {
     const filenames = filteredPhotos
@@ -488,7 +533,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
             {!isPhotosLoading && filteredPhotos.length > 0 && (
               <>
                 <div className='grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3'>
-                  {filteredPhotos.map((photo, index) => (
+                  {filteredPhotos.map((photo) => (
                     <PhotoCard
                       key={photo.id}
                       id={photo.id}
@@ -500,12 +545,13 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
                       caption={photo.caption}
                       filename={photo.filename}
                       isSelected={selectedPhotoIds.has(photo.id)}
-                      onImageClick={() => handlePhotoImageClick(index)}
+                      onImageClick={() => handlePhotoImageClick(photo.id)}
                       onSelectClick={(e) => handlePhotoSelectClick(e, photo.id)}
                       onRateOptimistic={(newRating) => handlePhotoRateOptimistic(photo.id, newRating)}
                       onRateConfirmed={(result) => handlePhotoRateConfirmed(photo.id, result)}
                       onColorOptimistic={(newColor) => handlePhotoColorOptimistic(photo.id, newColor)}
                       onColorConfirmed={(result) => handlePhotoColorConfirmed(photo.id, result)}
+                      onDeleted={handlePhotoDeleted}
                     />
                   ))}
                 </div>
@@ -529,7 +575,8 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
         <PhotoModal
           photos={filteredPhotos}
           initialIndex={selectedPhotoIndex}
-          onClose={() => setSelectedPhotoIndex(null)}
+          onClose={() => setPhotoInUrl(null)}
+          onIndexChange={(index) => setPhotoInUrl(filteredPhotos[index]?.id ?? null)}
           onPhotoRated={handlePhotoRateConfirmed}
         />
       )}

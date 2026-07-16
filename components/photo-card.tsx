@@ -32,14 +32,16 @@ interface PhotoCardProps {
   readonly onRateConfirmed?: (result: { avgRating: number; totalRatings: number; userRating: number }) => void;
   readonly onColorOptimistic?: (newColor: string | undefined) => void;
   readonly onColorConfirmed?: (result: { color?: string } | null) => void;
+  readonly onDeleted?: (photoId: string) => void;
 }
 
-export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, color, caption, filename, isSelected, onImageClick, onSelectClick, onRateOptimistic, onRateConfirmed, onColorOptimistic, onColorConfirmed }: PhotoCardProps) {
+export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, color, caption, filename, isSelected, onImageClick, onSelectClick, onRateOptimistic, onRateConfirmed, onColorOptimistic, onColorConfirmed, onDeleted }: PhotoCardProps) {
   const { handleRate, handleColorSelect, handleDelete, isAdmin, fingerprint } = usePhotoActions(id, {
     onRateOptimistic,
     onRateConfirmed,
     onColorOptimistic,
     onColorConfirmed,
+    onDeleted,
   });
 
   const handleDownload = async (e: React.MouseEvent) => {

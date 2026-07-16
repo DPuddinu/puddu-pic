@@ -34,13 +34,18 @@ interface PhotoModalProps {
   readonly onClose: () => void;
   readonly onPhotoRated?: (photoId: string, rating: { avgRating: number; totalRatings: number; userRating: number }) => void;
   readonly onPhotoColorChanged?: (photoId: string, color: { color?: string } | null) => void;
+  readonly onIndexChange?: (index: number) => void;
 }
 
-export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhotoColorChanged }: PhotoModalProps) {
+export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhotoColorChanged, onIndexChange }: PhotoModalProps) {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const currentIndexRef = useRef(initialIndex);
+  const lastNavIndexRef = useRef(initialIndex);
   
   const fingerprint = usePhotoStore((state) => state.fingerprint);
+
+  currentIndexRef.current = currentIndex;
 
   const [optimisticPhotos, setOptimisticPhotos] = useOptimistic(
     photos,
@@ -83,71 +88,86 @@ export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhot
     });
   }, []);
 
-  // Set up resize and key listeners
+  const goToIndex = useCallback(
+    (index: number, behavior: ScrollBehavior = 'smooth') => {
+      const len = optimisticPhotos.length;
+      if (len === 0) return;
+      const nextIndex = ((index % len) + len) % len;
+      lastNavIndexRef.current = nextIndex;
+      currentIndexRef.current = nextIndex;
+      setCurrentIndex(nextIndex);
+      scrollToIndex(nextIndex, behavior);
+      onIndexChange?.(nextIndex);
+    },
+    [optimisticPhotos.length, onIndexChange, scrollToIndex]
+  );
+
   useEffect(() => {
-    const handleResize = () => {
-      if (scrollRef.current) {
-        scrollRef.current.scrollTo({
-          left: currentIndex * scrollRef.current.clientWidth,
-          behavior: 'instant',
-        });
+    if (initialIndex === lastNavIndexRef.current) {
+      setCurrentIndex(initialIndex);
+      return;
+    }
+    lastNavIndexRef.current = initialIndex;
+    currentIndexRef.current = initialIndex;
+    setCurrentIndex(initialIndex);
+    scrollToIndex(initialIndex, 'instant');
+  }, [initialIndex, scrollToIndex]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+
+    const alignToNearest = () => {
+      const width = el.clientWidth;
+      if (width === 0) return;
+      const newIndex = Math.min(
+        Math.max(0, Math.round(el.scrollLeft / width)),
+        optimisticPhotos.length - 1
+      );
+      const target = newIndex * width;
+      if (Math.abs(el.scrollLeft - target) > 1) {
+        el.scrollTo({ left: target, behavior: 'instant' });
       }
+      if (newIndex !== lastNavIndexRef.current) {
+        lastNavIndexRef.current = newIndex;
+        currentIndexRef.current = newIndex;
+        setCurrentIndex(newIndex);
+        onIndexChange?.(newIndex);
+      }
+    };
+
+    const handleResize = () => {
+      el.scrollTo({
+        left: currentIndexRef.current * el.clientWidth,
+        behavior: 'instant',
+      });
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
-      if (e.key === 'ArrowLeft') handlePrev();
-      if (e.key === 'ArrowRight') handleNext();
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        goToIndex(currentIndexRef.current - 1);
+      }
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        goToIndex(currentIndexRef.current + 1);
+      }
     };
 
+    el.addEventListener('scrollend', alignToNearest);
     globalThis.addEventListener('resize', handleResize);
     globalThis.addEventListener('keydown', handleKeyDown);
-    
+
     return () => {
+      el.removeEventListener('scrollend', alignToNearest);
       globalThis.removeEventListener('resize', handleResize);
       globalThis.removeEventListener('keydown', handleKeyDown);
     };
-  }, [currentIndex, onClose]);
+  }, [goToIndex, onClose, onIndexChange, optimisticPhotos.length]);
 
-  // Initial scroll
-  useEffect(() => {
-    scrollToIndex(initialIndex, 'instant');
-  }, [initialIndex, scrollToIndex]);
-
-  const handleScroll = () => {
-    if (!scrollRef.current) return;
-    const { scrollLeft, clientWidth } = scrollRef.current;
-    if (clientWidth === 0) return;
-    const newIndex = Math.round(scrollLeft / clientWidth);
-    if (newIndex !== currentIndex && newIndex >= 0 && newIndex < optimisticPhotos.length) {
-      setCurrentIndex(newIndex);
-    }
-  };
-
-  const handlePrev = () => {
-    if (!scrollRef.current) return;
-    const width = scrollRef.current.clientWidth;
-    const isAtStart = scrollRef.current.scrollLeft <= 5;
-    
-    if (isAtStart) {
-      scrollRef.current.scrollTo({ left: scrollRef.current.scrollWidth, behavior: 'smooth' });
-    } else {
-      scrollRef.current.scrollBy({ left: -width, behavior: 'smooth' });
-    }
-  };
-
-  const handleNext = () => {
-    if (!scrollRef.current) return;
-    const width = scrollRef.current.clientWidth;
-    const maxScroll = scrollRef.current.scrollWidth - width;
-    const isAtEnd = scrollRef.current.scrollLeft >= maxScroll - 5;
-
-    if (isAtEnd) {
-      scrollRef.current.scrollTo({ left: 0, behavior: 'smooth' });
-    } else {
-      scrollRef.current.scrollBy({ left: width, behavior: 'smooth' });
-    }
-  };
+  const handlePrev = () => goToIndex(currentIndexRef.current - 1);
+  const handleNext = () => goToIndex(currentIndexRef.current + 1);
 
   const currentPhoto = optimisticPhotos[currentIndex];
 
@@ -183,7 +203,7 @@ export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhot
         <X className='size-6' />
       </button>
 
-      <div className='relative size-full flex items-center justify-center overflow-hidden'>
+      <div className='relative flex size-full min-w-0 items-center justify-center overflow-hidden'>
         <button
           onClick={handlePrev}
           className='absolute left-4 md:left-6 z-110 p-3 md:p-4 rounded-full bg-black/20 hover:bg-black/40 text-white backdrop-blur-md active:scale-90 border border-white/10 flex items-center justify-center opacity-0 group-hover/modal:opacity-100 transition-all cursor-pointer'
@@ -194,24 +214,23 @@ export function PhotoModal({ photos, initialIndex, onClose, onPhotoRated, onPhot
 
         <section
           ref={scrollRef}
-          onScroll={handleScroll}
           aria-label='Photo carousel'
-          className='flex size-full overflow-x-auto snap-x snap-mandatory no-scrollbar select-none scroll-smooth'
+          className='grid size-full min-w-0 grid-flow-col auto-cols-[100%] overflow-x-auto snap-x snap-mandatory no-scrollbar select-none'
         >
           {optimisticPhotos.map((photo, index) => (
-            <div 
-              key={photo.id} 
-              className='relative shrink-0 size-full snap-start flex items-center justify-center p-4'
-            >
-              <Image
-                src={photo.imageUrl}
-                alt={photo.caption || 'Full resolution'}
-                fill
-                priority={index === initialIndex}
-                unoptimized
-                className='object-contain pointer-events-none'
-                draggable={false}
-              />
+            <div key={photo.id} className='relative size-full snap-center'>
+              <div className='absolute inset-4'>
+                <Image
+                  src={photo.imageUrl}
+                  alt={photo.caption || 'Full resolution'}
+                  fill
+                  sizes='100vw'
+                  priority={index === initialIndex}
+                  unoptimized
+                  className='object-contain object-center pointer-events-none'
+                  draggable={false}
+                />
+              </div>
             </div>
           ))}
         </section>

@@ -14,6 +14,7 @@ interface UsePhotoActionsOptions {
   readonly onRateConfirmed?: (result: RateResult) => void;
   readonly onColorOptimistic?: (newColor: string | undefined) => void;
   readonly onColorConfirmed?: (result: { color?: string } | null) => void;
+  readonly onDeleted?: (photoId: string) => void;
 }
 
 export function usePhotoActions(photoId: string, options?: UsePhotoActionsOptions) {
@@ -41,6 +42,7 @@ export function usePhotoActions(photoId: string, options?: UsePhotoActionsOption
   const handleDelete = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (confirm("Are you sure you want to delete this photo?")) {
+      options?.onDeleted?.(photoId);
       await deletePhotoAction(photoId);
     }
   };

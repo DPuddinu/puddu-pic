@@ -3,7 +3,7 @@
 import { db } from '@/db';
 import { photos, ratings, galleries } from '@/db/schema';
 import { eq, and, gte, like, or } from 'drizzle-orm';
-import { revalidatePath, revalidateTag } from 'next/cache';
+import { revalidatePath, updateTag } from 'next/cache';
 import { deleteR2Object, getR2DownloadUrl } from '@/lib/r2';
 import { getCachedPhotosPaginated } from '@/lib/data';
 
@@ -22,10 +22,9 @@ export async function sendPhotoAction(args: {
     totalRatings: 0,
   });
 
-  revalidateTag('galleries', 'max');
-  revalidateTag(`photos-${args.galleryId}`, 'max');
-  revalidatePath('/galleries');
-  revalidatePath('/', 'layout');
+  updateTag('galleries');
+  updateTag(`photos-${args.galleryId}`);
+  revalidatePath('/');
 }
 
 export async function ratePhotoAction(args: {
@@ -79,7 +78,7 @@ export async function ratePhotoAction(args: {
     .where(eq(photos.id, args.photoId));
 
   if (photo.galleryId) {
-    revalidateTag(`photos-${photo.galleryId}`, 'max');
+    updateTag(`photos-${photo.galleryId}`);
     const gallery = await db.select({ slug: galleries.slug })
       .from(galleries)
       .where(eq(galleries.id, photo.galleryId))
@@ -103,7 +102,7 @@ export async function updatePhotoColorAction(photoId: string, color?: string) {
     .where(eq(photos.id, photoId));
 
   if (photo.galleryId) {
-    revalidateTag(`photos-${photo.galleryId}`, 'max');
+    updateTag(`photos-${photo.galleryId}`);
     const gallery = await db.select({ slug: galleries.slug })
       .from(galleries)
       .where(eq(galleries.id, photo.galleryId))
@@ -136,8 +135,15 @@ export async function deletePhotoAction(photoId: string) {
     await db.delete(photos).where(eq(photos.id, photoId));
     
     if (photo.galleryId) {
-      revalidateTag(`photos-${photo.galleryId}`, 'max');
-      revalidateTag('galleries', 'max');
+      updateTag(`photos-${photo.galleryId}`);
+      updateTag('galleries');
+      const gallery = await db.select({ slug: galleries.slug })
+        .from(galleries)
+        .where(eq(galleries.id, photo.galleryId))
+        .then((res) => res[0]);
+      if (gallery?.slug) {
+        revalidatePath(`/gallery/${gallery.slug}`);
+      }
     }
   }
 }
