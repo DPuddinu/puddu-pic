@@ -1,7 +1,7 @@
 import { cacheLife, cacheTag } from "next/cache";
 import { db } from "@/db";
 import { galleries, photos, ratings } from "@/db/schema";
-import { eq, and, gte, desc, asc, or, like } from "drizzle-orm";
+import { eq, and, gte, desc, asc, or, like, sql } from "drizzle-orm";
 
 export async function listGalleriesWithPreviews() {
   const allGalleries = await db.select()
@@ -97,7 +97,7 @@ export async function getCachedPhotosPaginated(args: {
   let whereClause = eq(photos.galleryId, galleryId);
   
   if (minRating) {
-    whereClause = and(whereClause, gte(photos.avgRating, minRating)) as any;
+    whereClause = and(whereClause, sql`round(${photos.avgRating}) = ${minRating}`) as any;
   }
   
   if (color) {
