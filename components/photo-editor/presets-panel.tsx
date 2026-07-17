@@ -6,7 +6,11 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import type { BuiltInPreset } from '@/lib/photo-editor/presets';
+import {
+  PRESET_CATEGORIES,
+  type BuiltInPreset,
+  type PresetCategoryId,
+} from '@/lib/photo-editor/presets';
 import type { CustomPreset } from '@/actions/photo-presets';
 
 interface PresetsPanelProps {
@@ -32,11 +36,15 @@ export function PresetsPanel({
   onOverwritePreset,
   onDeletePreset,
 }: PresetsPanelProps) {
+  const [activeCategory, setActiveCategory] = useState<PresetCategoryId>('essentials');
   const [nameDialog, setNameDialog] = useState<NameDialogState>(null);
   const [nameInput, setNameInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [overwritingId, setOverwritingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const categoryPresets =
+    activeCategory === 'personal' ? [] : builtInPresets.filter((preset) => preset.category === activeCategory);
 
   async function handleNameSubmit() {
     const trimmed = nameInput.trim();
@@ -52,6 +60,7 @@ export function PresetsPanel({
       .then(() => {
         setNameDialog(null);
         setNameInput('');
+        if (nameDialog.mode === 'create') setActiveCategory('personal');
       })
       .finally(() => {
         setIsSubmitting(false);
@@ -74,11 +83,108 @@ export function PresetsPanel({
   }
 
   return (
-    <div className='space-y-5'>
-      <div className='space-y-2'>
-        <p className='text-xs font-medium text-foreground/80'>Built-in presets</p>
+    <div className='space-y-4'>
+      <div className='flex flex-wrap gap-1'>
+        {PRESET_CATEGORIES.map((category) => (
+          <button
+            key={category.id}
+            type='button'
+            onClick={() => setActiveCategory(category.id)}
+            className={cn(
+              'rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors',
+              activeCategory === category.id
+                ? 'bg-muted text-foreground'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            {category.name}
+            {category.id === 'personal' && customPresets.length > 0 ? ` (${customPresets.length})` : ''}
+          </button>
+        ))}
+      </div>
+
+      {activeCategory === 'personal' ? (
+        <div className='space-y-2'>
+          <div className='flex items-center justify-between'>
+            <p className='text-xs text-muted-foreground'>Your saved presets</p>
+            <Button
+              variant='outline'
+              size='sm'
+              className='h-7 text-xs'
+              onClick={() => {
+                setNameDialog({ mode: 'create' });
+                setNameInput('');
+              }}
+            >
+              Save current
+            </Button>
+          </div>
+
+          {customPresets.length === 0 ? (
+            <p className='text-xs text-muted-foreground'>No personal presets yet.</p>
+          ) : (
+            <ul className='space-y-1'>
+              {customPresets.map((preset) => (
+                <li
+                  key={preset.id}
+                  className='flex items-center justify-between gap-1 rounded-md border border-input px-2 py-1'
+                >
+                  <button
+                    type='button'
+                    onClick={() => onApplyCustom(preset)}
+                    className='flex-1 truncate text-left text-xs hover:text-primary'
+                    title='Apply preset'
+                  >
+                    {preset.name}
+                  </button>
+                  <div className='flex items-center gap-0.5'>
+                    <button
+                      type='button'
+                      onClick={() => {
+                        setNameDialog({ mode: 'rename', preset });
+                        setNameInput(preset.name);
+                      }}
+                      className='rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground'
+                      title='Rename'
+                      aria-label='Rename preset'
+                    >
+                      <Pencil className='size-3.5' />
+                    </button>
+                    <button
+                      type='button'
+                      onClick={() => handleOverwrite(preset)}
+                      disabled={overwritingId === preset.id}
+                      className={cn(
+                        'rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground',
+                        overwritingId === preset.id && 'opacity-50'
+                      )}
+                      title='Overwrite with current settings'
+                      aria-label='Overwrite preset'
+                    >
+                      <Save className='size-3.5' />
+                    </button>
+                    <button
+                      type='button'
+                      onClick={() => handleDelete(preset)}
+                      disabled={deletingId === preset.id}
+                      className={cn(
+                        'rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive',
+                        deletingId === preset.id && 'opacity-50'
+                      )}
+                      title='Delete'
+                      aria-label='Delete preset'
+                    >
+                      <Trash2 className='size-3.5' />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : (
         <div className='flex flex-wrap gap-1.5'>
-          {builtInPresets.map((preset) => (
+          {categoryPresets.map((preset) => (
             <button
               key={preset.id}
               type='button'
@@ -89,88 +195,7 @@ export function PresetsPanel({
             </button>
           ))}
         </div>
-      </div>
-
-      <div className='h-px bg-border' />
-
-      <div className='space-y-2'>
-        <div className='flex items-center justify-between'>
-          <p className='text-xs font-medium text-foreground/80'>Custom presets</p>
-          <Button
-            variant='outline'
-            size='sm'
-            className='h-7 text-xs'
-            onClick={() => {
-              setNameDialog({ mode: 'create' });
-              setNameInput('');
-            }}
-          >
-            Save current
-          </Button>
-        </div>
-
-        {customPresets.length === 0 ? (
-          <p className='text-xs text-muted-foreground'>No custom presets yet.</p>
-        ) : (
-          <ul className='space-y-1'>
-            {customPresets.map((preset) => (
-              <li
-                key={preset.id}
-                className='flex items-center justify-between gap-1 rounded-md border border-input px-2 py-1'
-              >
-                <button
-                  type='button'
-                  onClick={() => onApplyCustom(preset)}
-                  className='flex-1 truncate text-left text-xs hover:text-primary'
-                  title='Apply preset'
-                >
-                  {preset.name}
-                </button>
-                <div className='flex items-center gap-0.5'>
-                  <button
-                    type='button'
-                    onClick={() => {
-                      setNameDialog({ mode: 'rename', preset });
-                      setNameInput(preset.name);
-                    }}
-                    className='rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground'
-                    title='Rename'
-                    aria-label='Rename preset'
-                  >
-                    <Pencil className='size-3.5' />
-                  </button>
-                  <button
-                    type='button'
-                    onClick={() => handleOverwrite(preset)}
-                    disabled={overwritingId === preset.id}
-                    className={cn(
-                      'rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground',
-                      overwritingId === preset.id && 'opacity-50'
-                    )}
-                    title='Overwrite with current settings'
-                    aria-label='Overwrite preset'
-                  >
-                    <Save className='size-3.5' />
-                  </button>
-                  <button
-                    type='button'
-                    onClick={() => handleDelete(preset)}
-                    disabled={deletingId === preset.id}
-                    className={cn(
-                      'rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive',
-                      deletingId === preset.id && 'opacity-50'
-                    )}
-                    title='Delete'
-                    aria-label='Delete preset'
-                  >
-                    <Trash2 className='size-3.5' />
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      )}
 
       <Dialog open={nameDialog !== null} onOpenChange={(open) => !open && setNameDialog(null)}>
         <DialogContent>

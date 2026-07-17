@@ -20,16 +20,29 @@ type GalleryListItem = {
   previewUrl: string | null;
 };
 
+type StorageUsage = {
+  count: number;
+  usedBytes: number;
+  limit: number;
+};
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(2)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+}
+
 export function GalleriesList({ 
   initialGalleries, 
   initialStorageUsage 
 }: { 
   initialGalleries?: GalleryListItem[];
-  initialStorageUsage?: { count: number; limit: number };
+  initialStorageUsage?: StorageUsage;
 }) {
   const { isAdmin } = usePhotoStore();
   const [galleries, setGalleries] = useState<GalleryListItem[] | undefined>(initialGalleries);
-  const [storageUsage, setStorageUsage] = useState<{ count: number; limit: number } | undefined>(initialStorageUsage);
+  const [storageUsage, setStorageUsage] = useState<StorageUsage | undefined>(initialStorageUsage);
   
   const [optimisticGalleries, addOptimisticGallery] = useOptimistic(
     galleries || [],
@@ -115,7 +128,7 @@ export function GalleriesList({
     }
   };
 
-  const usagePercent = storageUsage ? (storageUsage.count * 1024 * 1024 / storageUsage.limit) * 100 : 0;
+  const usagePercent = storageUsage ? (storageUsage.usedBytes / storageUsage.limit) * 100 : 0;
 
   let galleriesContent;
   if (galleries === undefined) {
@@ -213,7 +226,11 @@ export function GalleriesList({
                 </div>
                 <div className='flex-1 space-y-2'>
                   <div className='flex justify-between text-sm font-medium'>
-                    <span>Photos stored: {storageUsage?.count ?? 0}</span>
+                    <span>
+                      {formatBytes(storageUsage?.usedBytes ?? 0)} / {formatBytes(storageUsage?.limit ?? 0)}
+                      {' · '}
+                      {storageUsage?.count ?? 0} photos
+                    </span>
                     <span>{usagePercent.toFixed(2)}% used</span>
                   </div>
                   <div className='h-2.5 w-full bg-secondary rounded-full overflow-hidden'>

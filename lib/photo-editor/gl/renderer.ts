@@ -1,4 +1,5 @@
 import type { PhotoEditSettings } from '../types';
+import { bakeCurvesLut } from '../curves';
 import {
   bindRenderTarget,
   createProgram,
@@ -19,6 +20,7 @@ import {
 import { canonicalDimensions, rotatedFrameDimensions, rotationQuarterTurns } from './geometry';
 
 const REFERENCE_LONG_EDGE = 1600;
+const CURVES_LUT_SIZE = 256;
 
 export interface RenderOutputSize {
   readonly width: number;
@@ -38,6 +40,7 @@ export class PhotoEditorRenderer {
   private sourceTexture: WebGLTexture | null = null;
   private sourceWidth = 0;
   private sourceHeight = 0;
+  private curvesLutTexture: WebGLTexture | null = null;
 
   private readonly geometryProgram: Program;
   private readonly blurProgram: Program;
@@ -64,6 +67,28 @@ export class PhotoEditorRenderer {
     this.ortonProgram = createProgram(gl, ORTON_FRAGMENT_SOURCE);
     this.grainProgram = createProgram(gl, GRAIN_FRAGMENT_SOURCE);
     this.copyProgram = createProgram(gl, COPY_FRAGMENT_SOURCE);
+    this.curvesLutTexture = this.createCurvesLutTexture();
+  }
+
+  private createCurvesLutTexture(): WebGLTexture {
+    const gl = this.gl;
+    const texture = gl.createTexture();
+    if (!texture) throw new Error('Could not create curves LUT texture');
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, CURVES_LUT_SIZE, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    return texture;
+  }
+
+  private uploadCurvesLut(settings: PhotoEditSettings) {
+    if (!this.curvesLutTexture) return;
+    const gl = this.gl;
+    const data = bakeCurvesLut(settings.curves);
+    gl.bindTexture(gl.TEXTURE_2D, this.curvesLutTexture);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CURVES_LUT_SIZE, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
   }
 
   loadImage(source: TexImageSource, width: number, height: number) {
@@ -114,7 +139,7 @@ export class PhotoEditorRenderer {
   }
 
   render(settings: PhotoEditSettings, outputSize: RenderOutputSize, tile?: RenderTileRegion): void {
-    if (!this.sourceTexture) throw new Error('No image loaded');
+    if (!this.sourceTexture || !this.curvesLutTexture) throw new Error('No image loaded');
     const gl = this.gl;
     const { width: outputWidth, height: outputHeight } = outputSize;
     const fullWidth = tile?.fullWidth ?? outputWidth;
@@ -127,6 +152,8 @@ export class PhotoEditorRenderer {
       this.canvasElement.height = outputHeight;
     }
 
+    this.uploadCurvesLut(settings);
+
     const { rotatedWidth, rotatedHeight } = rotatedFrameDimensions(this.sourceWidth, this.sourceHeight, settings.crop.rotation);
     const canonical = canonicalDimensions(this.sourceWidth, this.sourceHeight, settings.crop.rotation, settings.crop.straighten);
     const straightenRad = (settings.crop.straighten * Math.PI) / 180;
@@ -137,6 +164,7 @@ export class PhotoEditorRenderer {
     bindRenderTarget(gl, current);
     this.geometryProgram.setUniforms({
       uSource: { texture: this.sourceTexture, unit: 0 },
+      uCurvesLut: { texture: this.curvesLutTexture, unit: 1 },
       uCropOffset: [settings.crop.x, settings.crop.y],
       uCropSize: [settings.crop.width, settings.crop.height],
       uRotationSteps: rotationQuarterTurns(settings.crop.rotation),
@@ -279,6 +307,7 @@ export class PhotoEditorRenderer {
 
   destroy() {
     if (this.sourceTexture) this.gl.deleteTexture(this.sourceTexture);
+    if (this.curvesLutTexture) this.gl.deleteTexture(this.curvesLutTexture);
     for (const target of this.targets.values()) target.destroy();
     this.targets.clear();
   }

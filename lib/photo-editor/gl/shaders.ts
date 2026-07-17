@@ -55,6 +55,8 @@ uniform vec4 uHslSatB;
 uniform vec4 uHslLumA;
 uniform vec4 uHslLumB;
 
+uniform sampler2D uCurvesLut;
+
 const vec3 LUMA_WEIGHTS = vec3(0.2126, 0.7152, 0.0722);
 
 vec3 rgbToHsl(vec3 c) {
@@ -177,6 +179,17 @@ vec3 applySelectiveHsl(vec3 color) {
   return hslToRgb(vec3(hue, sat, lum));
 }
 
+vec3 applyCurves(vec3 color) {
+  float masterR = texture(uCurvesLut, vec2(color.r, 0.5)).a;
+  float masterG = texture(uCurvesLut, vec2(color.g, 0.5)).a;
+  float masterB = texture(uCurvesLut, vec2(color.b, 0.5)).a;
+  vec3 mapped = vec3(masterR, masterG, masterB);
+  mapped.r = texture(uCurvesLut, vec2(mapped.r, 0.5)).r;
+  mapped.g = texture(uCurvesLut, vec2(mapped.g, 0.5)).g;
+  mapped.b = texture(uCurvesLut, vec2(mapped.b, 0.5)).b;
+  return clamp(mapped, 0.0, 1.0);
+}
+
 vec3 applyColorGrading(vec3 color) {
   float luma = dot(color, LUMA_WEIGHTS);
   float blend = mix(0.15, 0.55, clamp(uGradeBlending / 100.0, 0.0, 1.0));
@@ -278,6 +291,7 @@ void main() {
   color.rgb = mix(vec3(lumaForVibrance), color.rgb, 1.0 + vibranceAmount);
   color.rgb = clamp(color.rgb, 0.0, 1.0);
 
+  color.rgb = applyCurves(color.rgb);
   color.rgb = applySelectiveHsl(color.rgb);
   color.rgb = applyColorGrading(color.rgb);
 

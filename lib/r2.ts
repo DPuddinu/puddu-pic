@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 const getR2Client = () => {
@@ -87,4 +87,30 @@ export async function deleteR2Object(key: string) {
   });
 
   await client.send(command);
+}
+
+export async function getR2BucketSizeBytes() {
+  const client = getR2Client();
+  const bucketName = process.env.R2_BUCKET_NAME;
+  if (!bucketName) throw new Error("R2_BUCKET_NAME is not set");
+
+  let totalBytes = 0;
+  let continuationToken: string | undefined;
+
+  do {
+    const result = await client.send(
+      new ListObjectsV2Command({
+        Bucket: bucketName,
+        ContinuationToken: continuationToken,
+      })
+    );
+
+    for (const object of result.Contents ?? []) {
+      totalBytes += object.Size ?? 0;
+    }
+
+    continuationToken = result.IsTruncated ? result.NextContinuationToken : undefined;
+  } while (continuationToken);
+
+  return totalBytes;
 }

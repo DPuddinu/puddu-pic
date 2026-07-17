@@ -57,10 +57,20 @@ export interface EffectSettings {
   readonly grainSeed: number;
 }
 
+export interface CurvePoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+export type CurveChannel = 'rgb' | 'r' | 'g' | 'b';
+
+export type CurvesSettings = { readonly [K in CurveChannel]: readonly CurvePoint[] };
+
 export interface PhotoEditSettings {
   readonly version: 1;
   readonly crop: CropSettings;
   readonly adjustments: AdjustmentSettings;
+  readonly curves: CurvesSettings;
   readonly colorGrading: ColorGradingSettings;
   readonly hsl: HslSettings;
   readonly effects: EffectSettings;
@@ -216,11 +226,28 @@ function defaultEffectSettings(seed: number): EffectSettings {
   };
 }
 
+function defaultCurvePoints(): readonly CurvePoint[] {
+  return [
+    { x: 0, y: 0 },
+    { x: 1, y: 1 },
+  ];
+}
+
+export function defaultCurvesSettings(): CurvesSettings {
+  return {
+    rgb: defaultCurvePoints(),
+    r: defaultCurvePoints(),
+    g: defaultCurvePoints(),
+    b: defaultCurvePoints(),
+  };
+}
+
 export function createDefaultSettings(seed: number = Math.random() * 1000): PhotoEditSettings {
   return {
     version: 1,
     crop: defaultCropSettings(),
     adjustments: defaultAdjustmentSettings(),
+    curves: defaultCurvesSettings(),
     colorGrading: defaultColorGradingSettings(),
     hsl: defaultHslSettings(),
     effects: defaultEffectSettings(seed),
@@ -309,6 +336,43 @@ function clampHsl(hsl: HslSettings): HslSettings {
   };
 }
 
+export function clampCurvePoints(points: readonly CurvePoint[]): readonly CurvePoint[] {
+  const cleaned = points
+    .map((point) => ({ x: clamp(point.x, [0, 1]), y: clamp(point.y, [0, 1]) }))
+    .sort((a, b) => a.x - b.x);
+
+  if (cleaned.length === 0) return defaultCurvePoints();
+
+  const deduped: CurvePoint[] = [];
+  for (const point of cleaned) {
+    const prev = deduped[deduped.length - 1];
+    if (prev && Math.abs(prev.x - point.x) < 1e-4) {
+      deduped[deduped.length - 1] = { x: prev.x, y: point.y };
+      continue;
+    }
+    deduped.push(point);
+  }
+
+  if (deduped[0]!.x > 0) deduped.unshift({ x: 0, y: deduped[0]!.y });
+  else deduped[0] = { x: 0, y: deduped[0]!.y };
+
+  const last = deduped[deduped.length - 1]!;
+  if (last.x < 1) deduped.push({ x: 1, y: last.y });
+  else deduped[deduped.length - 1] = { x: 1, y: last.y };
+
+  if (deduped.length < 2) return defaultCurvePoints();
+  return deduped;
+}
+
+export function clampCurvesSettings(curves: CurvesSettings): CurvesSettings {
+  return {
+    rgb: clampCurvePoints(curves.rgb),
+    r: clampCurvePoints(curves.r),
+    g: clampCurvePoints(curves.g),
+    b: clampCurvePoints(curves.b),
+  };
+}
+
 export function clampSettings(settings: PhotoEditSettings): PhotoEditSettings {
   const adjustments = { ...defaultAdjustmentSettings() };
   for (const key of Object.keys(ADJUSTMENT_RANGES) as AdjustmentKey[]) {
@@ -325,6 +389,7 @@ export function clampSettings(settings: PhotoEditSettings): PhotoEditSettings {
     version: 1,
     crop: clampCrop(settings.crop),
     adjustments,
+    curves: clampCurvesSettings(settings.curves ?? defaultCurvesSettings()),
     colorGrading: clampColorGrading(settings.colorGrading),
     hsl: clampHsl(settings.hsl),
     effects,
@@ -364,6 +429,7 @@ export type PresetSettings = Readonly<Pick<AdjustmentSettings, AdjustmentKey>> &
   Readonly<Pick<EffectSettings, 'vignetteAmount' | 'ortonAmount' | 'grainAmount' | 'grainSize'>> & {
     readonly colorGrading: ColorGradingSettings;
     readonly hsl: HslSettings;
+    readonly curves: CurvesSettings;
   };
 
 export function extractPresetSettings(settings: PhotoEditSettings): PresetSettings {
@@ -374,6 +440,7 @@ export function extractPresetSettings(settings: PhotoEditSettings): PresetSettin
     ...effectSliders,
     colorGrading: settings.colorGrading,
     hsl: settings.hsl,
+    curves: settings.curves,
   };
 }
 
@@ -393,6 +460,7 @@ export function applyPresetSettings(base: PhotoEditSettings, preset: PresetSetti
       clarity: preset.clarity,
       texture: preset.texture,
     },
+    curves: preset.curves,
     colorGrading: preset.colorGrading,
     hsl: preset.hsl,
     effects: {
@@ -402,6 +470,21 @@ export function applyPresetSettings(base: PhotoEditSettings, preset: PresetSetti
       grainSize: preset.grainSize,
       grainSeed: base.effects.grainSeed,
     },
+  });
+}
+
+function isCurvePoint(value: unknown): value is CurvePoint {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return typeof record.x === 'number' && typeof record.y === 'number';
+}
+
+function isCurvesSettings(value: unknown): value is CurvesSettings {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return (['rgb', 'r', 'g', 'b'] as const).every((channel) => {
+    const points = record[channel];
+    return Array.isArray(points) && points.length >= 2 && points.every(isCurvePoint);
   });
 }
 
@@ -419,6 +502,7 @@ export function isPresetSettings(value: unknown): value is PresetSettings {
   if (!keys.every((key) => typeof record[key] === 'number')) return false;
   if (!isColorGradingSettings(record.colorGrading)) return false;
   if (!isHslSettings(record.hsl)) return false;
+  if (!isCurvesSettings(record.curves)) return false;
   return true;
 }
 
@@ -439,6 +523,9 @@ export function parsePresetSettings(json: string): PresetSettings | null {
     if (typeof record.hsl !== 'object' || record.hsl === null) {
       record.hsl = defaultHslSettings();
     }
+    if (typeof record.curves !== 'object' || record.curves === null) {
+      record.curves = defaultCurvesSettings();
+    }
 
     if (!isPresetSettings(record)) return null;
     return {
@@ -458,6 +545,7 @@ export function parsePresetSettings(json: string): PresetSettings | null {
       grainSize: record.grainSize,
       colorGrading: clampColorGrading(record.colorGrading),
       hsl: clampHsl(record.hsl),
+      curves: clampCurvesSettings(record.curves),
     };
   } catch {
     return null;

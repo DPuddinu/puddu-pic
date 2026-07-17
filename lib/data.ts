@@ -70,11 +70,14 @@ export async function getCachedStorageUsage() {
   cacheTag("photos", "galleries");
   cacheLife("max");
 
-  const allPhotos = await db.select().from(photos);
+  const { getR2BucketSizeBytes } = await import("@/lib/r2");
+  const [countRow] = await db.select({ count: sql<number>`count(*)` }).from(photos);
+  const usedBytes = await getR2BucketSizeBytes();
+
   return {
-    count: allPhotos.length,
-    // Cloudflare R2 free tier is 10GB
-    limit: 10 * 1024 * 1024 * 1024, // 10GB in bytes
+    count: Number(countRow?.count ?? 0),
+    usedBytes,
+    limit: 10 * 1024 * 1024 * 1024,
   };
 }
 

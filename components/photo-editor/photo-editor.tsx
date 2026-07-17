@@ -3,24 +3,12 @@
 import { useEffect, useEffectEvent, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { usePhotoEditor, type EditorMode } from '@/hooks/use-photo-editor';
+import { usePhotoEditor } from '@/hooks/use-photo-editor';
+import { useIsMobile } from '@/hooks/use-mobile';
+import { useModalSlideZoom } from '@/hooks/use-modal-slide-zoom';
 import { EditorToolbar } from './editor-toolbar';
-import { LightPanel } from './light-panel';
-import { ColorPanel } from './color-panel';
-import { ColorGradingPanel } from './color-grading-panel';
-import { HslPanel } from './hsl-panel';
-import { EffectsPanel } from './effects-panel';
-import { CropPanel } from './crop-panel';
-import { PresetsPanel } from './presets-panel';
-import { CropOverlay, type CropRectPx } from './crop-overlay';
+import { EditorSidePanel } from './editor-side-panel';
 import { SaveDialog } from './save-dialog';
-
-const MODE_TABS: { readonly value: EditorMode; readonly label: string }[] = [
-  { value: 'adjust', label: 'Adjust' },
-  { value: 'crop', label: 'Crop' },
-  { value: 'effects', label: 'Effects' },
-  { value: 'presets', label: 'Presets' },
-];
 
 interface PhotoEditorProps {
   readonly photoId: string;
@@ -31,6 +19,7 @@ interface PhotoEditorProps {
 }
 
 export function PhotoEditor({ photoId, galleryId, originalFilename, onClose, onSaved }: PhotoEditorProps) {
+  const isMobile = useIsMobile();
   const {
     loadState,
     errorMessage,
@@ -40,20 +29,13 @@ export function PhotoEditor({ photoId, galleryId, originalFilename, onClose, onS
     beforeAfter,
     setBeforeAfter,
     previewCanvasRef,
-    cropCanvasRef,
-    cropSnapshotSize,
-    rotatedSizeRatio,
     setAdjustment,
     setEffect,
     setColorWheel,
     setColorWheelLuminance,
     setColorGradingGlobal,
     setHsl,
-    setCropRectNormalized,
-    rotate90,
-    setStraighten,
-    setAspect,
-    setConstrain,
+    setCurvePoints,
     builtInPresets,
     customPresets,
     applyBuiltInPreset,
@@ -74,6 +56,13 @@ export function PhotoEditor({ photoId, galleryId, originalFilename, onClose, onS
     setSaveFilename,
   } = usePhotoEditor({ photoId, galleryId, originalFilename, onSaved });
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+  const zoomEnabled = loadState === 'ready';
+  const { viewportRef, contentRef } = useModalSlideZoom({
+    photoId,
+    shouldRender: loadState === 'ready',
+    isActive: zoomEnabled,
+    onZoomChange: () => undefined,
+  });
 
   function handleDiscard() {
     if (isDirty && !confirm('Discard your changes to this photo?')) return;
@@ -102,26 +91,28 @@ export function PhotoEditor({ photoId, galleryId, originalFilename, onClose, onS
     onClose();
   }
 
-  function handleCropRectChange(rect: CropRectPx) {
-    if (!cropSnapshotSize) return;
-    const { width, height } = cropSnapshotSize;
-    if (width <= 0 || height <= 0) return;
-    setCropRectNormalized({
-      x: rect.x / width,
-      y: rect.y / height,
-      width: rect.width / width,
-      height: rect.height / height,
-    });
-  }
-
-  const cropInitialRectPx: CropRectPx | null = cropSnapshotSize
-    ? {
-        x: settings.crop.x * cropSnapshotSize.width,
-        y: settings.crop.y * cropSnapshotSize.height,
-        width: settings.crop.width * cropSnapshotSize.width,
-        height: settings.crop.height * cropSnapshotSize.height,
-      }
-    : null;
+  const sidePanel = (
+    <EditorSidePanel
+      mode={mode}
+      setMode={setMode}
+      settings={settings}
+      setAdjustment={setAdjustment}
+      setEffect={setEffect}
+      setColorWheel={setColorWheel}
+      setColorWheelLuminance={setColorWheelLuminance}
+      setColorGradingGlobal={setColorGradingGlobal}
+      setHsl={setHsl}
+      setCurvePoints={setCurvePoints}
+      builtInPresets={builtInPresets}
+      customPresets={customPresets}
+      applyBuiltInPreset={applyBuiltInPreset}
+      applyCustomPreset={applyCustomPreset}
+      saveCurrentAsPreset={saveCurrentAsPreset}
+      renamePreset={renamePreset}
+      overwritePreset={overwritePreset}
+      deletePreset={deletePreset}
+    />
+  );
 
   return (
     <div className='fixed inset-0 z-200 flex flex-col bg-background'>
@@ -139,143 +130,41 @@ export function PhotoEditor({ photoId, galleryId, originalFilename, onClose, onS
         onSaveClick={() => setSaveDialogOpen(true)}
       />
 
-      <div className='flex flex-1 overflow-hidden'>
-        <div className='relative flex flex-1 items-center justify-center overflow-hidden bg-black p-4'>
+      <div className={cn('flex flex-1 overflow-hidden', isMobile && 'flex-col')}>
+        <div
+          ref={viewportRef}
+          className={cn(
+            'relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black',
+            zoomEnabled && 'touch-none'
+          )}
+        >
           {loadState === 'loading' && (
-            <div className='absolute inset-0 flex items-center justify-center'>
+            <div className='absolute inset-0 z-10 flex items-center justify-center'>
               <Loader2 className='size-8 animate-spin text-white/70' />
             </div>
           )}
 
-          {loadState === 'error' && <div className='max-w-sm text-center text-sm text-white/80'>{errorMessage}</div>}
-
-          <canvas ref={previewCanvasRef} className={cn('max-h-full max-w-full', (loadState !== 'ready' || mode === 'crop') && 'hidden')} />
-
-          <div
-            className={cn(
-              'relative',
-              mode === 'crop' ? 'inline-flex max-h-full max-w-full' : 'pointer-events-none absolute size-px opacity-0'
-            )}
-            aria-hidden={mode !== 'crop'}
-          >
-            <canvas ref={cropCanvasRef} className='block max-h-full max-w-full' />
-            {loadState === 'ready' && mode === 'crop' && cropSnapshotSize && cropInitialRectPx && (
-              <div className='absolute inset-0'>
-                <CropOverlay
-                  snapshotWidth={cropSnapshotSize.width}
-                  snapshotHeight={cropSnapshotSize.height}
-                  rotatedSizeRatio={rotatedSizeRatio}
-                  straighten={settings.crop.straighten}
-                  aspect={settings.crop.aspect}
-                  constrain={settings.crop.constrain}
-                  initialRectPx={cropInitialRectPx}
-                  onRectChange={handleCropRectChange}
-                />
-              </div>
-            )}
-          </div>
-        </div>
-
-        <aside className='w-80 shrink-0 overflow-y-auto border-l border-border bg-background p-4'>
-          <div className='mb-4 flex gap-1 rounded-md bg-muted p-1'>
-            {MODE_TABS.map((tab) => (
-              <button
-                key={tab.value}
-                type='button'
-                onClick={() => setMode(tab.value)}
-                className={cn(
-                  'flex-1 rounded-sm py-1.5 text-xs font-medium transition-colors',
-                  mode === tab.value ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'
-                )}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          {mode === 'adjust' && (
-            <div className='space-y-5'>
-              <div className='space-y-3'>
-                <p className='text-xs font-semibold text-foreground'>Light</p>
-                <LightPanel
-                  adjustments={settings.adjustments}
-                  onChange={(key, value) => setAdjustment(key, value)}
-                  onCommit={(key, value) => setAdjustment(key, value, { commit: true })}
-                />
-              </div>
-              <div className='h-px bg-border' />
-              <div className='space-y-3'>
-                <p className='text-xs font-semibold text-foreground'>Color</p>
-                <ColorPanel
-                  adjustments={settings.adjustments}
-                  onChange={(key, value) => setAdjustment(key, value)}
-                  onCommit={(key, value) => setAdjustment(key, value, { commit: true })}
-                />
-              </div>
-              <div className='h-px bg-border' />
-              <div className='space-y-3'>
-                <p className='text-xs font-semibold text-foreground'>Color Grading</p>
-                <ColorGradingPanel
-                  colorGrading={settings.colorGrading}
-                  onWheelChange={(region, hue, saturation) => setColorWheel(region, hue, saturation)}
-                  onWheelCommit={(region, hue, saturation) => setColorWheel(region, hue, saturation, { commit: true })}
-                  onLuminanceChange={(region, value) => setColorWheelLuminance(region, value)}
-                  onLuminanceCommit={(region, value) => setColorWheelLuminance(region, value, { commit: true })}
-                  onGlobalChange={(key, value) => setColorGradingGlobal(key, value)}
-                  onGlobalCommit={(key, value) => setColorGradingGlobal(key, value, { commit: true })}
-                />
-              </div>
-              <div className='h-px bg-border' />
-              <div className='space-y-3'>
-                <p className='text-xs font-semibold text-foreground'>HSL</p>
-                <HslPanel
-                  hsl={settings.hsl}
-                  onChange={(band, channel, value) => setHsl(band, channel, value)}
-                  onCommit={(band, channel, value) => setHsl(band, channel, value, { commit: true })}
-                />
-              </div>
+          {loadState === 'error' && (
+            <div className='absolute inset-0 z-10 flex items-center justify-center'>
+              <div className='max-w-sm text-center text-sm text-white/80'>{errorMessage}</div>
             </div>
           )}
 
-          {mode === 'crop' && (
-            <CropPanel
-              aspect={settings.crop.aspect}
-              straighten={settings.crop.straighten}
-              constrain={settings.crop.constrain}
-              onAspectChange={setAspect}
-              onRotateLeft={() => rotate90(-1)}
-              onRotateRight={() => rotate90(1)}
-              onStraightenChange={(value) => setStraighten(value)}
-              onStraightenCommit={(value) => setStraighten(value, { commit: true })}
-              onConstrainChange={setConstrain}
-              onApply={() => setMode('adjust')}
+          <div ref={contentRef} className='relative flex size-full items-center justify-center origin-center p-4 will-change-transform'>
+            <canvas
+              ref={previewCanvasRef}
+              className={cn('max-h-full max-w-full', loadState !== 'ready' && 'hidden')}
             />
-          )}
+          </div>
+        </div>
 
-          {mode === 'effects' && (
-            <EffectsPanel
-              adjustments={settings.adjustments}
-              effects={settings.effects}
-              onAdjustmentChange={(key, value) => setAdjustment(key, value)}
-              onAdjustmentCommit={(key, value) => setAdjustment(key, value, { commit: true })}
-              onEffectChange={(key, value) => setEffect(key, value)}
-              onEffectCommit={(key, value) => setEffect(key, value, { commit: true })}
-            />
-          )}
-
-          {mode === 'presets' && (
-            <PresetsPanel
-              builtInPresets={builtInPresets}
-              customPresets={customPresets}
-              onApplyBuiltIn={applyBuiltInPreset}
-              onApplyCustom={applyCustomPreset}
-              onSaveCurrentAsPreset={saveCurrentAsPreset}
-              onRenamePreset={renamePreset}
-              onOverwritePreset={overwritePreset}
-              onDeletePreset={deletePreset}
-            />
-          )}
-        </aside>
+        {isMobile ? (
+          <aside className='flex max-h-[42vh] shrink-0 flex-col border-t border-border bg-background'>
+            <div className='overflow-y-auto p-4'>{sidePanel}</div>
+          </aside>
+        ) : (
+          <aside className='w-80 shrink-0 overflow-y-auto border-l border-border bg-background p-4'>{sidePanel}</aside>
+        )}
       </div>
 
       <SaveDialog

@@ -313,11 +313,55 @@ export function useModalSlideZoom({ photoId, shouldRender, isActive, onZoomChang
       toggleZoomAtPoint(event.clientX, event.clientY);
     };
 
+    const onWheel = (event: WheelEvent) => {
+      const rect = viewport.getBoundingClientRect();
+
+      if (event.ctrlKey) {
+        event.preventDefault();
+        const offsetX = event.clientX - rect.left - rect.width / 2;
+        const offsetY = event.clientY - rect.top - rect.height / 2;
+        const prevScale = scaleRef.current;
+        const nextScale = clampZoom(prevScale * Math.exp(-event.deltaY * 0.01));
+        if (Math.abs(nextScale - prevScale) < 1e-4) {
+          settlePan();
+          return;
+        }
+
+        const focalX = (offsetX - xRef.current) / prevScale;
+        const focalY = (offsetY - yRef.current) / prevScale;
+        scaleRef.current = nextScale;
+        xRef.current = offsetX - focalX * nextScale;
+        yRef.current = offsetY - focalY * nextScale;
+
+        const clamped = clampPan(nextScale, xRef.current, yRef.current, rect.width, rect.height);
+        xRef.current = clamped.x;
+        yRef.current = clamped.y;
+        applyTransform();
+        reportZoom();
+        return;
+      }
+
+      if (scaleRef.current > 1 + ZOOM_EPS) {
+        event.preventDefault();
+        const next = clampPan(
+          scaleRef.current,
+          xRef.current - event.deltaX,
+          yRef.current - event.deltaY,
+          rect.width,
+          rect.height
+        );
+        xRef.current = next.x;
+        yRef.current = next.y;
+        applyTransform();
+      }
+    };
+
     viewport.addEventListener('touchstart', onTouchStart, { passive: true });
     viewport.addEventListener('touchmove', onTouchMove, { passive: false });
     viewport.addEventListener('touchend', onTouchEnd);
     viewport.addEventListener('touchcancel', onTouchEnd);
     viewport.addEventListener('dblclick', onDoubleClick);
+    viewport.addEventListener('wheel', onWheel, { passive: false });
 
     return () => {
       viewport.removeEventListener('touchstart', onTouchStart);
@@ -325,6 +369,7 @@ export function useModalSlideZoom({ photoId, shouldRender, isActive, onZoomChang
       viewport.removeEventListener('touchend', onTouchEnd);
       viewport.removeEventListener('touchcancel', onTouchEnd);
       viewport.removeEventListener('dblclick', onDoubleClick);
+      viewport.removeEventListener('wheel', onWheel);
     };
   }, [shouldRender, isActive, photoId]);
 
