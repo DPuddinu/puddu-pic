@@ -2,7 +2,7 @@
 
 import { db } from '@/db';
 import { photos, ratings, galleries } from '@/db/schema';
-import { eq, and, gte, like, or } from 'drizzle-orm';
+import { eq, and, like, or, sql } from 'drizzle-orm';
 import { revalidatePath, updateTag } from 'next/cache';
 import { deleteR2Object, getR2DownloadUrl } from '@/lib/r2';
 import { getCachedPhotosPaginated } from '@/lib/data';
@@ -199,7 +199,7 @@ export async function listGalleryDownloadUrlsAction(args: {
   const conditions = [eq(photos.galleryId, args.galleryId)];
 
   if (args.minRating) {
-    conditions.push(gte(photos.avgRating, args.minRating));
+    conditions.push(sql`round(${photos.avgRating}) = ${args.minRating}`);
   }
 
   if (args.color) {

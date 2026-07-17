@@ -59,19 +59,12 @@ function FilterContent({ filters, onFiltersChange }: FilterContentProps) {
             </button>
           )}
         </div>
-        <div className='space-y-2'>
-          <StarRating 
-            rating={filters.minRating ?? 0} 
-            onRate={handleRatingClick} 
-            interactive 
-            size='md' 
-          />
-          <p className='text-[10px] text-muted-foreground'>
-            {filters.minRating 
-              ? `Filtering: Showing photos with at least ${filters.minRating} stars` 
-              : 'Tap a star to filter by minimum rating (e.g. 4 stars shows 4+ stars)'}
-          </p>
-        </div>
+        <StarRating 
+          rating={filters.minRating ?? 0} 
+          onRate={handleRatingClick} 
+          interactive 
+          size='md' 
+        />
       </div>
 
       <div className='space-y-4'>
