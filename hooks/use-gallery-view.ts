@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useDeferredValue } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, useDeferredValue } from 'react';
 import { useSearchParams, usePathname, useRouter } from 'next/navigation';
 import { useTransitionRouter } from 'next-view-transitions';
 import { useIntersection } from '@mantine/hooks';
@@ -10,7 +10,7 @@ import { toast } from 'sonner';
 import { getGalleryBySlugAction, updateGalleryNameAction } from '@/actions/galleries';
 import { listPhotosPaginatedAction, deletePhotoAction } from '@/actions/photos';
 import { getNextOptimisticRatingState } from '@/lib/rating';
-import { buildGalleryDownloadUrl, triggerDownload } from '@/lib/download';
+import { downloadGalleryZip } from '@/lib/download';
 import type { SortOrder } from '@/components/sort-popover';
 import type { FilterState } from '@/components/filter-sheet';
 
@@ -34,7 +34,9 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
   const searchParams = useSearchParams();
 
   const [gallery, setGallery] = useState<{ id?: string; _id?: string; name?: string } | null | undefined>(initialGallery ?? undefined);
-  const [hasFetchedGallery, setHasFetchedGallery] = useState(false);
+  const [galleryLoadState, setGalleryLoadState] = useState<'idle' | 'loading' | 'done'>(
+    initialGallery !== undefined || !gallerySlug ? 'done' : 'loading'
+  );
   const [photos, setPhotos] = useState<GalleryPhoto[]>([]);
   const [status, setStatus] = useState<'LoadingFirstPage' | 'CanLoadMore' | 'LoadingMore' | 'Exhausted'>('LoadingFirstPage');
   const [selectedPhotoIds, setSelectedPhotoIds] = useState<Set<string>>(new Set());
@@ -46,6 +48,17 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
   const photosLengthRef = useRef(0);
   const photosRef = useRef(photos);
   const loadGenerationRef = useRef(0);
+  const [prevGallerySlug, setPrevGallerySlug] = useState(gallerySlug);
+
+  if (prevGallerySlug !== gallerySlug) {
+    setPrevGallerySlug(gallerySlug);
+    setGallery(initialGallery ?? undefined);
+    setGalleryNameInput(initialGallery?.name ?? '');
+    setGalleryLoadState(initialGallery !== undefined || !gallerySlug ? 'done' : 'loading');
+    setPhotos([]);
+    setStatus('LoadingFirstPage');
+    setSelectedPhotoIds(new Set());
+  }
 
   const sortOrder = (searchParams.get('sort') as SortOrder) || 'newest';
   const searchTerm = searchParams.get('fileName') || '';
@@ -60,22 +73,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
 
   const { isAdmin, fingerprint } = usePhotoStore();
   const galleryId = gallery?.id || gallery?._id;
-
-  async function fetchGallery() {
-    if (!gallerySlug) {
-      setHasFetchedGallery(true);
-      return;
-    }
-    try {
-      const g = await getGalleryBySlugAction(gallerySlug);
-      setGallery(g);
-      setGalleryNameInput(g?.name ?? '');
-    } catch {
-      setGallery(null);
-    } finally {
-      setHasFetchedGallery(true);
-    }
-  }
+  const hasFetchedGallery = galleryLoadState === 'done';
 
   async function loadPhotos(isFirstPage: boolean = false) {
     if (!galleryId) return;
@@ -91,45 +89,45 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     });
 
     const offset = isFirstPage ? 0 : photosLengthRef.current;
-    try {
-      const { page, hasMore } = await listPhotosPaginatedAction({
-        galleryId,
-        clientFingerprint: fingerprint ?? undefined,
-        limit: ITEMS_PER_PAGE,
-        offset,
-        sortOrder,
-        minRating: filters.minRating ?? undefined,
-        color: filters.color ?? undefined,
-        searchTerm: searchTerm || undefined,
+    await listPhotosPaginatedAction({
+      galleryId,
+      clientFingerprint: fingerprint ?? undefined,
+      limit: ITEMS_PER_PAGE,
+      offset,
+      sortOrder,
+      minRating: filters.minRating ?? undefined,
+      color: filters.color ?? undefined,
+      searchTerm: searchTerm || undefined,
+    })
+      .then(({ page, hasMore }) => {
+        if (generation !== loadGenerationRef.current) return;
+
+        const mappedPhotos = page.map((p) => ({
+          id: p.id,
+          imageUrl: p.url ?? '',
+          avgRating: p.avgRating,
+          userRating: p.userRating,
+          totalRatings: p.totalRatings,
+          color: p.color ?? undefined,
+          caption: p.caption ?? undefined,
+          filename: p.filename ?? undefined,
+        }));
+
+        if (isFirstPage) {
+          setPhotos(mappedPhotos);
+        } else {
+          const prev = photosRef.current;
+          const existingIds = new Set(prev.map((photo) => photo.id));
+          const unique = mappedPhotos.filter((photo) => !existingIds.has(photo.id));
+          setPhotos([...prev, ...unique]);
+        }
+        setStatus(hasMore ? 'CanLoadMore' : 'Exhausted');
+      })
+      .finally(() => {
+        if (generation === loadGenerationRef.current) {
+          isLoadingPhotosRef.current = false;
+        }
       });
-
-      if (generation !== loadGenerationRef.current) return;
-
-      const mappedPhotos = page.map((p) => ({
-        id: p.id,
-        imageUrl: p.url ?? '',
-        avgRating: p.avgRating,
-        userRating: p.userRating,
-        totalRatings: p.totalRatings,
-        color: p.color ?? undefined,
-        caption: p.caption ?? undefined,
-        filename: p.filename ?? undefined,
-      }));
-
-      if (isFirstPage) {
-        setPhotos(mappedPhotos);
-      } else {
-        const prev = photosRef.current;
-        const existingIds = new Set(prev.map((photo) => photo.id));
-        const unique = mappedPhotos.filter((photo) => !existingIds.has(photo.id));
-        setPhotos([...prev, ...unique]);
-      }
-      setStatus(hasMore ? 'CanLoadMore' : 'Exhausted');
-    } finally {
-      if (generation === loadGenerationRef.current) {
-        isLoadingPhotosRef.current = false;
-      }
-    }
   }
 
   useEffect(() => {
@@ -138,11 +136,42 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
   }, [photos]);
 
   useEffect(() => {
-    void fetchGallery();
+    if (!gallerySlug) return;
+
+    let cancelled = false;
+    getGalleryBySlugAction(gallerySlug).then(
+      (g) => {
+        if (cancelled) return;
+        setGallery(g);
+        setGalleryNameInput(g?.name ?? '');
+        setGalleryLoadState('done');
+      },
+      () => {
+        if (cancelled) return;
+        setGallery(null);
+        setGalleryLoadState('done');
+      }
+    );
+
+    return () => {
+      cancelled = true;
+    };
   }, [gallerySlug]);
 
-  useEffect(() => {
+  const onLoadFirstPage = useEffectEvent(() => {
     void loadPhotos(true);
+  });
+
+  const onLoadMorePage = useEffectEvent(() => {
+    void loadPhotos(false);
+  });
+
+  const onClearPhotoFromUrl = useEffectEvent(() => {
+    setPhotoInUrl(null);
+  });
+
+  useEffect(() => {
+    onLoadFirstPage();
   }, [galleryId, fingerprint, sortOrder, filters.minRating, filters.color, searchTerm]);
 
   function setPhotoInUrl(photoId: string | null) {
@@ -293,7 +322,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
 
   useEffect(() => {
     if (entry?.isIntersecting && status === 'CanLoadMore') {
-      void loadPhotos(false);
+      onLoadMorePage();
     }
   }, [entry?.isIntersecting, status, galleryId, fingerprint, sortOrder, filters.minRating, filters.color, searchTerm]);
 
@@ -319,9 +348,9 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     const found = filteredPhotos.some((photo) => photo.id === photoIdFromUrl);
     if (found) return;
     if (status === 'CanLoadMore') {
-      void loadPhotos(false);
+      onLoadMorePage();
     } else if (status === 'Exhausted') {
-      setPhotoInUrl(null);
+      onClearPhotoFromUrl();
     }
   }, [photoIdFromUrl, filteredPhotos, status, galleryId, fingerprint, sortOrder, filters.minRating, filters.color, searchTerm]);
 
@@ -367,7 +396,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     toast.success('Selected filenames copied');
   }
 
-  function handleDownloadAll() {
+  async function handleDownloadAll() {
     if (!galleryId || isDownloadingAll) return;
 
     if (filteredPhotos.length === 0) {
@@ -376,18 +405,21 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     }
 
     setIsDownloadingAll(true);
-    try {
-      const url = buildGalleryDownloadUrl({
-        galleryId,
-        minRating: filters.minRating ?? undefined,
-        color: filters.color ?? undefined,
-        searchTerm: searchTerm || undefined,
+    await downloadGalleryZip({
+      galleryId,
+      minRating: filters.minRating ?? undefined,
+      color: filters.color ?? undefined,
+      searchTerm: searchTerm || undefined,
+    })
+      .then(() => {
+        toast.success('Downloading photos as ZIP');
+      })
+      .catch((error: unknown) => {
+        toast.error(error instanceof Error ? error.message : 'Download failed');
+      })
+      .finally(() => {
+        setIsDownloadingAll(false);
       });
-      triggerDownload(url);
-      toast.success('Downloading photos as ZIP');
-    } finally {
-      setIsDownloadingAll(false);
-    }
   }
 
   return {

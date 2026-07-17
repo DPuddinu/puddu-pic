@@ -117,6 +117,8 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
           key='gallery-photo-modal'
           photos={g.filteredPhotos}
           initialIndex={g.selectedPhotoIndex}
+          isAdmin={g.isAdmin}
+          galleryId={g.gallery?.id || g.gallery?._id}
           onClose={() => g.setPhotoInUrl(null)}
           onIndexChange={(index) => g.setPhotoInUrl(g.filteredPhotos[index]?.id ?? null)}
           onNearEnd={g.loadMorePhotos}
@@ -124,6 +126,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
           onPhotoColorChanged={(photoId, result) => {
             if (result) g.handlePhotoColorConfirmed(photoId, result);
           }}
+          onPhotoEdited={() => g.loadPhotos(true)}
         />
       )}
     </div>

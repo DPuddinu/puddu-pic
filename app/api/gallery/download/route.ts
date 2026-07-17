@@ -28,21 +28,43 @@ function archiverToWebStream(
   });
 }
 
-export async function GET(request: Request) {
+type DownloadBody = {
+  galleryId?: unknown;
+  minRating?: unknown;
+  color?: unknown;
+  searchTerm?: unknown;
+};
+
+export async function POST(request: Request) {
   await getAuth();
 
-  const { searchParams } = new URL(request.url);
-  const galleryId = searchParams.get('galleryId')?.trim();
+  let body: DownloadBody;
+  try {
+    const raw: unknown = await request.json();
+    if (typeof raw !== 'object' || raw === null) {
+      return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+    }
+    body = raw;
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+  }
+
+  const galleryId = typeof body.galleryId === 'string' ? body.galleryId.trim() : '';
   if (!galleryId) {
     return NextResponse.json({ error: 'galleryId is required' }, { status: 400 });
   }
 
-  const minRatingParam = searchParams.get('minRating');
-  const minRating = minRatingParam ? Number(minRatingParam) : undefined;
-  const color = searchParams.get('color') ?? undefined;
-  const searchTerm = searchParams.get('searchTerm') ?? undefined;
+  const minRatingParam =
+    typeof body.minRating === 'number'
+      ? body.minRating
+      : typeof body.minRating === 'string'
+        ? Number(body.minRating)
+        : undefined;
+  const minRating = minRatingParam !== undefined && Number.isFinite(minRatingParam) ? minRatingParam : undefined;
+  const color = typeof body.color === 'string' ? body.color : undefined;
+  const searchTerm = typeof body.searchTerm === 'string' ? body.searchTerm : undefined;
 
-  if (minRatingParam && (!Number.isFinite(minRating) || (minRating ?? 0) <= 0)) {
+  if (body.minRating !== undefined && body.minRating !== null && (minRating === undefined || minRating <= 0)) {
     return NextResponse.json({ error: 'Invalid minRating' }, { status: 400 });
   }
 
@@ -65,15 +87,25 @@ export async function GET(request: Request) {
   const zipName = `${sanitizeZipBasename(gallery.name)}.zip`;
   const usedFilenames = new Map<string, number>();
 
+  const entries = photos.map((photo) => ({
+    r2Key: photo.r2Key,
+    filename: uniqueDownloadFilename(
+      photoDownloadFilename(photo.filename, photo.r2Key),
+      usedFilenames
+    ),
+  }));
+
   const stream = archiverToWebStream(async (archive) => {
-    for (const photo of photos) {
-      const objectBody = await getR2Object(photo.r2Key);
-      const bytes = await objectBody.transformToByteArray();
-      const filename = uniqueDownloadFilename(
-        photoDownloadFilename(photo.filename, photo.r2Key),
-        usedFilenames
-      );
-      archive.append(Buffer.from(bytes), { name: filename });
+    const files = await Promise.all(
+      entries.map(async (entry) => {
+        const objectBody = await getR2Object(entry.r2Key);
+        const bytes = await objectBody.transformToByteArray();
+        return { filename: entry.filename, bytes };
+      })
+    );
+
+    for (const file of files) {
+      archive.append(Buffer.from(file.bytes), { name: file.filename });
     }
 
     await archive.finalize();

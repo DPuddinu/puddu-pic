@@ -27,3 +27,11 @@ export const ratings = sqliteTable('ratings', {
   rating: integer('rating').notNull(), // 1 to 5
   clientFingerprint: text('client_fingerprint').notNull(),
 });
+
+export const photoPresets = sqliteTable('photo_presets', {
+  id: text('id').primaryKey().$defaultFn(() => createId()),
+  name: text('name').notNull(),
+  settingsJson: text('settings_json').notNull(),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
+});

@@ -1,0 +1,465 @@
+export type CropAspect = 'free' | 'original' | '1:1' | '4:5' | '3:2' | '16:9';
+
+export interface CropSettings {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly rotation: 0 | 90 | 180 | 270;
+  readonly straighten: number;
+  readonly aspect: CropAspect;
+  readonly constrain: boolean;
+}
+
+export interface AdjustmentSettings {
+  readonly exposure: number;
+  readonly highlights: number;
+  readonly shadows: number;
+  readonly whites: number;
+  readonly blacks: number;
+  readonly temperature: number;
+  readonly saturation: number;
+  readonly vibrance: number;
+  readonly clarity: number;
+  readonly texture: number;
+}
+
+export interface ColorWheelSettings {
+  readonly hue: number;
+  readonly saturation: number;
+  readonly luminance: number;
+}
+
+export interface ColorGradingSettings {
+  readonly shadows: ColorWheelSettings;
+  readonly midtones: ColorWheelSettings;
+  readonly highlights: ColorWheelSettings;
+  readonly blending: number;
+  readonly balance: number;
+}
+
+export const HSL_BANDS = ['red', 'orange', 'yellow', 'green', 'aqua', 'blue', 'purple', 'magenta'] as const;
+export type HslBand = (typeof HSL_BANDS)[number];
+
+export interface HslBandSettings {
+  readonly hue: number;
+  readonly saturation: number;
+  readonly luminance: number;
+}
+
+export type HslSettings = { readonly [K in HslBand]: HslBandSettings };
+
+export interface EffectSettings {
+  readonly vignetteAmount: number;
+  readonly ortonAmount: number;
+  readonly grainAmount: number;
+  readonly grainSize: number;
+  readonly grainSeed: number;
+}
+
+export interface PhotoEditSettings {
+  readonly version: 1;
+  readonly crop: CropSettings;
+  readonly adjustments: AdjustmentSettings;
+  readonly colorGrading: ColorGradingSettings;
+  readonly hsl: HslSettings;
+  readonly effects: EffectSettings;
+}
+
+export type AdjustmentKey = keyof AdjustmentSettings;
+export type EffectSliderKey = 'vignetteAmount' | 'ortonAmount' | 'grainAmount' | 'grainSize';
+export type ColorWheelRegion = 'shadows' | 'midtones' | 'highlights';
+export type ColorWheelKey = keyof ColorWheelSettings;
+export type ColorGradingGlobalKey = 'blending' | 'balance';
+export type HslChannel = keyof HslBandSettings;
+
+export const ADJUSTMENT_RANGES: Record<AdjustmentKey, readonly [number, number]> = {
+  exposure: [-3, 3],
+  highlights: [-100, 100],
+  shadows: [-100, 100],
+  whites: [-100, 100],
+  blacks: [-100, 100],
+  temperature: [-100, 100],
+  saturation: [-100, 100],
+  vibrance: [-100, 100],
+  clarity: [-100, 100],
+  texture: [-100, 100],
+};
+
+export const EFFECT_RANGES: Record<EffectSliderKey, readonly [number, number]> = {
+  vignetteAmount: [-100, 100],
+  ortonAmount: [0, 100],
+  grainAmount: [0, 100],
+  grainSize: [0, 100],
+};
+
+export const COLOR_WHEEL_RANGES: Record<ColorWheelKey, readonly [number, number]> = {
+  hue: [0, 360],
+  saturation: [0, 100],
+  luminance: [-100, 100],
+};
+
+export const COLOR_GRADING_GLOBAL_RANGES: Record<ColorGradingGlobalKey, readonly [number, number]> = {
+  blending: [0, 100],
+  balance: [-100, 100],
+};
+
+export const HSL_CHANNEL_RANGES: Record<HslChannel, readonly [number, number]> = {
+  hue: [-100, 100],
+  saturation: [-100, 100],
+  luminance: [-100, 100],
+};
+
+export const HSL_BAND_HUES: Record<HslBand, number> = {
+  red: 0,
+  orange: 30,
+  yellow: 60,
+  green: 120,
+  aqua: 180,
+  blue: 240,
+  purple: 275,
+  magenta: 315,
+};
+
+export const HSL_BAND_LABELS: Record<HslBand, string> = {
+  red: 'Red',
+  orange: 'Orange',
+  yellow: 'Yellow',
+  green: 'Green',
+  aqua: 'Aqua',
+  blue: 'Blue',
+  purple: 'Purple',
+  magenta: 'Magenta',
+};
+
+export const CROP_ASPECT_RATIOS: Record<Exclude<CropAspect, 'free' | 'original'>, number> = {
+  '1:1': 1,
+  '4:5': 4 / 5,
+  '3:2': 3 / 2,
+  '16:9': 16 / 9,
+};
+
+function defaultCropSettings(): CropSettings {
+  return {
+    x: 0,
+    y: 0,
+    width: 1,
+    height: 1,
+    rotation: 0,
+    straighten: 0,
+    aspect: 'free',
+    constrain: true,
+  };
+}
+
+function defaultAdjustmentSettings(): AdjustmentSettings {
+  return {
+    exposure: 0,
+    highlights: 0,
+    shadows: 0,
+    whites: 0,
+    blacks: 0,
+    temperature: 0,
+    saturation: 0,
+    vibrance: 0,
+    clarity: 0,
+    texture: 0,
+  };
+}
+
+function defaultColorWheelSettings(): ColorWheelSettings {
+  return {
+    hue: 0,
+    saturation: 0,
+    luminance: 0,
+  };
+}
+
+export function defaultColorGradingSettings(): ColorGradingSettings {
+  return {
+    shadows: defaultColorWheelSettings(),
+    midtones: defaultColorWheelSettings(),
+    highlights: defaultColorWheelSettings(),
+    blending: 50,
+    balance: 0,
+  };
+}
+
+function defaultHslBandSettings(): HslBandSettings {
+  return {
+    hue: 0,
+    saturation: 0,
+    luminance: 0,
+  };
+}
+
+export function defaultHslSettings(): HslSettings {
+  return {
+    red: defaultHslBandSettings(),
+    orange: defaultHslBandSettings(),
+    yellow: defaultHslBandSettings(),
+    green: defaultHslBandSettings(),
+    aqua: defaultHslBandSettings(),
+    blue: defaultHslBandSettings(),
+    purple: defaultHslBandSettings(),
+    magenta: defaultHslBandSettings(),
+  };
+}
+
+function defaultEffectSettings(seed: number): EffectSettings {
+  return {
+    vignetteAmount: 0,
+    ortonAmount: 0,
+    grainAmount: 0,
+    grainSize: 50,
+    grainSeed: seed,
+  };
+}
+
+export function createDefaultSettings(seed: number = Math.random() * 1000): PhotoEditSettings {
+  return {
+    version: 1,
+    crop: defaultCropSettings(),
+    adjustments: defaultAdjustmentSettings(),
+    colorGrading: defaultColorGradingSettings(),
+    hsl: defaultHslSettings(),
+    effects: defaultEffectSettings(seed),
+  };
+}
+
+function clamp(value: number, range: readonly [number, number]): number {
+  if (!Number.isFinite(value)) return range[0];
+  return Math.min(range[1], Math.max(range[0], value));
+}
+
+export function clampAdjustment(key: AdjustmentKey, value: number): number {
+  return clamp(value, ADJUSTMENT_RANGES[key]);
+}
+
+export function clampEffect(key: EffectSliderKey, value: number): number {
+  return clamp(value, EFFECT_RANGES[key]);
+}
+
+export function clampColorWheel(key: ColorWheelKey, value: number): number {
+  return clamp(value, COLOR_WHEEL_RANGES[key]);
+}
+
+export function clampColorGradingGlobal(key: ColorGradingGlobalKey, value: number): number {
+  return clamp(value, COLOR_GRADING_GLOBAL_RANGES[key]);
+}
+
+export function clampHslChannel(key: HslChannel, value: number): number {
+  return clamp(value, HSL_CHANNEL_RANGES[key]);
+}
+
+function clampCrop(crop: CropSettings): CropSettings {
+  const width = clamp(crop.width, [0.02, 1]);
+  const height = clamp(crop.height, [0.02, 1]);
+  const x = clamp(crop.x, [0, 1 - width]);
+  const y = clamp(crop.y, [0, 1 - height]);
+  const rotation = ((Math.round(crop.rotation / 90) * 90) % 360 + 360) % 360;
+  return {
+    x,
+    y,
+    width,
+    height,
+    rotation: rotation as CropSettings['rotation'],
+    straighten: clamp(crop.straighten, [-45, 45]),
+    aspect: crop.aspect,
+    constrain: Boolean(crop.constrain),
+  };
+}
+
+function clampColorWheelSettings(wheel: ColorWheelSettings): ColorWheelSettings {
+  return {
+    hue: clampColorWheel('hue', wheel.hue),
+    saturation: clampColorWheel('saturation', wheel.saturation),
+    luminance: clampColorWheel('luminance', wheel.luminance),
+  };
+}
+
+function clampColorGrading(grading: ColorGradingSettings): ColorGradingSettings {
+  return {
+    shadows: clampColorWheelSettings(grading.shadows),
+    midtones: clampColorWheelSettings(grading.midtones),
+    highlights: clampColorWheelSettings(grading.highlights),
+    blending: clampColorGradingGlobal('blending', grading.blending),
+    balance: clampColorGradingGlobal('balance', grading.balance),
+  };
+}
+
+function clampHslBand(band: HslBandSettings): HslBandSettings {
+  return {
+    hue: clampHslChannel('hue', band.hue),
+    saturation: clampHslChannel('saturation', band.saturation),
+    luminance: clampHslChannel('luminance', band.luminance),
+  };
+}
+
+function clampHsl(hsl: HslSettings): HslSettings {
+  return {
+    red: clampHslBand(hsl.red),
+    orange: clampHslBand(hsl.orange),
+    yellow: clampHslBand(hsl.yellow),
+    green: clampHslBand(hsl.green),
+    aqua: clampHslBand(hsl.aqua),
+    blue: clampHslBand(hsl.blue),
+    purple: clampHslBand(hsl.purple),
+    magenta: clampHslBand(hsl.magenta),
+  };
+}
+
+export function clampSettings(settings: PhotoEditSettings): PhotoEditSettings {
+  const adjustments = { ...defaultAdjustmentSettings() };
+  for (const key of Object.keys(ADJUSTMENT_RANGES) as AdjustmentKey[]) {
+    adjustments[key] = clampAdjustment(key, settings.adjustments[key]);
+  }
+
+  const effects = { ...defaultEffectSettings(settings.effects.grainSeed) };
+  for (const key of Object.keys(EFFECT_RANGES) as EffectSliderKey[]) {
+    effects[key] = clampEffect(key, settings.effects[key]);
+  }
+  effects.grainSeed = Number.isFinite(settings.effects.grainSeed) ? settings.effects.grainSeed : 0;
+
+  return {
+    version: 1,
+    crop: clampCrop(settings.crop),
+    adjustments,
+    colorGrading: clampColorGrading(settings.colorGrading),
+    hsl: clampHsl(settings.hsl),
+    effects,
+  };
+}
+
+function isColorWheelSettings(value: unknown): value is ColorWheelSettings {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return typeof record.hue === 'number' && typeof record.saturation === 'number' && typeof record.luminance === 'number';
+}
+
+function isColorGradingSettings(value: unknown): value is ColorGradingSettings {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    isColorWheelSettings(record.shadows) &&
+    isColorWheelSettings(record.midtones) &&
+    isColorWheelSettings(record.highlights) &&
+    typeof record.blending === 'number' &&
+    typeof record.balance === 'number'
+  );
+}
+
+function isHslSettings(value: unknown): value is HslSettings {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return HSL_BANDS.every((band) => {
+    const bandValue = record[band];
+    if (typeof bandValue !== 'object' || bandValue === null) return false;
+    const bandRecord = bandValue as Record<string, unknown>;
+    return typeof bandRecord.hue === 'number' && typeof bandRecord.saturation === 'number' && typeof bandRecord.luminance === 'number';
+  });
+}
+
+export type PresetSettings = Readonly<Pick<AdjustmentSettings, AdjustmentKey>> &
+  Readonly<Pick<EffectSettings, 'vignetteAmount' | 'ortonAmount' | 'grainAmount' | 'grainSize'>> & {
+    readonly colorGrading: ColorGradingSettings;
+    readonly hsl: HslSettings;
+  };
+
+export function extractPresetSettings(settings: PhotoEditSettings): PresetSettings {
+  const { grainSeed, ...effectSliders } = settings.effects;
+  void grainSeed;
+  return {
+    ...settings.adjustments,
+    ...effectSliders,
+    colorGrading: settings.colorGrading,
+    hsl: settings.hsl,
+  };
+}
+
+export function applyPresetSettings(base: PhotoEditSettings, preset: PresetSettings): PhotoEditSettings {
+  return clampSettings({
+    version: 1,
+    crop: base.crop,
+    adjustments: {
+      exposure: preset.exposure,
+      highlights: preset.highlights,
+      shadows: preset.shadows,
+      whites: preset.whites,
+      blacks: preset.blacks,
+      temperature: preset.temperature,
+      saturation: preset.saturation,
+      vibrance: preset.vibrance,
+      clarity: preset.clarity,
+      texture: preset.texture,
+    },
+    colorGrading: preset.colorGrading,
+    hsl: preset.hsl,
+    effects: {
+      vignetteAmount: preset.vignetteAmount,
+      ortonAmount: preset.ortonAmount,
+      grainAmount: preset.grainAmount,
+      grainSize: preset.grainSize,
+      grainSeed: base.effects.grainSeed,
+    },
+  });
+}
+
+export function isPresetSettings(value: unknown): value is PresetSettings {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Record<string, unknown>;
+  if ('version' in record && record.version !== 1) return false;
+  const keys: (AdjustmentKey | EffectSliderKey)[] = [
+    ...(Object.keys(ADJUSTMENT_RANGES) as AdjustmentKey[]),
+    'vignetteAmount',
+    'ortonAmount',
+    'grainAmount',
+    'grainSize',
+  ];
+  if (!keys.every((key) => typeof record[key] === 'number')) return false;
+  if (!isColorGradingSettings(record.colorGrading)) return false;
+  if (!isHslSettings(record.hsl)) return false;
+  return true;
+}
+
+export function serializePresetSettings(settings: PresetSettings): string {
+  return JSON.stringify({ version: 1 as const, ...settings });
+}
+
+export function parsePresetSettings(json: string): PresetSettings | null {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (typeof parsed !== 'object' || parsed === null) return null;
+    const record: Record<string, unknown> = { ...parsed };
+    delete record.version;
+
+    if (typeof record.colorGrading !== 'object' || record.colorGrading === null) {
+      record.colorGrading = defaultColorGradingSettings();
+    }
+    if (typeof record.hsl !== 'object' || record.hsl === null) {
+      record.hsl = defaultHslSettings();
+    }
+
+    if (!isPresetSettings(record)) return null;
+    return {
+      exposure: record.exposure,
+      highlights: record.highlights,
+      shadows: record.shadows,
+      whites: record.whites,
+      blacks: record.blacks,
+      temperature: record.temperature,
+      saturation: record.saturation,
+      vibrance: record.vibrance,
+      clarity: record.clarity,
+      texture: record.texture,
+      vignetteAmount: record.vignetteAmount,
+      ortonAmount: record.ortonAmount,
+      grainAmount: record.grainAmount,
+      grainSize: record.grainSize,
+      colorGrading: clampColorGrading(record.colorGrading),
+      hsl: clampHsl(record.hsl),
+    };
+  } catch {
+    return null;
+  }
+}

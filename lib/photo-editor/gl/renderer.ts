@@ -1,0 +1,285 @@
+import type { PhotoEditSettings } from '../types';
+import {
+  bindRenderTarget,
+  createProgram,
+  createRenderTarget,
+  createSourceTexture,
+  drawFullscreenQuad,
+  type Program,
+  type RenderTarget,
+} from './webgl-utils';
+import {
+  BLUR_FRAGMENT_SOURCE,
+  COPY_FRAGMENT_SOURCE,
+  GEOMETRY_ADJUST_FRAGMENT_SOURCE,
+  GRAIN_FRAGMENT_SOURCE,
+  ORTON_FRAGMENT_SOURCE,
+  UNSHARP_FRAGMENT_SOURCE,
+} from './shaders';
+import { canonicalDimensions, rotatedFrameDimensions, rotationQuarterTurns } from './geometry';
+
+const REFERENCE_LONG_EDGE = 1600;
+
+export interface RenderOutputSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface RenderTileRegion {
+  readonly fullWidth: number;
+  readonly fullHeight: number;
+  readonly originX: number;
+  readonly originY: number;
+}
+
+export class PhotoEditorRenderer {
+  private readonly gl: WebGL2RenderingContext;
+  private readonly canvasElement: HTMLCanvasElement;
+  private sourceTexture: WebGLTexture | null = null;
+  private sourceWidth = 0;
+  private sourceHeight = 0;
+
+  private readonly geometryProgram: Program;
+  private readonly blurProgram: Program;
+  private readonly unsharpProgram: Program;
+  private readonly ortonProgram: Program;
+  private readonly grainProgram: Program;
+  private readonly copyProgram: Program;
+
+  private targets = new Map<string, RenderTarget>();
+
+  get canvas(): HTMLCanvasElement {
+    return this.canvasElement;
+  }
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvasElement = canvas;
+    const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('WebGL2 is not supported in this browser');
+    this.gl = gl;
+
+    this.geometryProgram = createProgram(gl, GEOMETRY_ADJUST_FRAGMENT_SOURCE);
+    this.blurProgram = createProgram(gl, BLUR_FRAGMENT_SOURCE);
+    this.unsharpProgram = createProgram(gl, UNSHARP_FRAGMENT_SOURCE);
+    this.ortonProgram = createProgram(gl, ORTON_FRAGMENT_SOURCE);
+    this.grainProgram = createProgram(gl, GRAIN_FRAGMENT_SOURCE);
+    this.copyProgram = createProgram(gl, COPY_FRAGMENT_SOURCE);
+  }
+
+  loadImage(source: TexImageSource, width: number, height: number) {
+    if (this.sourceTexture) this.gl.deleteTexture(this.sourceTexture);
+    this.sourceTexture = createSourceTexture(this.gl, source);
+    this.sourceWidth = width;
+    this.sourceHeight = height;
+  }
+
+  getMaxSafeDimension(): number {
+    const maxTexture = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number;
+    const maxRenderbuffer = this.gl.getParameter(this.gl.MAX_RENDERBUFFER_SIZE) as number;
+    return Math.max(256, Math.min(maxTexture, maxRenderbuffer) - 8);
+  }
+
+  private target(name: string, width: number, height: number): RenderTarget {
+    const existing = this.targets.get(name);
+    if (existing && existing.width === width && existing.height === height) return existing;
+    existing?.destroy();
+    const created = createRenderTarget(this.gl, width, height);
+    this.targets.set(name, created);
+    return created;
+  }
+
+  private separableBlur(sourceTexture: WebGLTexture, width: number, height: number, radiusPx: number): RenderTarget {
+    const gl = this.gl;
+    const horizontal = this.target('blurH', width, height);
+    bindRenderTarget(gl, horizontal);
+    this.blurProgram.setUniforms({
+      uSource: { texture: sourceTexture, unit: 0 },
+      uTexelStep: [1 / width, 0],
+      uRadius: radiusPx,
+    });
+    this.blurProgram.use();
+    drawFullscreenQuad(gl);
+
+    const vertical = this.target('blurV', width, height);
+    bindRenderTarget(gl, vertical);
+    this.blurProgram.setUniforms({
+      uSource: { texture: horizontal.texture, unit: 0 },
+      uTexelStep: [0, 1 / height],
+      uRadius: radiusPx,
+    });
+    this.blurProgram.use();
+    drawFullscreenQuad(gl);
+
+    return vertical;
+  }
+
+  render(settings: PhotoEditSettings, outputSize: RenderOutputSize, tile?: RenderTileRegion): void {
+    if (!this.sourceTexture) throw new Error('No image loaded');
+    const gl = this.gl;
+    const { width: outputWidth, height: outputHeight } = outputSize;
+    const fullWidth = tile?.fullWidth ?? outputWidth;
+    const fullHeight = tile?.fullHeight ?? outputHeight;
+    const originX = tile?.originX ?? 0;
+    const originY = tile?.originY ?? 0;
+
+    if (this.canvasElement.width !== outputWidth || this.canvasElement.height !== outputHeight) {
+      this.canvasElement.width = outputWidth;
+      this.canvasElement.height = outputHeight;
+    }
+
+    const { rotatedWidth, rotatedHeight } = rotatedFrameDimensions(this.sourceWidth, this.sourceHeight, settings.crop.rotation);
+    const canonical = canonicalDimensions(this.sourceWidth, this.sourceHeight, settings.crop.rotation, settings.crop.straighten);
+    const straightenRad = (settings.crop.straighten * Math.PI) / 180;
+    const longEdge = Math.max(fullWidth, fullHeight);
+    const scale = longEdge / REFERENCE_LONG_EDGE;
+
+    let current = this.target('mainA', outputWidth, outputHeight);
+    bindRenderTarget(gl, current);
+    this.geometryProgram.setUniforms({
+      uSource: { texture: this.sourceTexture, unit: 0 },
+      uCropOffset: [settings.crop.x, settings.crop.y],
+      uCropSize: [settings.crop.width, settings.crop.height],
+      uRotationSteps: rotationQuarterTurns(settings.crop.rotation),
+      uStraightenSin: Math.sin(straightenRad),
+      uStraightenCos: Math.cos(straightenRad),
+      uRotatedSize: [rotatedWidth, rotatedHeight],
+      uCanonicalSize: [canonical.width, canonical.height],
+      uExposure: settings.adjustments.exposure,
+      uHighlights: settings.adjustments.highlights,
+      uShadows: settings.adjustments.shadows,
+      uWhites: settings.adjustments.whites,
+      uBlacks: settings.adjustments.blacks,
+      uTemperature: settings.adjustments.temperature,
+      uSaturation: settings.adjustments.saturation,
+      uVibrance: settings.adjustments.vibrance,
+      uVignetteAmount: settings.effects.vignetteAmount,
+      uOutputResolution: [outputWidth, outputHeight],
+      uFullOutputResolution: [fullWidth, fullHeight],
+      uVignetteUvOrigin: [originX / fullWidth, originY / fullHeight],
+      uVignetteUvSize: [outputWidth / fullWidth, outputHeight / fullHeight],
+      uGradeShadows: [settings.colorGrading.shadows.hue, 0, 0],
+      uGradeMidtones: [settings.colorGrading.midtones.hue, 0, 0],
+      uGradeHighlights: [settings.colorGrading.highlights.hue, 0, 0],
+      uGradeShadowsSat: settings.colorGrading.shadows.saturation,
+      uGradeMidtonesSat: settings.colorGrading.midtones.saturation,
+      uGradeHighlightsSat: settings.colorGrading.highlights.saturation,
+      uGradeShadowsLum: settings.colorGrading.shadows.luminance,
+      uGradeMidtonesLum: settings.colorGrading.midtones.luminance,
+      uGradeHighlightsLum: settings.colorGrading.highlights.luminance,
+      uGradeBlending: settings.colorGrading.blending,
+      uGradeBalance: settings.colorGrading.balance,
+      uHslHueA: [
+        settings.hsl.red.hue / 100,
+        settings.hsl.orange.hue / 100,
+        settings.hsl.yellow.hue / 100,
+        settings.hsl.green.hue / 100,
+      ],
+      uHslHueB: [
+        settings.hsl.aqua.hue / 100,
+        settings.hsl.blue.hue / 100,
+        settings.hsl.purple.hue / 100,
+        settings.hsl.magenta.hue / 100,
+      ],
+      uHslSatA: [
+        settings.hsl.red.saturation / 100,
+        settings.hsl.orange.saturation / 100,
+        settings.hsl.yellow.saturation / 100,
+        settings.hsl.green.saturation / 100,
+      ],
+      uHslSatB: [
+        settings.hsl.aqua.saturation / 100,
+        settings.hsl.blue.saturation / 100,
+        settings.hsl.purple.saturation / 100,
+        settings.hsl.magenta.saturation / 100,
+      ],
+      uHslLumA: [
+        settings.hsl.red.luminance / 100,
+        settings.hsl.orange.luminance / 100,
+        settings.hsl.yellow.luminance / 100,
+        settings.hsl.green.luminance / 100,
+      ],
+      uHslLumB: [
+        settings.hsl.aqua.luminance / 100,
+        settings.hsl.blue.luminance / 100,
+        settings.hsl.purple.luminance / 100,
+        settings.hsl.magenta.luminance / 100,
+      ],
+    });
+    this.geometryProgram.use();
+    drawFullscreenQuad(gl);
+
+    if (settings.adjustments.texture !== 0) {
+      const radius = (1 + 3 * (Math.abs(settings.adjustments.texture) / 100)) * scale;
+      const blurred = this.separableBlur(current.texture, outputWidth, outputHeight, radius);
+      const next = this.target('mainB', outputWidth, outputHeight);
+      bindRenderTarget(gl, next);
+      this.unsharpProgram.setUniforms({
+        uOriginal: { texture: current.texture, unit: 0 },
+        uBlurred: { texture: blurred.texture, unit: 1 },
+        uAmount: (settings.adjustments.texture / 100) * 0.8,
+      });
+      this.unsharpProgram.use();
+      drawFullscreenQuad(gl);
+      current = next;
+    }
+
+    if (settings.adjustments.clarity !== 0) {
+      const radius = (4 + 20 * (Math.abs(settings.adjustments.clarity) / 100)) * scale;
+      const blurred = this.separableBlur(current.texture, outputWidth, outputHeight, radius);
+      const next = this.target(current === this.targets.get('mainA') ? 'mainB' : 'mainA', outputWidth, outputHeight);
+      bindRenderTarget(gl, next);
+      this.unsharpProgram.setUniforms({
+        uOriginal: { texture: current.texture, unit: 0 },
+        uBlurred: { texture: blurred.texture, unit: 1 },
+        uAmount: (settings.adjustments.clarity / 100) * 1.2,
+      });
+      this.unsharpProgram.use();
+      drawFullscreenQuad(gl);
+      current = next;
+    }
+
+    if (settings.effects.ortonAmount > 0) {
+      const radius = (8 + 32 * (settings.effects.ortonAmount / 100)) * scale;
+      const blurred = this.separableBlur(current.texture, outputWidth, outputHeight, radius);
+      const next = this.target(current === this.targets.get('mainA') ? 'mainB' : 'mainA', outputWidth, outputHeight);
+      bindRenderTarget(gl, next);
+      this.ortonProgram.setUniforms({
+        uOriginal: { texture: current.texture, unit: 0 },
+        uBlurred: { texture: blurred.texture, unit: 1 },
+        uAmount: settings.effects.ortonAmount / 100,
+      });
+      this.ortonProgram.use();
+      drawFullscreenQuad(gl);
+      current = next;
+    }
+
+    if (settings.effects.grainAmount > 0) {
+      const cellSize = (1 + 5 * (settings.effects.grainSize / 100)) * scale;
+      const next = this.target(current === this.targets.get('mainA') ? 'mainB' : 'mainA', outputWidth, outputHeight);
+      bindRenderTarget(gl, next);
+      this.grainProgram.setUniforms({
+        uSource: { texture: current.texture, unit: 0 },
+        uAmount: settings.effects.grainAmount / 100,
+        uCellSize: cellSize,
+        uSeed: settings.effects.grainSeed,
+        uResolution: [outputWidth, outputHeight],
+        uPixelOrigin: [originX, originY],
+      });
+      this.grainProgram.use();
+      drawFullscreenQuad(gl);
+      current = next;
+    }
+
+    bindRenderTarget(gl, null);
+    gl.viewport(0, 0, outputWidth, outputHeight);
+    this.copyProgram.setUniforms({ uSource: { texture: current.texture, unit: 0 } });
+    this.copyProgram.use();
+    drawFullscreenQuad(gl);
+  }
+
+  destroy() {
+    if (this.sourceTexture) this.gl.deleteTexture(this.sourceTexture);
+    for (const target of this.targets.values()) target.destroy();
+    this.targets.clear();
+  }
+}

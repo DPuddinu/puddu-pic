@@ -106,7 +106,7 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
           onUploadComplete?.();
         }
 
-        completedCount++;
+        completedCount = completedCount + 1;
         setUploadStats(s => ({ ...s, completed: completedCount }));
       }
     };

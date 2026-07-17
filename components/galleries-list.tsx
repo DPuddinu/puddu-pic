@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, useEffect, useOptimistic } from 'react';
+import { useRef, useState, useOptimistic } from 'react';
 import { usePhotoStore } from '@/lib/store';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,27 +12,35 @@ import { to } from '@/lib/utils';
 import { listGalleriesAction, createGalleryAction, updateGalleryNameAction, deleteGalleryAction } from '@/actions/galleries';
 import { getStorageUsageAction } from '@/actions/photos';
 
+type GalleryListItem = {
+  id: string;
+  name: string;
+  slug: string;
+  photoCount: number;
+  previewUrl: string | null;
+};
+
 export function GalleriesList({ 
   initialGalleries, 
   initialStorageUsage 
 }: { 
-  initialGalleries?: any[];
+  initialGalleries?: GalleryListItem[];
   initialStorageUsage?: { count: number; limit: number };
 }) {
   const { isAdmin } = usePhotoStore();
-  const [galleries, setGalleries] = useState<any[] | undefined>(initialGalleries);
+  const [galleries, setGalleries] = useState<GalleryListItem[] | undefined>(initialGalleries);
   const [storageUsage, setStorageUsage] = useState<{ count: number; limit: number } | undefined>(initialStorageUsage);
   
   const [optimisticGalleries, addOptimisticGallery] = useOptimistic(
     galleries || [],
-    (state, action: { type: 'add' | 'delete' | 'update'; gallery?: any; id?: string; name?: string }) => {
+    (state, action: { type: 'add' | 'delete' | 'update'; gallery?: GalleryListItem; id?: string; name?: string }) => {
       switch (action.type) {
         case 'add':
-          return [action.gallery, ...state];
+          return action.gallery ? [action.gallery, ...state] : state;
         case 'delete':
           return state.filter(g => g.id !== action.id);
         case 'update':
-          return state.map(g => g.id === action.id ? { ...g, name: action.name } : g);
+          return state.map(g => g.id === action.id ? { ...g, name: action.name ?? g.name } : g);
         default:
           return state;
       }
@@ -47,10 +55,6 @@ export function GalleriesList({
     setGalleries(gData);
     setStorageUsage(sData);
   }
-
-  useEffect(() => {
-    void fetchData();
-  }, []);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
