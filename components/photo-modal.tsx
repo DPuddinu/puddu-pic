@@ -25,6 +25,10 @@ const MODAL_IMAGE_QUALITY = 75;
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 4;
 const ZOOM_EPS = 0.02;
+const DOUBLE_TAP_ZOOM = 2;
+const DOUBLE_TAP_DELAY_MS = 300;
+const DOUBLE_TAP_DISTANCE_PX = 30;
+const TAP_MOVE_THRESHOLD_PX = 10;
 
 interface Photo {
   id: string;
@@ -98,6 +102,16 @@ function ModalSlide({ photo, shouldRender, priority, isActive, onZoomChange }: M
     originX: number;
     originY: number;
   } | null>(null);
+  const singleTouchRef = useRef<{
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+  const lastTapRef = useRef<{
+    time: number;
+    x: number;
+    y: number;
+  } | null>(null);
   const onZoomChangeRef = useRef(onZoomChange);
   const [touchLocked, setTouchLocked] = useState(false);
 
@@ -123,9 +137,55 @@ function ModalSlide({ photo, shouldRender, priority, isActive, onZoomChange }: M
     yRef.current = 0;
     pinchRef.current = null;
     panRef.current = null;
+    singleTouchRef.current = null;
+    lastTapRef.current = null;
     applyTransform();
     setTouchLocked(false);
     if (notify) onZoomChangeRef.current(false);
+  }
+
+  function toggleZoomAtPoint(clientX: number, clientY: number) {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+
+    if (scaleRef.current > 1 + ZOOM_EPS) {
+      resetZoom(true);
+      return;
+    }
+
+    const rect = viewport.getBoundingClientRect();
+    const offsetX = clientX - rect.left - rect.width / 2;
+    const offsetY = clientY - rect.top - rect.height / 2;
+    const nextScale = clampZoom(DOUBLE_TAP_ZOOM);
+    const focalX = (offsetX - xRef.current) / scaleRef.current;
+    const focalY = (offsetY - yRef.current) / scaleRef.current;
+
+    scaleRef.current = nextScale;
+    xRef.current = offsetX - focalX * nextScale;
+    yRef.current = offsetY - focalY * nextScale;
+
+    const clamped = clampPan(nextScale, xRef.current, yRef.current, rect.width, rect.height);
+    xRef.current = clamped.x;
+    yRef.current = clamped.y;
+    applyTransform();
+    reportZoom();
+  }
+
+  function handleTap(clientX: number, clientY: number) {
+    const now = Date.now();
+    const lastTap = lastTapRef.current;
+
+    if (
+      lastTap &&
+      now - lastTap.time < DOUBLE_TAP_DELAY_MS &&
+      Math.hypot(clientX - lastTap.x, clientY - lastTap.y) < DOUBLE_TAP_DISTANCE_PX
+    ) {
+      toggleZoomAtPoint(clientX, clientY);
+      lastTapRef.current = null;
+      return;
+    }
+
+    lastTapRef.current = { time: now, x: clientX, y: clientY };
   }
 
   useEffect(() => {
@@ -156,6 +216,8 @@ function ModalSlide({ photo, shouldRender, priority, isActive, onZoomChange }: M
         const a = event.touches.item(0);
         const b = event.touches.item(1);
         if (!a || !b) return;
+        singleTouchRef.current = null;
+        lastTapRef.current = null;
         setTouchLocked(true);
         onZoomChangeRef.current(true);
         pinchRef.current = {
@@ -168,16 +230,24 @@ function ModalSlide({ photo, shouldRender, priority, isActive, onZoomChange }: M
         return;
       }
 
-      if (event.touches.length === 1 && scaleRef.current > 1 + ZOOM_EPS) {
+      if (event.touches.length === 1) {
         const t = event.touches.item(0);
         if (!t) return;
-        pinchRef.current = null;
-        panRef.current = {
+        singleTouchRef.current = {
           startX: t.clientX,
           startY: t.clientY,
-          originX: xRef.current,
-          originY: yRef.current,
+          moved: false,
         };
+
+        if (scaleRef.current > 1 + ZOOM_EPS) {
+          pinchRef.current = null;
+          panRef.current = {
+            startX: t.clientX,
+            startY: t.clientY,
+            originX: xRef.current,
+            originY: yRef.current,
+          };
+        }
       }
     };
 
@@ -215,6 +285,13 @@ function ModalSlide({ photo, shouldRender, priority, isActive, onZoomChange }: M
         event.preventDefault();
         const t = event.touches.item(0);
         if (!t) return;
+        if (singleTouchRef.current) {
+          const dx = t.clientX - singleTouchRef.current.startX;
+          const dy = t.clientY - singleTouchRef.current.startY;
+          if (Math.hypot(dx, dy) > TAP_MOVE_THRESHOLD_PX) {
+            singleTouchRef.current.moved = true;
+          }
+        }
         const pan = panRef.current;
         const rect = viewport.getBoundingClientRect();
         const next = clampPan(
@@ -235,11 +312,21 @@ function ModalSlide({ photo, shouldRender, priority, isActive, onZoomChange }: M
         pinchRef.current = null;
       }
       if (event.touches.length === 0) {
+        const touch = event.changedTouches.item(0);
+        if (touch && singleTouchRef.current && !singleTouchRef.current.moved) {
+          handleTap(touch.clientX, touch.clientY);
+        }
+        singleTouchRef.current = null;
         panRef.current = null;
         settlePan();
       } else if (event.touches.length === 1 && scaleRef.current > 1 + ZOOM_EPS) {
         const t = event.touches.item(0);
         if (!t) return;
+        singleTouchRef.current = {
+          startX: t.clientX,
+          startY: t.clientY,
+          moved: false,
+        };
         panRef.current = {
           startX: t.clientX,
           startY: t.clientY,
@@ -249,16 +336,23 @@ function ModalSlide({ photo, shouldRender, priority, isActive, onZoomChange }: M
       }
     };
 
+    const onDoubleClick = (event: MouseEvent) => {
+      event.preventDefault();
+      toggleZoomAtPoint(event.clientX, event.clientY);
+    };
+
     viewport.addEventListener('touchstart', onTouchStart, { passive: true });
     viewport.addEventListener('touchmove', onTouchMove, { passive: false });
     viewport.addEventListener('touchend', onTouchEnd);
     viewport.addEventListener('touchcancel', onTouchEnd);
+    viewport.addEventListener('dblclick', onDoubleClick);
 
     return () => {
       viewport.removeEventListener('touchstart', onTouchStart);
       viewport.removeEventListener('touchmove', onTouchMove);
       viewport.removeEventListener('touchend', onTouchEnd);
       viewport.removeEventListener('touchcancel', onTouchEnd);
+      viewport.removeEventListener('dblclick', onDoubleClick);
     };
   }, [shouldRender, isActive, photo.id]);
 
