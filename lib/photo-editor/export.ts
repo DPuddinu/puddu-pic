@@ -1,6 +1,6 @@
 import type { PhotoEditSettings } from './types';
 import { PhotoEditorRenderer } from './gl/renderer';
-import { computeCanonicalFrameSize, computeCropPixelSize, computeRenderOutputSize } from './gl/output-size';
+import { computeCropPixelSize, computeRenderOutputSize } from './gl/output-size';
 
 const BLUR_OVERLAP_PX = 24;
 
@@ -13,22 +13,6 @@ export function renderPreview(
 ): { width: number; height: number } {
   const outputSize = computeRenderOutputSize(sourceWidth, sourceHeight, settings, maxLongEdge);
   renderer.render(settings, outputSize);
-  return outputSize;
-}
-
-export function renderCanonicalFrame(
-  renderer: PhotoEditorRenderer,
-  sourceWidth: number,
-  sourceHeight: number,
-  settings: PhotoEditSettings,
-  maxLongEdge: number
-): { width: number; height: number } {
-  const outputSize = computeCanonicalFrameSize(sourceWidth, sourceHeight, settings.crop.rotation, settings.crop.straighten, maxLongEdge);
-  const fullFrameSettings: PhotoEditSettings = {
-    ...settings,
-    crop: { ...settings.crop, x: 0, y: 0, width: 1, height: 1 },
-  };
-  renderer.render(fullFrameSettings, outputSize);
   return outputSize;
 }
 
