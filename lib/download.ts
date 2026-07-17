@@ -10,14 +10,15 @@ export function triggerDownload(url: string, filename?: string) {
   anchor.remove();
 }
 
-export async function downloadFilesSequentially(
-  files: ReadonlyArray<{ url: string; filename: string }>,
-  delayMs = 400
-) {
-  for (const [index, file] of files.entries()) {
-    triggerDownload(file.url, file.filename);
-    if (index < files.length - 1) {
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
-  }
+export function buildGalleryDownloadUrl(args: {
+  galleryId: string;
+  minRating?: number;
+  color?: string;
+  searchTerm?: string;
+}) {
+  const params = new URLSearchParams({ galleryId: args.galleryId });
+  if (args.minRating) params.set('minRating', String(args.minRating));
+  if (args.color) params.set('color', args.color);
+  if (args.searchTerm) params.set('searchTerm', args.searchTerm);
+  return `/api/gallery/download?${params.toString()}`;
 }

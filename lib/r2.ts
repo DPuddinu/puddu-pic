@@ -56,6 +56,26 @@ export async function getR2DownloadUrl(key: string, filename?: string) {
   return await getSignedUrl(client, command, { expiresIn: 3600 });
 }
 
+export async function getR2Object(key: string) {
+  const client = getR2Client();
+  const bucketName = process.env.R2_BUCKET_NAME;
+
+  if (!bucketName) throw new Error("R2_BUCKET_NAME is not set");
+
+  const result = await client.send(
+    new GetObjectCommand({
+      Bucket: bucketName,
+      Key: key,
+    })
+  );
+
+  if (!result.Body) {
+    throw new Error(`R2 object not found: ${key}`);
+  }
+
+  return result.Body;
+}
+
 export async function deleteR2Object(key: string) {
   const client = getR2Client();
   const bucketName = process.env.R2_BUCKET_NAME;

@@ -8,9 +8,9 @@ import { usePhotoStore } from '@/lib/store';
 import { to } from '@/lib/utils';
 import { toast } from 'sonner';
 import { getGalleryBySlugAction, updateGalleryNameAction } from '@/actions/galleries';
-import { listPhotosPaginatedAction, deletePhotoAction, listGalleryDownloadUrlsAction } from '@/actions/photos';
+import { listPhotosPaginatedAction, deletePhotoAction } from '@/actions/photos';
 import { getNextOptimisticRatingState } from '@/lib/rating';
-import { downloadFilesSequentially } from '@/lib/download';
+import { buildGalleryDownloadUrl, triggerDownload } from '@/lib/download';
 import type { SortOrder } from '@/components/sort-popover';
 import type { FilterState } from '@/components/filter-sheet';
 
@@ -367,29 +367,24 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     toast.success('Selected filenames copied');
   }
 
-  async function handleDownloadAll() {
+  function handleDownloadAll() {
     if (!galleryId || isDownloadingAll) return;
+
+    if (filteredPhotos.length === 0) {
+      toast.error('No photos to download');
+      return;
+    }
 
     setIsDownloadingAll(true);
     try {
-      const { data, error } = await to(
-        listGalleryDownloadUrlsAction({
-          galleryId,
-          minRating: filters.minRating ?? undefined,
-          color: filters.color ?? undefined,
-          searchTerm: searchTerm || undefined,
-        })
-      );
-
-      if (error || !data) return;
-
-      if (data.length === 0) {
-        toast.error('No photos to download');
-        return;
-      }
-
-      toast.success(`Downloading ${data.length} photo${data.length === 1 ? '' : 's'}`);
-      await downloadFilesSequentially(data);
+      const url = buildGalleryDownloadUrl({
+        galleryId,
+        minRating: filters.minRating ?? undefined,
+        color: filters.color ?? undefined,
+        searchTerm: searchTerm || undefined,
+      });
+      triggerDownload(url);
+      toast.success('Downloading photos as ZIP');
     } finally {
       setIsDownloadingAll(false);
     }
