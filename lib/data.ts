@@ -70,8 +70,11 @@ export async function getCachedStorageUsage() {
   cacheLife("max");
 
   const { getR2BucketSizeBytes } = await import("@/lib/r2");
-  const [countRow] = await db.select({ count: sql<number>`count(*)` }).from(photos);
-  const usedBytes = await getR2BucketSizeBytes();
+  const [countRows, usedBytes] = await Promise.all([
+    db.select({ count: sql<number>`count(*)` }).from(photos),
+    getR2BucketSizeBytes(),
+  ]);
+  const countRow = countRows[0];
 
   return {
     count: Number(countRow?.count ?? 0),

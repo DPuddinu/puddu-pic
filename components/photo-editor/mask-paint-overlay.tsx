@@ -25,6 +25,19 @@ function clientToUv(canvas: HTMLCanvasElement, clientX: number, clientY: number)
   return { x, y };
 }
 
+function readCanvasLayout(canvas: HTMLCanvasElement): { left: number; top: number; width: number; height: number } | null {
+  const parent = canvas.parentElement;
+  if (!parent) return null;
+  const canvasRect = canvas.getBoundingClientRect();
+  const parentRect = parent.getBoundingClientRect();
+  return {
+    left: canvasRect.left - parentRect.left,
+    top: canvasRect.top - parentRect.top,
+    width: canvasRect.width,
+    height: canvasRect.height,
+  };
+}
+
 export function MaskPaintOverlay({
   enabled,
   canvas,
@@ -41,33 +54,23 @@ export function MaskPaintOverlay({
   const movingOriginRef = useRef(false);
   const [layout, setLayout] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
 
-  function syncLayout() {
-    if (!canvas) return null;
-    const parent = canvas.parentElement;
-    if (!parent) return null;
-    const canvasRect = canvas.getBoundingClientRect();
-    const parentRect = parent.getBoundingClientRect();
-    const next = {
-      left: canvasRect.left - parentRect.left,
-      top: canvasRect.top - parentRect.top,
-      width: canvasRect.width,
-      height: canvasRect.height,
-    };
-    setLayout(next);
-    return next;
-  }
-
   useEffect(() => {
     if (!enabled || !canvas) return;
-    syncLayout();
     const observer = new ResizeObserver(() => {
-      syncLayout();
+      const next = readCanvasLayout(canvas);
+      if (next) setLayout(next);
     });
     observer.observe(canvas);
     return () => observer.disconnect();
   }, [enabled, canvas]);
 
   if (!enabled) return null;
+
+  function syncLayout() {
+    if (!canvas) return;
+    const next = readCanvasLayout(canvas);
+    if (next) setLayout(next);
+  }
 
   function handlePointerDown(event: React.PointerEvent<HTMLDivElement>) {
     if (!canvas) return;

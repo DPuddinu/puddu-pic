@@ -166,13 +166,6 @@ export const HSL_BAND_LABELS: Record<HslBand, string> = {
   magenta: 'Magenta',
 };
 
-export const CROP_ASPECT_RATIOS: Record<Exclude<CropAspect, 'free' | 'original'>, number> = {
-  '1:1': 1,
-  '4:5': 4 / 5,
-  '3:2': 3 / 2,
-  '16:9': 16 / 9,
-};
-
 function defaultCropSettings(): CropSettings {
   return {
     x: 0,

@@ -25,10 +25,7 @@ export const RAW_EXTENSIONS = [
 
 export type RawExtension = (typeof RAW_EXTENSIONS)[number];
 
-export const RASTER_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'avif', 'gif', 'tif', 'tiff', 'heic', 'heif'] as const;
-
 const RAW_SET = new Set<string>(RAW_EXTENSIONS);
-const RASTER_SET = new Set<string>(RASTER_EXTENSIONS);
 
 function extensionOf(filename: string): string {
   const dot = filename.lastIndexOf('.');
@@ -40,16 +37,8 @@ export function isRawExtension(extension: string): boolean {
   return RAW_SET.has(extension.toLowerCase());
 }
 
-export function isRasterExtension(extension: string): boolean {
-  return RASTER_SET.has(extension.toLowerCase());
-}
-
 export function isRawFilename(filename: string): boolean {
   return isRawExtension(extensionOf(filename));
-}
-
-export function isRasterFilename(filename: string): boolean {
-  return isRasterExtension(extensionOf(filename));
 }
 
 export function mimeTypeForUpload(filename: string, fileType: string): string {

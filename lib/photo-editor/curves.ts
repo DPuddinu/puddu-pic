@@ -1,7 +1,6 @@
 import {
   clampCurvePoints,
   clampCurvesSettings,
-  defaultCurvesSettings,
   type CurveChannel,
   type CurvePoint,
   type CurvesSettings,
@@ -107,15 +106,6 @@ export function isIdentityCurve(points: readonly CurvePoint[]): boolean {
   return clamped.length === 2 && clamped[0]!.y === 0 && clamped[1]!.y === 1;
 }
 
-export function isIdentityCurves(curves: CurvesSettings): boolean {
-  return (
-    isIdentityCurve(curves.rgb) &&
-    isIdentityCurve(curves.r) &&
-    isIdentityCurve(curves.g) &&
-    isIdentityCurve(curves.b)
-  );
-}
-
 export const CURVE_CHANNELS: readonly CurveChannel[] = ['rgb', 'r', 'g', 'b'];
 
 export const CURVE_CHANNEL_LABELS: Record<CurveChannel, string> = {
@@ -124,5 +114,3 @@ export const CURVE_CHANNEL_LABELS: Record<CurveChannel, string> = {
   g: 'Green',
   b: 'Blue',
 };
-
-export { defaultCurvesSettings, clampCurvesSettings, clampCurvePoints };

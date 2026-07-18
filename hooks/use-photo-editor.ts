@@ -165,6 +165,8 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
   useEffect(() => {
     let cancelled = false;
+    const abortController = new AbortController();
+    const { signal } = abortController;
 
     type LoadedSource =
       | { readonly kind: 'raster'; readonly bitmap: ImageBitmap }
@@ -178,7 +180,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     }
 
     async function loadRemote(photoId: string, remoteFilename?: string): Promise<LoadedSource> {
-      const metaResponse = await fetch(`/api/admin/photos/${photoId}/meta`, { cache: 'no-store' });
+      const metaResponse = await fetch(`/api/admin/photos/${photoId}/meta`, { cache: 'no-store', signal });
       const meta = metaResponse.ok
         ? ((await metaResponse.json()) as { sourceKind?: string; hasFloatCache?: boolean; filename?: string | null })
         : { sourceKind: 'raster', hasFloatCache: false, filename: remoteFilename };
@@ -188,14 +190,17 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
       if (isRaw) {
         if (meta.hasFloatCache) {
-          const cacheResponse = await fetch(`/api/admin/photos/${photoId}/float-cache`, { cache: 'no-store' });
+          const cacheResponse = await fetch(`/api/admin/photos/${photoId}/float-cache`, {
+            cache: 'no-store',
+            signal,
+          });
           if (cacheResponse.ok) {
             const floatImage = decodeFloatImageCache(await cacheResponse.arrayBuffer());
             if (floatImage) return { kind: 'raw', image: floatImage };
           }
         }
 
-        const response = await fetch(`/api/admin/photos/${photoId}/source`, { cache: 'no-store' });
+        const response = await fetch(`/api/admin/photos/${photoId}/source`, { cache: 'no-store', signal });
         if (!response.ok) throw new Error('Failed to load photo source');
         const floatImage = await decodeRawBytesToFloat(await response.arrayBuffer());
 
@@ -204,6 +209,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
           method: 'PUT',
           headers: { 'Content-Type': 'application/octet-stream' },
           body: cacheBody,
+          signal,
         });
 
         if (!meta.hasFloatCache) {
@@ -212,13 +218,14 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
             method: 'PUT',
             headers: { 'Content-Type': 'image/jpeg' },
             body: previewBlob,
+            signal,
           });
         }
 
         return { kind: 'raw', image: floatImage };
       }
 
-      const response = await fetch(`/api/admin/photos/${photoId}/source`, { cache: 'no-store' });
+      const response = await fetch(`/api/admin/photos/${photoId}/source`, { cache: 'no-store', signal });
       if (!response.ok) throw new Error('Failed to load photo source');
       const contentType = response.headers.get('Content-Type') ?? '';
       const bytes = await response.arrayBuffer();
@@ -284,7 +291,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
         }
         setLoadState('ready');
       } catch (error: unknown) {
-        if (cancelled) return;
+        if (cancelled || signal.aborted) return;
         setErrorMessage(error instanceof Error ? error.message : 'Failed to load photo');
         setLoadState('error');
       }
@@ -294,6 +301,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
     return () => {
       cancelled = true;
+      abortController.abort();
       previewRendererRef.current?.destroy();
       previewRendererRef.current = null;
     };
@@ -640,17 +648,6 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     else updateDraft(next);
   }
 
-  function beginBrushStroke(uvX: number, uvY: number) {
-    const mask = settings.masks.find((item) => item.id === activeMaskId);
-    if (!mask) return;
-    setMaskOverlayVisible(true);
-    const alpha = base64ToUint8(mask.alphaBase64);
-    strokeAlphaRef.current = alpha;
-    strokeMaskIdRef.current = mask.id;
-    strokeStartRef.current = settings;
-    applyBrushAt(uvX, uvY, false);
-  }
-
   function applyBrushAt(uvX: number, uvY: number, _commitStroke: boolean) {
     const maskId = strokeMaskIdRef.current ?? activeMaskId;
     const alpha = strokeAlphaRef.current;
@@ -678,6 +675,17 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       });
       return { ...current, present: next };
     });
+  }
+
+  function beginBrushStroke(uvX: number, uvY: number) {
+    const mask = settings.masks.find((item) => item.id === activeMaskId);
+    if (!mask) return;
+    setMaskOverlayVisible(true);
+    const alpha = base64ToUint8(mask.alphaBase64);
+    strokeAlphaRef.current = alpha;
+    strokeMaskIdRef.current = mask.id;
+    strokeStartRef.current = settings;
+    applyBrushAt(uvX, uvY, false);
   }
 
   function endBrushStroke() {
@@ -765,10 +773,11 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   const isLocal = source.kind === 'local';
   const defaultGalleryId = source.kind === 'remote' ? source.galleryId : undefined;
   const [saveFilename, setSaveFilename] = useState(() => defaultEditFilename(originalFilename, outputExtension));
-
-  useEffect(() => {
+  const [filenameBasis, setFilenameBasis] = useState(originalFilename);
+  if (originalFilename !== filenameBasis) {
+    setFilenameBasis(originalFilename);
     setSaveFilename(defaultEditFilename(originalFilename, outputExtension));
-  }, [originalFilename]);
+  }
 
   async function exportBlob() {
     const renderer = previewRendererRef.current;
@@ -785,45 +794,47 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
   async function download(filename: string) {
     setIsSaving(true);
-    try {
-      const blob = await exportBlob();
-      const finalName = ensureExtension(filename, outputExtension);
-      const objectUrl = URL.createObjectURL(blob);
-      try {
+    let objectUrl: string | null = null;
+    const outcome = await exportBlob()
+      .then((blob) => {
+        const finalName = ensureExtension(filename, outputExtension);
+        objectUrl = URL.createObjectURL(blob);
         triggerDownload(objectUrl, finalName);
-      } finally {
-        URL.revokeObjectURL(objectUrl);
-      }
-    } finally {
-      setIsSaving(false);
-    }
+        return { ok: true as const };
+      })
+      .catch((error: unknown) => ({ ok: false as const, error }));
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    setIsSaving(false);
+    if (!outcome.ok) throw outcome.error;
   }
 
   async function saveToGallery(filename: string, galleryId: string) {
     if (!galleryId) throw new Error('Gallery is required');
 
     setIsSaving(true);
-    try {
-      const blob = await exportBlob();
-      const finalName = ensureExtension(filename, outputExtension);
-      const mimeType = mimeTypeForExtension(outputExtension) ?? EXPORT_MIME;
-      const file = new File([blob], finalName, { type: mimeType });
+    const outcome = await exportBlob()
+      .then(async (blob) => {
+        const finalName = ensureExtension(filename, outputExtension);
+        const mimeType = mimeTypeForExtension(outputExtension) ?? EXPORT_MIME;
+        const file = new File([blob], finalName, { type: mimeType });
 
-      const { uploadUrl, key } = await getR2UploadUrlAction(file.name, file.type);
-      const uploadResponse = await fetch(uploadUrl, {
-        method: 'PUT',
-        headers: { 'Content-Type': file.type },
-        body: file,
-      });
-      if (!uploadResponse.ok) {
-        throw new Error('Failed to upload edited photo');
-      }
+        const { uploadUrl, key } = await getR2UploadUrlAction(file.name, file.type);
+        const uploadResponse = await fetch(uploadUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': file.type },
+          body: file,
+        });
+        if (!uploadResponse.ok) {
+          return { ok: false as const, error: new Error('Failed to upload edited photo') };
+        }
 
-      await sendPhotoAction({ r2Key: key, galleryId, filename: finalName });
-      onSaved?.();
-    } finally {
-      setIsSaving(false);
-    }
+        await sendPhotoAction({ r2Key: key, galleryId, filename: finalName });
+        onSaved?.();
+        return { ok: true as const };
+      })
+      .catch((error: unknown) => ({ ok: false as const, error }));
+    setIsSaving(false);
+    if (!outcome.ok) throw outcome.error;
   }
 
   return {

@@ -34,14 +34,3 @@ export function computeRenderOutputSize(
   const { width, height } = computeCropPixelSize(sourceWidth, sourceHeight, settings);
   return fitWithinLongEdge(width, height, maxLongEdge);
 }
-
-export function computeCanonicalFrameSize(
-  sourceWidth: number,
-  sourceHeight: number,
-  rotation: PhotoEditSettings['crop']['rotation'],
-  straighten: number,
-  maxLongEdge: number
-): { width: number; height: number } {
-  const canonical = canonicalDimensions(sourceWidth, sourceHeight, rotation, straighten);
-  return fitWithinLongEdge(canonical.width, canonical.height, maxLongEdge);
-}

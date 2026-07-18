@@ -13,13 +13,9 @@ const PhotoEditor = dynamic(() => import('@/components/photo-editor/photo-editor
 });
 
 export default function EditPage() {
-  const [file, setFile] = useState<File | null>(null);
+  const [file, setFile] = useState<File | null>(() => takePendingLocalEditFile());
 
-  useEffect(() => {
-    const pending = takePendingLocalEditFile();
-    if (pending) setFile(pending);
-    return subscribePendingLocalEditFile(setFile);
-  }, []);
+  useEffect(() => subscribePendingLocalEditFile(setFile), []);
 
   if (file) {
     return (

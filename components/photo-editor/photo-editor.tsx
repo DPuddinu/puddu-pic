@@ -18,6 +18,8 @@ interface PhotoEditorProps {
   readonly onSaved?: () => void;
 }
 
+function ignoreZoomChange(_zoomed: boolean): void {}
+
 export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
   const isMobile = useIsMobile();
   const isAdmin = usePhotoStore((state) => state.isAdmin);
@@ -91,7 +93,7 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
     photoId: editorSessionId,
     shouldRender: loadState === 'ready',
     isActive: zoomEnabled,
-    onZoomChange: () => undefined,
+    onZoomChange: ignoreZoomChange,
   });
 
   function handleDiscard() {

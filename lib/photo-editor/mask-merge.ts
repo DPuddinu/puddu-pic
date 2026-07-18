@@ -2,7 +2,6 @@ import type { LocalAdjustSettings, PhotoEditSettings } from './types';
 import {
   clampAdjustment,
   clampEffect,
-  createDefaultSettings,
   type AdjustmentKey,
   ADJUSTMENT_RANGES,
 } from './types';
@@ -114,8 +113,4 @@ export function mergeGlobalWithLocal(global: PhotoEditSettings, local: LocalAdju
 
 export function globalSettingsWithoutMasks(settings: PhotoEditSettings): PhotoEditSettings {
   return { ...settings, masks: [] };
-}
-
-export function emptyPhotoSettingsSeed(seed: number): PhotoEditSettings {
-  return createDefaultSettings(seed);
 }

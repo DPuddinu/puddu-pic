@@ -138,14 +138,18 @@ export async function deletePhotoAction(photoId: string) {
     .then(res => res[0]);
 
   if (photo) {
-    for (const key of [photo.r2Key, photo.previewR2Key, photo.floatCacheR2Key]) {
-      if (!key) continue;
-      try {
-        await deleteR2Object(key);
-      } catch (error) {
-        console.error('Failed to delete R2 object:', error);
-      }
-    }
+    const r2Keys = [photo.r2Key, photo.previewR2Key, photo.floatCacheR2Key].filter(
+      (key): key is string => Boolean(key),
+    );
+    await Promise.all(
+      r2Keys.map(async (key) => {
+        try {
+          await deleteR2Object(key);
+        } catch (error) {
+          console.error('Failed to delete R2 object:', error);
+        }
+      }),
+    );
 
     await db.delete(photos).where(eq(photos.id, photoId));    
     if (photo.galleryId) {

@@ -40,12 +40,22 @@ export function SaveDialog({
   const [error, setError] = useState<string | null>(null);
   const [galleries, setGalleries] = useState<GalleryOption[]>([]);
   const [selectedGalleryId, setSelectedGalleryId] = useState(defaultGalleryId ?? '');
-  const [galleriesLoading, setGalleriesLoading] = useState(false);
+  const [galleriesReady, setGalleriesReady] = useState(false);
+  const [prevOpen, setPrevOpen] = useState(open);
+
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) {
+      setGalleriesReady(false);
+      setError(null);
+    }
+  }
+
+  const galleriesLoading = open && canSaveToGallery && !galleriesReady;
 
   useEffect(() => {
     if (!open || !canSaveToGallery) return;
     let cancelled = false;
-    setGalleriesLoading(true);
     listGalleriesAction()
       .then((items) => {
         if (cancelled) return;
@@ -56,12 +66,12 @@ export function SaveDialog({
           if (defaultGalleryId && options.some((g) => g.id === defaultGalleryId)) return defaultGalleryId;
           return options[0]?.id ?? '';
         });
+        setGalleriesReady(true);
       })
       .catch(() => {
-        if (!cancelled) setGalleries([]);
-      })
-      .finally(() => {
-        if (!cancelled) setGalleriesLoading(false);
+        if (cancelled) return;
+        setGalleries([]);
+        setGalleriesReady(true);
       });
     return () => {
       cancelled = true;

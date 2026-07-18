@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -95,7 +95,9 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
   const resizeStartRef = useRef<{ y: number; height: number } | null>(null);
 
   const points = curves[channel];
-  pointsRef.current = points;
+  useEffect(() => {
+    pointsRef.current = points;
+  }, [points]);
   const pathPoints = sampleCurvePath(points, 48);
   const pathD = pathPoints.map((point, i) => `${i === 0 ? 'M' : 'L'} ${point.x} ${1 - point.y}`).join(' ');
 

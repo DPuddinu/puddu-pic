@@ -549,7 +549,3 @@ export const BUILT_IN_PRESETS: readonly BuiltInPreset[] = [
 export function findBuiltInPreset(id: string): BuiltInPreset | undefined {
   return BUILT_IN_PRESETS.find((item) => item.id === id);
 }
-
-export function builtInPresetsByCategory(category: BuiltInPresetCategoryId): readonly BuiltInPreset[] {
-  return BUILT_IN_PRESETS.filter((item) => item.category === category);
-}
