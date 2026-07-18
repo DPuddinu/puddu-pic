@@ -1,6 +1,6 @@
 "use client";
 
-import { usePhotoUpload } from "@/hooks/use-photo-upload";
+import { usePhotoUpload, UPLOAD_ACCEPT } from "@/hooks/use-photo-upload";
 import { Button } from "@/components/ui/button";
 import { Loader2, Upload, File, Folder } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -30,7 +30,7 @@ export function UploadButton({
       <div className="flex items-center gap-2">
         <input
           type="file"
-          accept="image/*"
+          accept={UPLOAD_ACCEPT}
           multiple
           className="hidden"
           ref={fileInputRef}
@@ -38,7 +38,7 @@ export function UploadButton({
         />
         <input
           type="file"
-          accept="image/*"
+          accept={UPLOAD_ACCEPT}
           multiple
           className="hidden"
           ref={folderInputRef}

@@ -127,12 +127,14 @@ export function PhotoModal({
   if (isEditing) {
     return (
       <PhotoEditor
-        photoId={currentPhoto.id}
-        galleryId={galleryId}
-        originalFilename={currentPhoto.filename}
-        onClose={() => setIsEditing(false)}
+        source={{
+          kind: 'remote',
+          photoId: currentPhoto.id,
+          galleryId,
+          originalFilename: currentPhoto.filename,
+        }}
+        onClose={onClose}
         onSaved={() => {
-          setIsEditing(false);
           onPhotoEdited?.();
         }}
       />

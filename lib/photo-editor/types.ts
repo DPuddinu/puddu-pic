@@ -13,6 +13,7 @@ export interface CropSettings {
 
 export interface AdjustmentSettings {
   readonly exposure: number;
+  readonly contrast: number;
   readonly highlights: number;
   readonly shadows: number;
   readonly whites: number;
@@ -22,6 +23,7 @@ export interface AdjustmentSettings {
   readonly vibrance: number;
   readonly clarity: number;
   readonly texture: number;
+  readonly dehaze: number;
 }
 
 export interface ColorWheelSettings {
@@ -66,14 +68,34 @@ export type CurveChannel = 'rgb' | 'r' | 'g' | 'b';
 
 export type CurvesSettings = { readonly [K in CurveChannel]: readonly CurvePoint[] };
 
+export interface LocalAdjustSettings {
+  readonly adjustments: AdjustmentSettings;
+  readonly curves: CurvesSettings;
+  readonly colorGrading: ColorGradingSettings;
+  readonly hsl: HslSettings;
+  readonly ortonAmount: number;
+}
+
+export interface EditMask {
+  readonly id: string;
+  readonly name: string;
+  readonly invert: boolean;
+  readonly amount: number;
+  readonly width: number;
+  readonly height: number;
+  readonly alphaBase64: string;
+  readonly settings: LocalAdjustSettings;
+}
+
 export interface PhotoEditSettings {
-  readonly version: 1;
+  readonly version: 2;
   readonly crop: CropSettings;
   readonly adjustments: AdjustmentSettings;
   readonly curves: CurvesSettings;
   readonly colorGrading: ColorGradingSettings;
   readonly hsl: HslSettings;
   readonly effects: EffectSettings;
+  readonly masks: readonly EditMask[];
 }
 
 export type AdjustmentKey = keyof AdjustmentSettings;
@@ -85,6 +107,7 @@ export type HslChannel = keyof HslBandSettings;
 
 export const ADJUSTMENT_RANGES: Record<AdjustmentKey, readonly [number, number]> = {
   exposure: [-3, 3],
+  contrast: [-100, 100],
   highlights: [-100, 100],
   shadows: [-100, 100],
   whites: [-100, 100],
@@ -94,6 +117,7 @@ export const ADJUSTMENT_RANGES: Record<AdjustmentKey, readonly [number, number]>
   vibrance: [-100, 100],
   clarity: [-100, 100],
   texture: [-100, 100],
+  dehaze: [-100, 100],
 };
 
 export const EFFECT_RANGES: Record<EffectSliderKey, readonly [number, number]> = {
@@ -165,6 +189,7 @@ function defaultCropSettings(): CropSettings {
 function defaultAdjustmentSettings(): AdjustmentSettings {
   return {
     exposure: 0,
+    contrast: 0,
     highlights: 0,
     shadows: 0,
     whites: 0,
@@ -174,6 +199,7 @@ function defaultAdjustmentSettings(): AdjustmentSettings {
     vibrance: 0,
     clarity: 0,
     texture: 0,
+    dehaze: 0,
   };
 }
 
@@ -242,20 +268,61 @@ export function defaultCurvesSettings(): CurvesSettings {
   };
 }
 
+export function defaultLocalAdjustSettings(): LocalAdjustSettings {
+  return {
+    adjustments: defaultAdjustmentSettings(),
+    curves: defaultCurvesSettings(),
+    colorGrading: defaultColorGradingSettings(),
+    hsl: defaultHslSettings(),
+    ortonAmount: 0,
+  };
+}
+
+export function createEmptyMask(id: string, name: string, width: number, height: number): EditMask {
+  const alpha = new Uint8Array(Math.max(1, width) * Math.max(1, height));
+  return {
+    id,
+    name,
+    invert: false,
+    amount: 100,
+    width: Math.max(1, width),
+    height: Math.max(1, height),
+    alphaBase64: uint8ToBase64(alpha),
+    settings: defaultLocalAdjustSettings(),
+  };
+}
+
+export function uint8ToBase64(data: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < data.length; i += chunk) {
+    binary += String.fromCharCode(...data.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+export function base64ToUint8(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
 export function createDefaultSettings(seed: number = Math.random() * 1000): PhotoEditSettings {
   return {
-    version: 1,
+    version: 2,
     crop: defaultCropSettings(),
     adjustments: defaultAdjustmentSettings(),
     curves: defaultCurvesSettings(),
     colorGrading: defaultColorGradingSettings(),
     hsl: defaultHslSettings(),
     effects: defaultEffectSettings(seed),
+    masks: [],
   };
 }
 
 function clamp(value: number, range: readonly [number, number]): number {
-  if (!Number.isFinite(value)) return range[0];
+  if (!Number.isFinite(value)) return 0;
   return Math.min(range[1], Math.max(range[0], value));
 }
 
@@ -373,26 +440,59 @@ export function clampCurvesSettings(curves: CurvesSettings): CurvesSettings {
   };
 }
 
-export function clampSettings(settings: PhotoEditSettings): PhotoEditSettings {
+export function clampLocalAdjustSettings(local: LocalAdjustSettings): LocalAdjustSettings {
+  const sourceAdjustments = local.adjustments ?? defaultAdjustmentSettings();
   const adjustments = { ...defaultAdjustmentSettings() };
   for (const key of Object.keys(ADJUSTMENT_RANGES) as AdjustmentKey[]) {
-    adjustments[key] = clampAdjustment(key, settings.adjustments[key]);
+    adjustments[key] = clampAdjustment(key, sourceAdjustments[key] ?? 0);
+  }
+  return {
+    adjustments,
+    curves: clampCurvesSettings(local.curves ?? defaultCurvesSettings()),
+    colorGrading: clampColorGrading(local.colorGrading ?? defaultColorGradingSettings()),
+    hsl: clampHsl(local.hsl ?? defaultHslSettings()),
+    ortonAmount: clampEffect('ortonAmount', local.ortonAmount ?? 0),
+  };
+}
+
+function clampMask(mask: EditMask): EditMask {
+  const width = Math.max(1, Math.round(mask.width));
+  const height = Math.max(1, Math.round(mask.height));
+  return {
+    id: mask.id,
+    name: mask.name.trim() || 'Mask',
+    invert: Boolean(mask.invert),
+    amount: clamp(mask.amount, [0, 100]),
+    width,
+    height,
+    alphaBase64: typeof mask.alphaBase64 === 'string' ? mask.alphaBase64 : uint8ToBase64(new Uint8Array(width * height)),
+    settings: clampLocalAdjustSettings(mask.settings ?? defaultLocalAdjustSettings()),
+  };
+}
+
+export function clampSettings(settings: PhotoEditSettings): PhotoEditSettings {
+  const sourceAdjustments = settings.adjustments ?? defaultAdjustmentSettings();
+  const adjustments = { ...defaultAdjustmentSettings() };
+  for (const key of Object.keys(ADJUSTMENT_RANGES) as AdjustmentKey[]) {
+    adjustments[key] = clampAdjustment(key, sourceAdjustments[key] ?? 0);
   }
 
-  const effects = { ...defaultEffectSettings(settings.effects.grainSeed) };
+  const sourceEffects = settings.effects ?? defaultEffectSettings(0);
+  const effects = { ...defaultEffectSettings(sourceEffects.grainSeed) };
   for (const key of Object.keys(EFFECT_RANGES) as EffectSliderKey[]) {
-    effects[key] = clampEffect(key, settings.effects[key]);
+    effects[key] = clampEffect(key, sourceEffects[key] ?? 0);
   }
-  effects.grainSeed = Number.isFinite(settings.effects.grainSeed) ? settings.effects.grainSeed : 0;
+  effects.grainSeed = Number.isFinite(sourceEffects.grainSeed) ? sourceEffects.grainSeed : 0;
 
   return {
-    version: 1,
+    version: 2,
     crop: clampCrop(settings.crop),
     adjustments,
     curves: clampCurvesSettings(settings.curves ?? defaultCurvesSettings()),
     colorGrading: clampColorGrading(settings.colorGrading),
     hsl: clampHsl(settings.hsl),
     effects,
+    masks: (settings.masks ?? []).map(clampMask),
   };
 }
 
@@ -446,10 +546,11 @@ export function extractPresetSettings(settings: PhotoEditSettings): PresetSettin
 
 export function applyPresetSettings(base: PhotoEditSettings, preset: PresetSettings): PhotoEditSettings {
   return clampSettings({
-    version: 1,
+    version: 2,
     crop: base.crop,
     adjustments: {
       exposure: preset.exposure,
+      contrast: preset.contrast,
       highlights: preset.highlights,
       shadows: preset.shadows,
       whites: preset.whites,
@@ -459,6 +560,7 @@ export function applyPresetSettings(base: PhotoEditSettings, preset: PresetSetti
       vibrance: preset.vibrance,
       clarity: preset.clarity,
       texture: preset.texture,
+      dehaze: preset.dehaze,
     },
     curves: preset.curves,
     colorGrading: preset.colorGrading,
@@ -470,6 +572,7 @@ export function applyPresetSettings(base: PhotoEditSettings, preset: PresetSetti
       grainSize: preset.grainSize,
       grainSeed: base.effects.grainSeed,
     },
+    masks: base.masks,
   });
 }
 
@@ -526,10 +629,17 @@ export function parsePresetSettings(json: string): PresetSettings | null {
     if (typeof record.curves !== 'object' || record.curves === null) {
       record.curves = defaultCurvesSettings();
     }
+    if (typeof record.contrast !== 'number') {
+      record.contrast = 0;
+    }
+    if (typeof record.dehaze !== 'number') {
+      record.dehaze = 0;
+    }
 
     if (!isPresetSettings(record)) return null;
     return {
       exposure: record.exposure,
+      contrast: record.contrast,
       highlights: record.highlights,
       shadows: record.shadows,
       whites: record.whites,
@@ -539,6 +649,7 @@ export function parsePresetSettings(json: string): PresetSettings | null {
       vibrance: record.vibrance,
       clarity: record.clarity,
       texture: record.texture,
+      dehaze: record.dehaze,
       vignetteAmount: record.vignetteAmount,
       ortonAmount: record.ortonAmount,
       grainAmount: record.grainAmount,

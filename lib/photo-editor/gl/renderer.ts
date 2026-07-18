@@ -1,11 +1,16 @@
 import type { PhotoEditSettings } from '../types';
 import { bakeCurvesLut } from '../curves';
+import { base64ToUint8 } from '../types';
+import { globalSettingsWithoutMasks, maskHasLocalEffect, mergeGlobalWithLocal } from '../mask-merge';
 import {
   bindRenderTarget,
+  createFloatSourceTexture,
+  createMaskTexture,
   createProgram,
   createRenderTarget,
   createSourceTexture,
   drawFullscreenQuad,
+  updateMaskTexture,
   type Program,
   type RenderTarget,
 } from './webgl-utils';
@@ -14,6 +19,8 @@ import {
   COPY_FRAGMENT_SOURCE,
   GEOMETRY_ADJUST_FRAGMENT_SOURCE,
   GRAIN_FRAGMENT_SOURCE,
+  MASK_BLEND_FRAGMENT_SOURCE,
+  MASK_OVERLAY_FRAGMENT_SOURCE,
   ORTON_FRAGMENT_SOURCE,
   UNSHARP_FRAGMENT_SOURCE,
 } from './shaders';
@@ -21,6 +28,8 @@ import { canonicalDimensions, rotatedFrameDimensions, rotationQuarterTurns } fro
 
 const REFERENCE_LONG_EDGE = 1600;
 const CURVES_LUT_SIZE = 256;
+const DEFAULT_MASK_OVERLAY_COLOR = [1.0, 0.2, 0.55] as const;
+const DEFAULT_MASK_OVERLAY_OPACITY = 0.55;
 
 export interface RenderOutputSize {
   readonly width: number;
@@ -34,6 +43,12 @@ export interface RenderTileRegion {
   readonly originY: number;
 }
 
+export interface MaskOverlayOptions {
+  readonly maskId: string;
+  readonly color?: readonly [number, number, number];
+  readonly opacity?: number;
+}
+
 export class PhotoEditorRenderer {
   private readonly gl: WebGL2RenderingContext;
   private readonly canvasElement: HTMLCanvasElement;
@@ -41,6 +56,7 @@ export class PhotoEditorRenderer {
   private sourceWidth = 0;
   private sourceHeight = 0;
   private curvesLutTexture: WebGLTexture | null = null;
+  private readonly maskTextures = new Map<string, WebGLTexture>();
 
   private readonly geometryProgram: Program;
   private readonly blurProgram: Program;
@@ -48,6 +64,8 @@ export class PhotoEditorRenderer {
   private readonly ortonProgram: Program;
   private readonly grainProgram: Program;
   private readonly copyProgram: Program;
+  private readonly maskBlendProgram: Program;
+  private readonly maskOverlayProgram: Program;
 
   private targets = new Map<string, RenderTarget>();
 
@@ -62,11 +80,16 @@ export class PhotoEditorRenderer {
     this.gl = gl;
 
     this.geometryProgram = createProgram(gl, GEOMETRY_ADJUST_FRAGMENT_SOURCE);
+    if (!this.geometryProgram.hasUniform('uContrast')) {
+      throw new Error('Photo editor shader is missing contrast support. Hard-refresh the page.');
+    }
     this.blurProgram = createProgram(gl, BLUR_FRAGMENT_SOURCE);
     this.unsharpProgram = createProgram(gl, UNSHARP_FRAGMENT_SOURCE);
     this.ortonProgram = createProgram(gl, ORTON_FRAGMENT_SOURCE);
     this.grainProgram = createProgram(gl, GRAIN_FRAGMENT_SOURCE);
     this.copyProgram = createProgram(gl, COPY_FRAGMENT_SOURCE);
+    this.maskBlendProgram = createProgram(gl, MASK_BLEND_FRAGMENT_SOURCE);
+    this.maskOverlayProgram = createProgram(gl, MASK_OVERLAY_FRAGMENT_SOURCE);
     this.curvesLutTexture = this.createCurvesLutTexture();
   }
 
@@ -98,6 +121,13 @@ export class PhotoEditorRenderer {
     this.sourceHeight = height;
   }
 
+  loadFloatImage(data: Float32Array, width: number, height: number) {
+    if (this.sourceTexture) this.gl.deleteTexture(this.sourceTexture);
+    this.sourceTexture = createFloatSourceTexture(this.gl, data, width, height);
+    this.sourceWidth = width;
+    this.sourceHeight = height;
+  }
+
   getMaxSafeDimension(): number {
     const maxTexture = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number;
     const maxRenderbuffer = this.gl.getParameter(this.gl.MAX_RENDERBUFFER_SIZE) as number;
@@ -111,6 +141,18 @@ export class PhotoEditorRenderer {
     const created = createRenderTarget(this.gl, width, height);
     this.targets.set(name, created);
     return created;
+  }
+
+  private ensureMaskTexture(maskId: string, alphaBase64: string, width: number, height: number): WebGLTexture {
+    const data = base64ToUint8(alphaBase64);
+    const existing = this.maskTextures.get(maskId);
+    if (existing) {
+      updateMaskTexture(this.gl, existing, data, width, height);
+      return existing;
+    }
+    const texture = createMaskTexture(this.gl, data, width, height);
+    this.maskTextures.set(maskId, texture);
+    return texture;
   }
 
   private separableBlur(sourceTexture: WebGLTexture, width: number, height: number, radiusPx: number): RenderTarget {
@@ -138,19 +180,18 @@ export class PhotoEditorRenderer {
     return vertical;
   }
 
-  render(settings: PhotoEditSettings, outputSize: RenderOutputSize, tile?: RenderTileRegion): void {
-    if (!this.sourceTexture || !this.curvesLutTexture) throw new Error('No image loaded');
+  private renderStack(
+    settings: PhotoEditSettings,
+    outputWidth: number,
+    outputHeight: number,
+    fullWidth: number,
+    fullHeight: number,
+    originX: number,
+    originY: number,
+    targetPrefix: string
+  ): RenderTarget {
     const gl = this.gl;
-    const { width: outputWidth, height: outputHeight } = outputSize;
-    const fullWidth = tile?.fullWidth ?? outputWidth;
-    const fullHeight = tile?.fullHeight ?? outputHeight;
-    const originX = tile?.originX ?? 0;
-    const originY = tile?.originY ?? 0;
-
-    if (this.canvasElement.width !== outputWidth || this.canvasElement.height !== outputHeight) {
-      this.canvasElement.width = outputWidth;
-      this.canvasElement.height = outputHeight;
-    }
+    if (!this.sourceTexture || !this.curvesLutTexture) throw new Error('No image loaded');
 
     this.uploadCurvesLut(settings);
 
@@ -160,7 +201,7 @@ export class PhotoEditorRenderer {
     const longEdge = Math.max(fullWidth, fullHeight);
     const scale = longEdge / REFERENCE_LONG_EDGE;
 
-    let current = this.target('mainA', outputWidth, outputHeight);
+    let current = this.target(`${targetPrefix}A`, outputWidth, outputHeight);
     bindRenderTarget(gl, current);
     this.geometryProgram.setUniforms({
       uSource: { texture: this.sourceTexture, unit: 0 },
@@ -172,14 +213,16 @@ export class PhotoEditorRenderer {
       uStraightenCos: Math.cos(straightenRad),
       uRotatedSize: [rotatedWidth, rotatedHeight],
       uCanonicalSize: [canonical.width, canonical.height],
-      uExposure: settings.adjustments.exposure,
-      uHighlights: settings.adjustments.highlights,
-      uShadows: settings.adjustments.shadows,
-      uWhites: settings.adjustments.whites,
-      uBlacks: settings.adjustments.blacks,
-      uTemperature: settings.adjustments.temperature,
-      uSaturation: settings.adjustments.saturation,
-      uVibrance: settings.adjustments.vibrance,
+      uExposure: settings.adjustments.exposure ?? 0,
+      uContrast: settings.adjustments.contrast ?? 0,
+      uHighlights: settings.adjustments.highlights ?? 0,
+      uShadows: settings.adjustments.shadows ?? 0,
+      uWhites: settings.adjustments.whites ?? 0,
+      uBlacks: settings.adjustments.blacks ?? 0,
+      uTemperature: settings.adjustments.temperature ?? 0,
+      uSaturation: settings.adjustments.saturation ?? 0,
+      uVibrance: settings.adjustments.vibrance ?? 0,
+      uDehaze: settings.adjustments.dehaze ?? 0,
       uVignetteAmount: settings.effects.vignetteAmount,
       uOutputResolution: [outputWidth, outputHeight],
       uFullOutputResolution: [fullWidth, fullHeight],
@@ -239,7 +282,7 @@ export class PhotoEditorRenderer {
     if (settings.adjustments.texture !== 0) {
       const radius = (1 + 3 * (Math.abs(settings.adjustments.texture) / 100)) * scale;
       const blurred = this.separableBlur(current.texture, outputWidth, outputHeight, radius);
-      const next = this.target('mainB', outputWidth, outputHeight);
+      const next = this.target(`${targetPrefix}B`, outputWidth, outputHeight);
       bindRenderTarget(gl, next);
       this.unsharpProgram.setUniforms({
         uOriginal: { texture: current.texture, unit: 0 },
@@ -253,8 +296,9 @@ export class PhotoEditorRenderer {
 
     if (settings.adjustments.clarity !== 0) {
       const radius = (4 + 20 * (Math.abs(settings.adjustments.clarity) / 100)) * scale;
+      const nextName = current === this.targets.get(`${targetPrefix}A`) ? `${targetPrefix}B` : `${targetPrefix}A`;
       const blurred = this.separableBlur(current.texture, outputWidth, outputHeight, radius);
-      const next = this.target(current === this.targets.get('mainA') ? 'mainB' : 'mainA', outputWidth, outputHeight);
+      const next = this.target(nextName, outputWidth, outputHeight);
       bindRenderTarget(gl, next);
       this.unsharpProgram.setUniforms({
         uOriginal: { texture: current.texture, unit: 0 },
@@ -268,8 +312,9 @@ export class PhotoEditorRenderer {
 
     if (settings.effects.ortonAmount > 0) {
       const radius = (8 + 32 * (settings.effects.ortonAmount / 100)) * scale;
+      const nextName = current === this.targets.get(`${targetPrefix}A`) ? `${targetPrefix}B` : `${targetPrefix}A`;
       const blurred = this.separableBlur(current.texture, outputWidth, outputHeight, radius);
-      const next = this.target(current === this.targets.get('mainA') ? 'mainB' : 'mainA', outputWidth, outputHeight);
+      const next = this.target(nextName, outputWidth, outputHeight);
       bindRenderTarget(gl, next);
       this.ortonProgram.setUniforms({
         uOriginal: { texture: current.texture, unit: 0 },
@@ -283,7 +328,8 @@ export class PhotoEditorRenderer {
 
     if (settings.effects.grainAmount > 0) {
       const cellSize = (1 + 5 * (settings.effects.grainSize / 100)) * scale;
-      const next = this.target(current === this.targets.get('mainA') ? 'mainB' : 'mainA', outputWidth, outputHeight);
+      const nextName = current === this.targets.get(`${targetPrefix}A`) ? `${targetPrefix}B` : `${targetPrefix}A`;
+      const next = this.target(nextName, outputWidth, outputHeight);
       bindRenderTarget(gl, next);
       this.grainProgram.setUniforms({
         uSource: { texture: current.texture, unit: 0 },
@@ -298,6 +344,76 @@ export class PhotoEditorRenderer {
       current = next;
     }
 
+    return current;
+  }
+
+  render(
+    settings: PhotoEditSettings,
+    outputSize: RenderOutputSize,
+    tile?: RenderTileRegion,
+    overlay?: MaskOverlayOptions | null
+  ): void {
+    if (!this.sourceTexture || !this.curvesLutTexture) throw new Error('No image loaded');
+    const gl = this.gl;
+    const { width: outputWidth, height: outputHeight } = outputSize;
+    const fullWidth = tile?.fullWidth ?? outputWidth;
+    const fullHeight = tile?.fullHeight ?? outputHeight;
+    const originX = tile?.originX ?? 0;
+    const originY = tile?.originY ?? 0;
+
+    if (this.canvasElement.width !== outputWidth || this.canvasElement.height !== outputHeight) {
+      this.canvasElement.width = outputWidth;
+      this.canvasElement.height = outputHeight;
+    }
+
+    const globalOnly = globalSettingsWithoutMasks(settings);
+    let current = this.renderStack(globalOnly, outputWidth, outputHeight, fullWidth, fullHeight, originX, originY, 'main');
+
+    const activeMasks = settings.masks.filter((mask) => mask.amount > 0 && maskHasLocalEffect(mask));
+    for (let i = 0; i < activeMasks.length; i++) {
+      const mask = activeMasks[i]!;
+      const localSettings = mergeGlobalWithLocal(globalOnly, mask.settings);
+      const local = this.renderStack(localSettings, outputWidth, outputHeight, fullWidth, fullHeight, originX, originY, `mask${i}`);
+      const maskTex = this.ensureMaskTexture(mask.id, mask.alphaBase64, mask.width, mask.height);
+      const blended = this.target(current === this.targets.get('compA') ? 'compB' : 'compA', outputWidth, outputHeight);
+      bindRenderTarget(gl, blended);
+      this.maskBlendProgram.setUniforms({
+        uBase: { texture: current.texture, unit: 0 },
+        uLocal: { texture: local.texture, unit: 1 },
+        uMask: { texture: maskTex, unit: 2 },
+        uAmount: mask.amount,
+        uInvert: mask.invert ? 1 : 0,
+      });
+      this.maskBlendProgram.use();
+      drawFullscreenQuad(gl);
+      current = blended;
+    }
+
+    if (overlay) {
+      const overlayMask = settings.masks.find((mask) => mask.id === overlay.maskId);
+      if (overlayMask) {
+        const maskTex = this.ensureMaskTexture(
+          overlayMask.id,
+          overlayMask.alphaBase64,
+          overlayMask.width,
+          overlayMask.height
+        );
+        const overlaid = this.target(current === this.targets.get('compA') ? 'compB' : 'compA', outputWidth, outputHeight);
+        const color = overlay.color ?? DEFAULT_MASK_OVERLAY_COLOR;
+        bindRenderTarget(gl, overlaid);
+        this.maskOverlayProgram.setUniforms({
+          uSource: { texture: current.texture, unit: 0 },
+          uMask: { texture: maskTex, unit: 1 },
+          uOverlayColor: [color[0], color[1], color[2]],
+          uOverlayOpacity: overlay.opacity ?? DEFAULT_MASK_OVERLAY_OPACITY,
+          uInvert: overlayMask.invert ? 1 : 0,
+        });
+        this.maskOverlayProgram.use();
+        drawFullscreenQuad(gl);
+        current = overlaid;
+      }
+    }
+
     bindRenderTarget(gl, null);
     gl.viewport(0, 0, outputWidth, outputHeight);
     this.copyProgram.setUniforms({ uSource: { texture: current.texture, unit: 0 } });
@@ -308,6 +424,8 @@ export class PhotoEditorRenderer {
   destroy() {
     if (this.sourceTexture) this.gl.deleteTexture(this.sourceTexture);
     if (this.curvesLutTexture) this.gl.deleteTexture(this.curvesLutTexture);
+    for (const texture of this.maskTextures.values()) this.gl.deleteTexture(texture);
+    this.maskTextures.clear();
     for (const target of this.targets.values()) target.destroy();
     this.targets.clear();
   }

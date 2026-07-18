@@ -1,0 +1,320 @@
+'use client';
+
+import { useRef, useState } from 'react';
+import { cn } from '@/lib/utils';
+import type { BrushToolState } from '@/hooks/use-photo-editor';
+import type {
+  AdjustmentKey,
+  ColorGradingGlobalKey,
+  ColorWheelRegion,
+  CurveChannel,
+  CurvePoint,
+  EditMask,
+  HslBand,
+  HslChannel,
+  LocalAdjustSettings,
+} from '@/lib/photo-editor/types';
+import { LightPanel } from './light-panel';
+import { CurvesPanel } from './curves-panel';
+import { ColorPanel } from './color-panel';
+import { ColorGradingPanel } from './color-grading-panel';
+import { HslPanel } from './hsl-panel';
+import { SliderRow } from './slider-row';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+
+interface MasksPanelProps {
+  readonly masks: readonly EditMask[];
+  readonly activeMaskId: string | null;
+  readonly activeSettings: LocalAdjustSettings | null;
+  readonly brush: BrushToolState;
+  readonly onSelectMask: (id: string) => void;
+  readonly onAddMask: () => void;
+  readonly onDeleteMask: (id: string) => void;
+  readonly onRenameMask: (id: string, name: string) => void;
+  readonly onSetInvert: (id: string, invert: boolean) => void;
+  readonly onSetAmount: (id: string, amount: number, opts?: { commit?: boolean }) => void;
+  readonly onBrushChange: (patch: Partial<BrushToolState>) => void;
+  readonly onResetOrigin: () => void;
+  readonly onSetAdjustment: (key: AdjustmentKey, value: number, opts?: { commit?: boolean }) => void;
+  readonly onSetColorWheel: (region: ColorWheelRegion, hue: number, saturation: number, opts?: { commit?: boolean }) => void;
+  readonly onSetColorWheelLuminance: (region: ColorWheelRegion, value: number, opts?: { commit?: boolean }) => void;
+  readonly onSetColorGradingGlobal: (key: ColorGradingGlobalKey, value: number, opts?: { commit?: boolean }) => void;
+  readonly onSetHsl: (band: HslBand, channel: HslChannel, value: number, opts?: { commit?: boolean }) => void;
+  readonly onSetCurvePoints: (channel: CurveChannel, points: readonly CurvePoint[], opts?: { commit?: boolean }) => void;
+  readonly onSetOrtonAmount: (value: number, opts?: { commit?: boolean }) => void;
+}
+
+export function MasksPanel({
+  masks,
+  activeMaskId,
+  activeSettings,
+  brush,
+  onSelectMask,
+  onAddMask,
+  onDeleteMask,
+  onRenameMask,
+  onSetInvert,
+  onSetAmount,
+  onBrushChange,
+  onResetOrigin,
+  onSetAdjustment,
+  onSetColorWheel,
+  onSetColorWheelLuminance,
+  onSetColorGradingGlobal,
+  onSetHsl,
+  onSetCurvePoints,
+  onSetOrtonAmount,
+}: MasksPanelProps) {
+  const active = masks.find((mask) => mask.id === activeMaskId) ?? null;
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState('');
+  const skipRenameCommitRef = useRef(false);
+
+  function startRename(mask: EditMask) {
+    skipRenameCommitRef.current = false;
+    setEditingId(mask.id);
+    setDraftName(mask.name);
+  }
+
+  function commitRename() {
+    if (skipRenameCommitRef.current) {
+      skipRenameCommitRef.current = false;
+      return;
+    }
+    if (!editingId) return;
+    onRenameMask(editingId, draftName);
+    setEditingId(null);
+  }
+
+  function cancelRename() {
+    skipRenameCommitRef.current = true;
+    setEditingId(null);
+  }
+
+  return (
+    <div className='space-y-5'>
+      <div className='space-y-2'>
+        <div className='flex items-center justify-between gap-2'>
+          <p className='text-xs font-semibold text-foreground'>Masks</p>
+          <Button type='button' size='sm' variant='secondary' onClick={onAddMask}>
+            Add
+          </Button>
+        </div>
+        {masks.length === 0 ? (
+          <p className='text-xs text-muted-foreground'>Add a mask, then paint with the brush on the image.</p>
+        ) : (
+          <ul className='space-y-1'>
+            {masks.map((mask) => (
+              <li key={mask.id}>
+                {editingId === mask.id ? (
+                  <div className='flex items-center gap-2 rounded-md bg-muted px-2 py-1'>
+                    <Input
+                      autoFocus
+                      value={draftName}
+                      onChange={(event) => setDraftName(event.target.value)}
+                      onFocus={(event) => event.currentTarget.select()}
+                      onBlur={commitRename}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          commitRename();
+                        } else if (event.key === 'Escape') {
+                          event.preventDefault();
+                          cancelRename();
+                        }
+                      }}
+                      className='h-7 text-xs'
+                    />
+                  </div>
+                ) : (
+                  <button
+                    type='button'
+                    onClick={() => onSelectMask(mask.id)}
+                    onDoubleClick={(event) => {
+                      event.preventDefault();
+                      startRename(mask);
+                    }}
+                    className={cn(
+                      'flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs',
+                      mask.id === activeMaskId ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/60'
+                    )}
+                  >
+                    <span>{mask.name}</span>
+                    <span
+                      role='button'
+                      tabIndex={0}
+                      className='text-muted-foreground hover:text-destructive'
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onDeleteMask(mask.id);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          onDeleteMask(mask.id);
+                        }
+                      }}
+                    >
+                      Delete
+                    </span>
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {active && (
+        <>
+          <div className='space-y-3'>
+            <p className='text-xs font-semibold text-foreground'>Brush</p>
+            <SliderRow
+              label='Size'
+              value={brush.size}
+              min={1}
+              max={100}
+              onChange={(v) => onBrushChange({ size: v })}
+              onCommit={(v) => onBrushChange({ size: v })}
+            />
+            <SliderRow
+              label='Feather'
+              value={brush.feather}
+              min={0}
+              max={100}
+              onChange={(v) => onBrushChange({ feather: v })}
+              onCommit={(v) => onBrushChange({ feather: v })}
+            />
+            <SliderRow
+              label='Flow'
+              value={brush.flow}
+              min={1}
+              max={100}
+              onChange={(v) => onBrushChange({ flow: v })}
+              onCommit={(v) => onBrushChange({ flow: v })}
+            />
+            <div className='flex flex-wrap gap-2'>
+              <Button
+                type='button'
+                size='sm'
+                variant={brush.erase ? 'default' : 'secondary'}
+                onClick={() => onBrushChange({ erase: !brush.erase, moveOrigin: false })}
+              >
+                {brush.erase ? 'Erase' : 'Paint'}
+              </Button>
+              <Button
+                type='button'
+                size='sm'
+                variant={brush.moveOrigin ? 'default' : 'secondary'}
+                onClick={() => onBrushChange({ moveOrigin: !brush.moveOrigin })}
+              >
+                Move origin
+              </Button>
+              <Button type='button' size='sm' variant='secondary' onClick={onResetOrigin}>
+                Reset origin
+              </Button>
+            </div>
+          </div>
+
+          <div className='h-px bg-border' />
+
+          <div className='space-y-3'>
+            <p className='text-xs font-semibold text-foreground'>Mask</p>
+            <SliderRow
+              label='Amount'
+              value={active.amount}
+              min={0}
+              max={100}
+              onChange={(v) => onSetAmount(active.id, v)}
+              onCommit={(v) => onSetAmount(active.id, v, { commit: true })}
+            />
+            <label className='flex items-center gap-2 text-xs text-foreground'>
+              <input
+                type='checkbox'
+                checked={active.invert}
+                onChange={(event) => onSetInvert(active.id, event.target.checked)}
+              />
+              Invert
+            </label>
+          </div>
+
+          {activeSettings && (
+            <>
+              <div className='h-px bg-border' />
+              <div className='space-y-3'>
+                <p className='text-xs font-semibold text-foreground'>Local Light</p>
+                <LightPanel
+                  adjustments={activeSettings.adjustments}
+                  onChange={(key, value) => onSetAdjustment(key, value)}
+                  onCommit={(key, value) => onSetAdjustment(key, value, { commit: true })}
+                />
+              </div>
+              <div className='h-px bg-border' />
+              <div className='space-y-3'>
+                <p className='text-xs font-semibold text-foreground'>Local Curves</p>
+                <CurvesPanel
+                  curves={activeSettings.curves}
+                  onChange={(channel, points) => onSetCurvePoints(channel, points)}
+                  onCommit={(channel, points) => onSetCurvePoints(channel, points, { commit: true })}
+                />
+              </div>
+              <div className='h-px bg-border' />
+              <div className='space-y-3'>
+                <p className='text-xs font-semibold text-foreground'>Local Color</p>
+                <ColorPanel
+                  adjustments={activeSettings.adjustments}
+                  onChange={(key, value) => onSetAdjustment(key, value)}
+                  onCommit={(key, value) => onSetAdjustment(key, value, { commit: true })}
+                />
+              </div>
+              <div className='h-px bg-border' />
+              <div className='space-y-3'>
+                <p className='text-xs font-semibold text-foreground'>Local Effects</p>
+                <SliderRow
+                  label='Dehaze'
+                  value={activeSettings.adjustments.dehaze}
+                  min={-100}
+                  max={100}
+                  onChange={(v) => onSetAdjustment('dehaze', v)}
+                  onCommit={(v) => onSetAdjustment('dehaze', v, { commit: true })}
+                />
+                <SliderRow
+                  label='Orton Effect'
+                  value={activeSettings.ortonAmount}
+                  min={0}
+                  max={100}
+                  onChange={(v) => onSetOrtonAmount(v)}
+                  onCommit={(v) => onSetOrtonAmount(v, { commit: true })}
+                />
+              </div>
+              <div className='h-px bg-border' />
+              <div className='space-y-3'>
+                <p className='text-xs font-semibold text-foreground'>Local Color Grading</p>
+                <ColorGradingPanel
+                  colorGrading={activeSettings.colorGrading}
+                  onWheelChange={(region, hue, saturation) => onSetColorWheel(region, hue, saturation)}
+                  onWheelCommit={(region, hue, saturation) => onSetColorWheel(region, hue, saturation, { commit: true })}
+                  onLuminanceChange={(region, value) => onSetColorWheelLuminance(region, value)}
+                  onLuminanceCommit={(region, value) => onSetColorWheelLuminance(region, value, { commit: true })}
+                  onGlobalChange={(key, value) => onSetColorGradingGlobal(key, value)}
+                  onGlobalCommit={(key, value) => onSetColorGradingGlobal(key, value, { commit: true })}
+                />
+              </div>
+              <div className='h-px bg-border' />
+              <div className='space-y-3'>
+                <p className='text-xs font-semibold text-foreground'>Local HSL</p>
+                <HslPanel
+                  hsl={activeSettings.hsl}
+                  onChange={(band, channel, value) => onSetHsl(band, channel, value)}
+                  onCommit={(band, channel, value) => onSetHsl(band, channel, value, { commit: true })}
+                />
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

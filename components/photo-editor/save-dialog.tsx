@@ -1,61 +1,173 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { listGalleriesAction } from '@/actions/galleries';
+
+interface GalleryOption {
+  readonly id: string;
+  readonly name: string;
+}
 
 interface SaveDialogProps {
   readonly open: boolean;
   readonly filename: string;
   readonly isSaving: boolean;
+  readonly isLocal: boolean;
+  readonly canSaveToGallery: boolean;
+  readonly defaultGalleryId?: string;
   readonly onFilenameChange: (value: string) => void;
   readonly onOpenChange: (open: boolean) => void;
-  readonly onConfirm: () => Promise<void>;
+  readonly onDownload: () => Promise<void>;
+  readonly onSaveToGallery: (galleryId: string) => Promise<void>;
 }
 
-export function SaveDialog({ open, filename, isSaving, onFilenameChange, onOpenChange, onConfirm }: SaveDialogProps) {
+export function SaveDialog({
+  open,
+  filename,
+  isSaving,
+  isLocal,
+  canSaveToGallery,
+  defaultGalleryId,
+  onFilenameChange,
+  onOpenChange,
+  onDownload,
+  onSaveToGallery,
+}: SaveDialogProps) {
   const [error, setError] = useState<string | null>(null);
+  const [galleries, setGalleries] = useState<GalleryOption[]>([]);
+  const [selectedGalleryId, setSelectedGalleryId] = useState(defaultGalleryId ?? '');
+  const [galleriesLoading, setGalleriesLoading] = useState(false);
 
-  async function handleConfirm() {
+  useEffect(() => {
+    if (!open || !canSaveToGallery) return;
+    let cancelled = false;
+    setGalleriesLoading(true);
+    listGalleriesAction()
+      .then((items) => {
+        if (cancelled) return;
+        const options = items.map((g) => ({ id: g.id, name: g.name }));
+        setGalleries(options);
+        setSelectedGalleryId((current) => {
+          if (current && options.some((g) => g.id === current)) return current;
+          if (defaultGalleryId && options.some((g) => g.id === defaultGalleryId)) return defaultGalleryId;
+          return options[0]?.id ?? '';
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setGalleries([]);
+      })
+      .finally(() => {
+        if (!cancelled) setGalleriesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, canSaveToGallery, defaultGalleryId]);
+
+  async function handleDownload() {
     if (!filename.trim()) {
       setError('Filename is required');
       return;
     }
     setError(null);
     try {
-      await onConfirm();
+      await onDownload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to download photo');
+    }
+  }
+
+  async function handleSaveToGallery() {
+    if (!filename.trim()) {
+      setError('Filename is required');
+      return;
+    }
+    if (!selectedGalleryId) {
+      setError('Select a gallery');
+      return;
+    }
+    setError(null);
+    try {
+      await onSaveToGallery(selectedGalleryId);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save photo');
     }
   }
 
+  const title = isLocal ? 'Download edited photo' : 'Save as new photo';
+  const description = isLocal
+    ? 'Download the edited JPEG to your device. Optionally save a copy to a gallery if you are signed in as admin.'
+    : 'The original photo is never modified. This creates a new photo in the gallery.';
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Save as new photo</DialogTitle>
-          <DialogDescription>The original photo is never modified. This creates a new photo in the gallery.</DialogDescription>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <Input
           autoFocus
           value={filename}
           onChange={(event) => onFilenameChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') void handleConfirm();
+            if (event.key === 'Enter') {
+              if (isLocal) void handleDownload();
+              else void handleSaveToGallery();
+            }
           }}
           placeholder='filename.jpg'
         />
+        {canSaveToGallery && (isLocal || !defaultGalleryId) && (
+          <div className='space-y-1.5'>
+            <label htmlFor='save-gallery' className='text-xs font-medium text-muted-foreground'>
+              Gallery
+            </label>
+            <select
+              id='save-gallery'
+              className='flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+              value={selectedGalleryId}
+              onChange={(event) => setSelectedGalleryId(event.target.value)}
+              disabled={galleriesLoading || isSaving}
+            >
+              {galleriesLoading && <option value=''>Loading galleries…</option>}
+              {!galleriesLoading && galleries.length === 0 && <option value=''>No galleries</option>}
+              {galleries.map((gallery) => (
+                <option key={gallery.id} value={gallery.id}>
+                  {gallery.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         {error && <p className='text-xs text-destructive'>{error}</p>}
         <DialogFooter>
           <Button variant='outline' onClick={() => onOpenChange(false)} disabled={isSaving}>
             Cancel
           </Button>
-          <Button onClick={() => void handleConfirm()} disabled={isSaving}>
-            {isSaving && <Loader2 className='size-3.5 animate-spin' />}
-            Save
-          </Button>
+          {isLocal ? (
+            <>
+              {canSaveToGallery && (
+                <Button variant='secondary' onClick={() => void handleSaveToGallery()} disabled={isSaving || !selectedGalleryId}>
+                  {isSaving && <Loader2 className='size-3.5 animate-spin' />}
+                  Save to gallery
+                </Button>
+              )}
+              <Button onClick={() => void handleDownload()} disabled={isSaving}>
+                {isSaving && <Loader2 className='size-3.5 animate-spin' />}
+                Download
+              </Button>
+            </>
+          ) : (
+            <Button onClick={() => void handleSaveToGallery()} disabled={isSaving || !selectedGalleryId}>
+              {isSaving && <Loader2 className='size-3.5 animate-spin' />}
+              Save
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -20,6 +20,7 @@ export interface Program {
   readonly program: WebGLProgram;
   use: () => void;
   setUniforms: (uniforms: Record<string, UniformValue>) => void;
+  hasUniform: (name: string) => boolean;
 }
 
 const QUAD_VERTEX_SOURCE = `#version 300 es
@@ -85,33 +86,39 @@ export function createProgram(
         } else {
           gl.uniform1f(location, value);
         }
-      } else if ('unit' in value) {
+      } else if (value !== null && typeof value === 'object' && 'unit' in value) {
         gl.activeTexture(gl.TEXTURE0 + value.unit);
         gl.bindTexture(gl.TEXTURE_2D, value.texture);
         gl.uniform1i(location, value.unit);
       } else {
-        switch (value.length) {
+        const list = value as readonly number[];
+        const data = new Float32Array(list);
+        switch (list.length) {
           case 2: {
-            gl.uniform2fv(location, new Float32Array(value));
+            gl.uniform2fv(location, data);
             break;
           }
           case 3: {
-            gl.uniform3fv(location, new Float32Array(value));
+            gl.uniform3fv(location, data);
             break;
           }
           case 4: {
-            gl.uniform4fv(location, new Float32Array(value));
+            gl.uniform4fv(location, data);
             break;
           }
           default: {
-            gl.uniform1fv(location, new Float32Array(value));
+            gl.uniform1fv(location, data);
           }
         }
       }
     }
   }
 
-  return { program, use, setUniforms };
+  function hasUniform(name: string): boolean {
+    return uniformLocations.has(name);
+  }
+
+  return { program, use, setUniforms, hasUniform };
 }
 
 const quadVaoByContext = new WeakMap<WebGL2RenderingContext, WebGLVertexArrayObject>();
@@ -225,6 +232,53 @@ export function createSourceTexture(
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
   return texture;
+}
+
+export function createFloatSourceTexture(
+  gl: WebGL2RenderingContext,
+  data: Float32Array,
+  width: number,
+  height: number
+): WebGLTexture {
+  gl.getExtension('EXT_color_buffer_float');
+  gl.getExtension('OES_texture_float_linear');
+  const texture = gl.createTexture();
+  if (!texture) throw new Error('Could not create float source texture');
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, width, height, 0, gl.RGBA, gl.FLOAT, data);
+  return texture;
+}
+
+export function createMaskTexture(
+  gl: WebGL2RenderingContext,
+  data: Uint8Array,
+  width: number,
+  height: number
+): WebGLTexture {
+  const texture = gl.createTexture();
+  if (!texture) throw new Error('Could not create mask texture');
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, data);
+  return texture;
+}
+
+export function updateMaskTexture(
+  gl: WebGL2RenderingContext,
+  texture: WebGLTexture,
+  data: Uint8Array,
+  width: number,
+  height: number
+) {
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, data);
 }
 
 export function bindRenderTarget(gl: WebGL2RenderingContext, target: RenderTarget | null) {

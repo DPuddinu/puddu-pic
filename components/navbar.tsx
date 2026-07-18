@@ -1,12 +1,17 @@
 'use client';
 
+import { useRef } from 'react';
 import { Link, useTransitionRouter } from 'next-view-transitions';
-import { Camera, Search, LogOut, X } from 'lucide-react';
+import { Camera, Search, LogOut, X, Pencil } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/button-variants';
 import { usePhotoStore } from '@/lib/store';
 import { adminLogout } from '@/app/admin/actions';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useSearchParamsDebounced } from '@/hooks/use-search-params-debounced';
+import { UPLOAD_ACCEPT } from '@/lib/photo-editor/raw-formats';
+import { setPendingLocalEditFile } from '@/lib/photo-editor/local-edit-handoff';
+import { cn } from '@/lib/utils';
 
 import { UploadButton } from './upload-button';
 import { ThemeToggle } from './theme-toggle';
@@ -43,6 +48,7 @@ export function Navbar() {
   const isSearchOpen = searchParams.has('fileName');
   const [searchValue, setSearchValue] = useSearchParamsDebounced('fileName');
   const isGalleryPage = pathname.startsWith('/gallery/');
+  const localEditInputRef = useRef<HTMLInputElement>(null);
   
   const toggleSearch = () => {
     const params = new URLSearchParams(searchParams.toString());
@@ -58,6 +64,13 @@ export function Navbar() {
     setIsAdmin(false);
     router.push('/');
   };
+
+  function handleLocalEditPick(files: FileList | null) {
+    const file = files?.[0];
+    if (!file) return;
+    setPendingLocalEditFile(file);
+    router.push('/edit');
+  }
 
   return (
     <nav className='sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur supports-backdrop-filter:bg-background/60'>
@@ -99,11 +112,37 @@ export function Navbar() {
           )}
           {isAdmin && (
             <>
+              <input
+                ref={localEditInputRef}
+                type='file'
+                accept={UPLOAD_ACCEPT}
+                className='hidden'
+                onChange={(event) => {
+                  handleLocalEditPick(event.target.files);
+                  event.target.value = '';
+                }}
+              />
+              <Button
+                variant='ghost'
+                size='sm'
+                className='gap-2'
+                onClick={() => localEditInputRef.current?.click()}
+                title='Edit a photo locally'
+              >
+                <Pencil className='size-4' />
+                <span className='hidden sm:inline'>Edit</span>
+              </Button>
               <UploadButton />
               <Button variant='ghost' size='icon' onClick={handleLogout} title='Logout'>
                 <LogOut className='size-5' />
               </Button>
             </>
+          )}
+          {!isAdmin && (
+            <Link href='/edit' className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'gap-2')}>
+              <Pencil className='size-4' />
+              <span className='hidden sm:inline'>Edit</span>
+            </Link>
           )}
         </div>
       </div>

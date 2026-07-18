@@ -9,6 +9,7 @@ interface EditorToolbarProps {
   readonly canRedo: boolean;
   readonly beforeAfter: boolean;
   readonly isSaving: boolean;
+  readonly saveLabel: string;
   readonly onUndo: () => void;
   readonly onRedo: () => void;
   readonly onReset: () => void;
@@ -23,6 +24,7 @@ export function EditorToolbar({
   canRedo,
   beforeAfter,
   isSaving,
+  saveLabel,
   onUndo,
   onRedo,
   onReset,
@@ -66,7 +68,7 @@ export function EditorToolbar({
 
       <Button onClick={onSaveClick} disabled={isSaving} size='sm'>
         {isSaving && <Loader2 className='size-3.5 animate-spin' />}
-        Save as new
+        {saveLabel}
       </Button>
     </div>
   );

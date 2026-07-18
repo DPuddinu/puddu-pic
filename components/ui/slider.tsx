@@ -8,15 +8,26 @@ import { cn } from '@/lib/utils';
 function Slider({
   className,
   onReset,
+  onValueChange,
+  onValueCommitted,
   ...props
 }: SliderPrimitive.Root.Props<number> & {
   readonly onReset?: () => void;
 }) {
   const lastTapRef = React.useRef(0);
+  const ignoreInteractionRef = React.useRef(false);
+
+  function armIgnore() {
+    ignoreInteractionRef.current = true;
+    window.setTimeout(() => {
+      ignoreInteractionRef.current = false;
+    }, 50);
+  }
 
   function reset() {
     if (!onReset) return;
-    queueMicrotask(() => onReset());
+    armIgnore();
+    onReset();
   }
 
   function handleDoubleClick(event: React.MouseEvent) {
@@ -40,16 +51,28 @@ function Slider({
   }
 
   return (
-    <SliderPrimitive.Root data-slot='slider' className={cn('relative flex w-full touch-none items-center select-none', className)} {...props}>
+    <SliderPrimitive.Root
+      data-slot='slider'
+      className={cn('relative flex w-full touch-none items-center select-none', className)}
+      {...props}
+      onValueChange={(value, details) => {
+        if (ignoreInteractionRef.current) return;
+        onValueChange?.(value, details);
+      }}
+      onValueCommitted={(value, details) => {
+        if (ignoreInteractionRef.current) return;
+        onValueCommitted?.(value, details);
+      }}
+    >
       <SliderPrimitive.Control
         className='relative flex w-full touch-none items-center py-2 select-none'
         onDoubleClick={handleDoubleClick}
         onPointerUp={handlePointerUp}
       >
         <SliderPrimitive.Track className='relative h-1.5 w-full grow rounded-full bg-muted'>
-          <SliderPrimitive.Indicator className='absolute h-full rounded-full bg-primary' />
+          <SliderPrimitive.Indicator className='h-full rounded-full bg-primary' />
+          <SliderPrimitive.Thumb className='z-10 size-4 rounded-full border-2 border-background bg-foreground shadow-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50' />
         </SliderPrimitive.Track>
-        <SliderPrimitive.Thumb className='z-10 size-4 rounded-full border-2 border-background bg-foreground shadow-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50' />
       </SliderPrimitive.Control>
     </SliderPrimitive.Root>
   );

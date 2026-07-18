@@ -3,23 +3,24 @@
 import { useEffect, useEffectEvent, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { usePhotoEditor } from '@/hooks/use-photo-editor';
+import { usePhotoEditor, type PhotoEditorSource } from '@/hooks/use-photo-editor';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useModalSlideZoom } from '@/hooks/use-modal-slide-zoom';
+import { usePhotoStore } from '@/lib/store';
 import { EditorToolbar } from './editor-toolbar';
 import { EditorSidePanel } from './editor-side-panel';
 import { SaveDialog } from './save-dialog';
+import { MaskPaintOverlay } from './mask-paint-overlay';
 
 interface PhotoEditorProps {
-  readonly photoId: string;
-  readonly galleryId?: string;
-  readonly originalFilename?: string;
+  readonly source: PhotoEditorSource;
   readonly onClose: () => void;
-  readonly onSaved: () => void;
+  readonly onSaved?: () => void;
 }
 
-export function PhotoEditor({ photoId, galleryId, originalFilename, onClose, onSaved }: PhotoEditorProps) {
+export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
   const isMobile = useIsMobile();
+  const isAdmin = usePhotoStore((state) => state.isAdmin);
   const {
     loadState,
     errorMessage,
@@ -36,6 +37,30 @@ export function PhotoEditor({ photoId, galleryId, originalFilename, onClose, onS
     setColorGradingGlobal,
     setHsl,
     setCurvePoints,
+    activeMaskId,
+    setActiveMaskId,
+    activeMask,
+    brush,
+    setBrush,
+    paintOriginUv,
+    setPaintOriginUv,
+    tipUv,
+    setTipUv,
+    addMask,
+    deleteMask,
+    renameMask,
+    setMaskInvert,
+    setMaskAmount,
+    setMaskAdjustment,
+    setMaskColorWheel,
+    setMaskColorWheelLuminance,
+    setMaskColorGradingGlobal,
+    setMaskHsl,
+    setMaskCurvePoints,
+    setMaskOrtonAmount,
+    beginBrushStroke,
+    applyBrushAt,
+    endBrushStroke,
     builtInPresets,
     customPresets,
     applyBuiltInPreset,
@@ -51,14 +76,19 @@ export function PhotoEditor({ photoId, galleryId, originalFilename, onClose, onS
     resetAll,
     isDirty,
     isSaving,
-    save,
+    isLocal,
+    defaultGalleryId,
+    download,
+    saveToGallery,
     saveFilename,
     setSaveFilename,
-  } = usePhotoEditor({ photoId, galleryId, originalFilename, onSaved });
+    editorSessionId,
+  } = usePhotoEditor({ source, onSaved });
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
-  const zoomEnabled = loadState === 'ready';
+  const [previewCanvas, setPreviewCanvas] = useState<HTMLCanvasElement | null>(null);
+  const zoomEnabled = loadState === 'ready' && mode !== 'masks';
   const { viewportRef, contentRef } = useModalSlideZoom({
-    photoId,
+    photoId: editorSessionId,
     shouldRender: loadState === 'ready',
     isActive: zoomEnabled,
     onZoomChange: () => undefined,
@@ -85,8 +115,14 @@ export function PhotoEditor({ photoId, galleryId, originalFilename, onClose, onS
     return () => globalThis.removeEventListener('keydown', onKeyDown);
   }, [saveDialogOpen]);
 
-  async function handleSave() {
-    await save(saveFilename);
+  async function handleDownload() {
+    await download(saveFilename);
+    setSaveDialogOpen(false);
+    onClose();
+  }
+
+  async function handleSaveToGallery(galleryId: string) {
+    await saveToGallery(saveFilename, galleryId);
     setSaveDialogOpen(false);
     onClose();
   }
@@ -103,6 +139,29 @@ export function PhotoEditor({ photoId, galleryId, originalFilename, onClose, onS
       setColorGradingGlobal={setColorGradingGlobal}
       setHsl={setHsl}
       setCurvePoints={setCurvePoints}
+      masks={settings.masks}
+      activeMaskId={activeMaskId}
+      activeMaskSettings={activeMask?.settings ?? null}
+      brush={brush}
+      setActiveMaskId={setActiveMaskId}
+      addMask={addMask}
+      deleteMask={deleteMask}
+      renameMask={renameMask}
+      setMaskInvert={setMaskInvert}
+      setMaskAmount={setMaskAmount}
+      setBrush={setBrush}
+      resetPaintOrigin={() => {
+        setPaintOriginUv(null);
+        setTipUv(null);
+        setBrush({ moveOrigin: false });
+      }}
+      setMaskAdjustment={setMaskAdjustment}
+      setMaskColorWheel={setMaskColorWheel}
+      setMaskColorWheelLuminance={setMaskColorWheelLuminance}
+      setMaskColorGradingGlobal={setMaskColorGradingGlobal}
+      setMaskHsl={setMaskHsl}
+      setMaskCurvePoints={setMaskCurvePoints}
+      setMaskOrtonAmount={setMaskOrtonAmount}
       builtInPresets={builtInPresets}
       customPresets={customPresets}
       applyBuiltInPreset={applyBuiltInPreset}
@@ -122,6 +181,7 @@ export function PhotoEditor({ photoId, galleryId, originalFilename, onClose, onS
         canRedo={canRedo}
         beforeAfter={beforeAfter}
         isSaving={isSaving}
+        saveLabel={isLocal ? 'Download' : 'Save as new'}
         onUndo={undo}
         onRedo={redo}
         onReset={resetAll}
@@ -152,8 +212,23 @@ export function PhotoEditor({ photoId, galleryId, originalFilename, onClose, onS
 
           <div ref={contentRef} className='relative flex size-full items-center justify-center origin-center p-4 will-change-transform'>
             <canvas
-              ref={previewCanvasRef}
+              ref={(node) => {
+                previewCanvasRef.current = node;
+                setPreviewCanvas(node);
+              }}
               className={cn('max-h-full max-w-full', loadState !== 'ready' && 'hidden')}
+            />
+            <MaskPaintOverlay
+              enabled={loadState === 'ready' && mode === 'masks' && activeMaskId !== null}
+              canvas={previewCanvas}
+              brush={brush}
+              paintOriginUv={paintOriginUv}
+              tipUv={tipUv}
+              onPaintOriginChange={setPaintOriginUv}
+              onTipChange={setTipUv}
+              onBeginStroke={beginBrushStroke}
+              onStroke={(uvX, uvY) => applyBrushAt(uvX, uvY, false)}
+              onEndStroke={endBrushStroke}
             />
           </div>
         </div>
@@ -171,9 +246,13 @@ export function PhotoEditor({ photoId, galleryId, originalFilename, onClose, onS
         open={saveDialogOpen}
         filename={saveFilename}
         isSaving={isSaving}
+        isLocal={isLocal}
+        canSaveToGallery={isAdmin}
+        defaultGalleryId={defaultGalleryId}
         onFilenameChange={setSaveFilename}
         onOpenChange={setSaveDialogOpen}
-        onConfirm={handleSave}
+        onDownload={handleDownload}
+        onSaveToGallery={handleSaveToGallery}
       />
     </div>
   );

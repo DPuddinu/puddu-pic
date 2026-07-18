@@ -14,6 +14,8 @@ export async function sendPhotoAction(args: {
   galleryId: string;
   caption?: string;
   filename?: string;
+  sourceKind?: 'raw' | 'raster';
+  previewR2Key?: string;
 }) {
   await requireAuth();
 
@@ -22,6 +24,8 @@ export async function sendPhotoAction(args: {
     galleryId: args.galleryId,
     caption: args.caption,
     filename: args.filename,
+    sourceKind: args.sourceKind ?? 'raster',
+    previewR2Key: args.previewR2Key,
     avgRating: 0,
     totalRatings: 0,
   });
@@ -134,16 +138,16 @@ export async function deletePhotoAction(photoId: string) {
     .then(res => res[0]);
 
   if (photo) {
-    if (photo.r2Key) {
+    for (const key of [photo.r2Key, photo.previewR2Key, photo.floatCacheR2Key]) {
+      if (!key) continue;
       try {
-        await deleteR2Object(photo.r2Key);
+        await deleteR2Object(key);
       } catch (error) {
         console.error('Failed to delete R2 object:', error);
       }
     }
-    
-    await db.delete(photos).where(eq(photos.id, photoId));
-    
+
+    await db.delete(photos).where(eq(photos.id, photoId));    
     if (photo.galleryId) {
       updateTag(`photos-${photo.galleryId}`);
       updateTag('galleries');

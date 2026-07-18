@@ -72,6 +72,7 @@ function preset(
     builtIn: true,
     settings: {
       exposure: 0,
+      contrast: 0,
       highlights: 0,
       shadows: 0,
       whites: 0,
@@ -81,6 +82,7 @@ function preset(
       vibrance: 0,
       clarity: 0,
       texture: 0,
+      dehaze: 0,
       vignetteAmount: 0,
       ortonAmount: 0,
       grainAmount: 0,

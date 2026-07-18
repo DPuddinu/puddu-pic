@@ -13,30 +13,53 @@ interface SliderRowProps {
   readonly onCommit: (value: number) => void;
 }
 
+function toFiniteNumber(value: unknown, fallback: number): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (Array.isArray(value)) {
+    const first = value[0];
+    if (typeof first === 'number' && Number.isFinite(first)) return first;
+  }
+  return fallback;
+}
+
 export function SliderRow({ label, value, min, max, step = 1, defaultValue = 0, onChange, onCommit }: SliderRowProps) {
+  const safeValue = Math.min(max, Math.max(min, toFiniteNumber(value, defaultValue)));
+  const displayValue = Math.round(safeValue * 10) / 10;
+
+  function emit(next: unknown) {
+    onChange(Math.min(max, Math.max(min, toFiniteNumber(next, defaultValue))));
+  }
+
+  function emitCommit(next: unknown) {
+    onCommit(Math.min(max, Math.max(min, toFiniteNumber(next, defaultValue))));
+  }
+
   return (
     <div className='space-y-1'>
       <div className='flex items-center justify-between text-xs'>
         <button
           type='button'
           className='font-medium text-foreground/80 hover:text-foreground'
-          onDoubleClick={() => onCommit(defaultValue)}
+          onDoubleClick={() => {
+            emit(defaultValue);
+            emitCommit(defaultValue);
+          }}
           title='Double-click to reset'
         >
           {label}
         </button>
-        <span className='tabular-nums text-muted-foreground'>{Math.round(value * 10) / 10}</span>
+        <span className='tabular-nums text-muted-foreground'>{displayValue}</span>
       </div>
       <Slider
-        value={value}
+        value={safeValue}
         min={min}
         max={max}
         step={step}
-        onValueChange={(next) => onChange(next)}
-        onValueCommitted={(next) => onCommit(next)}
+        onValueChange={emit}
+        onValueCommitted={emitCommit}
         onReset={() => {
-          onChange(defaultValue);
-          onCommit(defaultValue);
+          emit(defaultValue);
+          emitCommit(defaultValue);
         }}
       />
     </div>

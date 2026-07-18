@@ -4,7 +4,7 @@ import { photos } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 import { requireAuth } from '@/lib/auth';
 import { getR2Object } from '@/lib/r2';
-import { extensionForR2Key, mimeTypeForExtension } from '@/lib/photo-editor/filename';
+import { extensionForPhoto, mimeTypeForExtension } from '@/lib/photo-editor/filename';
 
 export async function GET(_request: Request, { params }: { params: Promise<{ photoId: string }> }) {
   try {
@@ -20,7 +20,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ pho
     return NextResponse.json({ error: 'Photo not found' }, { status: 404 });
   }
 
-  const extension = extensionForR2Key(photo.r2Key);
+  const extension = extensionForPhoto(photo.filename, photo.r2Key);
   const contentType = mimeTypeForExtension(extension) ?? 'application/octet-stream';
 
   try {
@@ -31,6 +31,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ pho
       headers: {
         'Content-Type': contentType,
         'Cache-Control': 'no-store',
+        'X-Source-Kind': photo.sourceKind ?? 'raster',
+        'X-Filename': photo.filename ?? '',
       },
     });
   } catch {

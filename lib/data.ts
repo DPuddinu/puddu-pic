@@ -17,9 +17,8 @@ export async function listGalleriesWithPreviews() {
       let previewUrl = null;
       const firstPhoto = galleryPhotos[0];
       if (firstPhoto) {
-        previewUrl = firstPhoto.r2Key
-          ? `${process.env.R2_PUBLIC_URL}/${firstPhoto.r2Key}`
-          : null;
+        const displayKey = firstPhoto.previewR2Key ?? (firstPhoto.sourceKind === 'raw' ? null : firstPhoto.r2Key);
+        previewUrl = displayKey ? `${process.env.R2_PUBLIC_URL}/${displayKey}` : null;
       }
 
       return {
@@ -151,9 +150,8 @@ export async function getCachedPhotosPaginated(args: {
         userRating = rating?.rating ?? 0;
       }
 
-      const url = photo.r2Key
-        ? `${process.env.R2_PUBLIC_URL}/${photo.r2Key}`
-        : null;
+      const displayKey = photo.previewR2Key ?? (photo.sourceKind === 'raw' ? null : photo.r2Key);
+      const url = displayKey ? `${process.env.R2_PUBLIC_URL}/${displayKey}` : null;
 
       return {
         ...photo,

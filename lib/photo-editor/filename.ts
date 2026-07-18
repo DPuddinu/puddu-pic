@@ -27,6 +27,17 @@ const MIME_BY_EXTENSION: Record<string, string> = {
   png: 'image/png',
   webp: 'image/webp',
   avif: 'image/avif',
+  tif: 'image/tiff',
+  tiff: 'image/tiff',
+  dng: 'image/x-adobe-dng',
+  cr2: 'image/x-canon-cr2',
+  cr3: 'image/x-canon-cr3',
+  nef: 'image/x-nikon-nef',
+  arw: 'image/x-sony-arw',
+  raf: 'image/x-fuji-raf',
+  rw2: 'image/x-panasonic-rw2',
+  orf: 'image/x-olympus-orf',
+  raw: 'application/octet-stream',
 };
 
 export function mimeTypeForExtension(extension: string): string | undefined {
@@ -36,4 +47,12 @@ export function mimeTypeForExtension(extension: string): string | undefined {
 export function extensionForR2Key(key: string): string {
   const { extension } = splitFilename(key);
   return extension || 'jpg';
+}
+
+export function extensionForPhoto(filename: string | null | undefined, r2Key: string): string {
+  if (filename) {
+    const { extension } = splitFilename(filename);
+    if (extension) return extension;
+  }
+  return extensionForR2Key(r2Key);
 }

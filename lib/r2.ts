@@ -76,6 +76,21 @@ export async function getR2Object(key: string) {
   return result.Body;
 }
 
+export async function putR2Object(key: string, body: Buffer | Uint8Array | ArrayBuffer, contentType: string) {
+  const client = getR2Client();
+  const bucketName = process.env.R2_BUCKET_NAME;
+  if (!bucketName) throw new Error("R2_BUCKET_NAME is not set");
+
+  await client.send(
+    new PutObjectCommand({
+      Bucket: bucketName,
+      Key: key,
+      Body: body instanceof ArrayBuffer ? new Uint8Array(body) : body,
+      ContentType: contentType,
+    })
+  );
+}
+
 export async function deleteR2Object(key: string) {
   const client = getR2Client();
   const bucketName = process.env.R2_BUCKET_NAME;

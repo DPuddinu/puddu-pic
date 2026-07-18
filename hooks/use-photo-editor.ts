@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   applyPresetSettings,
+  base64ToUint8,
   clampAdjustment,
   clampColorGradingGlobal,
   clampColorWheel,
@@ -11,7 +12,9 @@ import {
   clampHslChannel,
   clampSettings,
   createDefaultSettings,
+  createEmptyMask,
   extractPresetSettings,
+  uint8ToBase64,
   type AdjustmentKey,
   type ColorGradingGlobalKey,
   type ColorWheelRegion,
@@ -20,6 +23,7 @@ import {
   type EffectSliderKey,
   type HslBand,
   type HslChannel,
+  type LocalAdjustSettings,
   type PhotoEditSettings,
 } from '@/lib/photo-editor/types';
 import { createHistory, pushHistory, redoHistory, undoHistory, type HistoryState } from '@/lib/photo-editor/history';
@@ -28,6 +32,16 @@ import { PhotoEditorRenderer } from '@/lib/photo-editor/gl/renderer';
 import { renderPreview, exportEditedBlob } from '@/lib/photo-editor/export';
 import { isWebGL2Supported } from '@/lib/photo-editor/gl/webgl-utils';
 import { defaultEditFilename, ensureExtension, mimeTypeForExtension } from '@/lib/photo-editor/filename';
+import {
+  decodeFloatImageCache,
+  decodeRasterBitmap,
+  decodeRawBytesToFloat,
+  encodeFloatImageCache,
+  type FloatImage,
+} from '@/lib/photo-editor/float-image';
+import { isRawFilename } from '@/lib/photo-editor/raw-formats';
+import { floatImageToJpegBlob, maskDimensionsForSource, paintBrushStamp } from '@/lib/photo-editor/mask-brush';
+import { clearEditorDraft, loadEditorDraft, saveEditorDraft } from '@/lib/photo-editor/draft-storage';
 import { getR2UploadUrlAction } from '@/actions/r2';
 import { sendPhotoAction } from '@/actions/photos';
 import {
@@ -37,21 +51,70 @@ import {
   deletePhotoPresetAction,
   type CustomPreset,
 } from '@/actions/photo-presets';
+import { triggerDownload } from '@/lib/download';
 
-const PREVIEW_MAX_LONG_EDGE = 1500;
+const PREVIEW_MIN_LONG_EDGE = 1500;
 const EXPORT_MIME = 'image/jpeg';
 const EXPORT_QUALITY = 0.92;
+const DRAFT_SAVE_DEBOUNCE_MS = 400;
 
-export type EditorMode = 'adjust' | 'effects' | 'presets';
+function previewMaxLongEdge(
+  canvas: HTMLCanvasElement,
+  sourceWidth: number,
+  sourceHeight: number,
+  maxSafe: number
+): number {
+  const parent = canvas.parentElement;
+  const availW = parent?.clientWidth ?? canvas.clientWidth ?? 0;
+  const availH = parent?.clientHeight ?? canvas.clientHeight ?? 0;
+  const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 3);
+  const sourceLongEdge = Math.max(sourceWidth, sourceHeight, 1);
+  const cappedSafe = Math.max(2, Math.min(sourceLongEdge, maxSafe));
+
+  if (availW < 2 || availH < 2) {
+    return Math.min(cappedSafe, PREVIEW_MIN_LONG_EDGE);
+  }
+
+  const fitScale = Math.min(availW / Math.max(sourceWidth, 1), availH / Math.max(sourceHeight, 1));
+  const displayLongEdge = Math.ceil(sourceLongEdge * fitScale * dpr);
+  const withZoomHeadroom = Math.ceil(displayLongEdge * 2);
+  return Math.max(2, Math.min(cappedSafe, Math.max(PREVIEW_MIN_LONG_EDGE, withZoomHeadroom)));
+}
+
+export type EditorMode = 'adjust' | 'effects' | 'presets' | 'masks';
+
+export interface BrushToolState {
+  readonly size: number;
+  readonly feather: number;
+  readonly flow: number;
+  readonly erase: boolean;
+  readonly moveOrigin: boolean;
+}
+
+export type PhotoEditorSource =
+  | { readonly kind: 'remote'; readonly photoId: string; readonly galleryId?: string; readonly originalFilename?: string }
+  | { readonly kind: 'local'; readonly file: File };
 
 export interface UsePhotoEditorArgs {
-  readonly photoId: string;
-  readonly galleryId?: string;
-  readonly originalFilename?: string;
+  readonly source: PhotoEditorSource;
   readonly onSaved?: () => void;
 }
 
-export function usePhotoEditor({ photoId, galleryId, originalFilename, onSaved }: UsePhotoEditorArgs) {
+function createId(): string {
+  return `mask_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function sourceKey(source: PhotoEditorSource): string {
+  if (source.kind === 'local') return `local:${source.file.name}:${source.file.size}:${source.file.lastModified}`;
+  return `remote:${source.photoId}`;
+}
+
+function sourceFilename(source: PhotoEditorSource): string | undefined {
+  if (source.kind === 'local') return source.file.name;
+  return source.originalFilename;
+}
+
+export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryState<PhotoEditSettings>>(() => createHistory(createDefaultSettings()));
@@ -59,16 +122,111 @@ export function usePhotoEditor({ photoId, galleryId, originalFilename, onSaved }
   const [beforeAfter, setBeforeAfter] = useState(false);
   const [customPresets, setCustomPresets] = useState<CustomPreset[]>([]);
   const [isSaving, setIsSaving] = useState(false);
+  const [activeMaskId, setActiveMaskIdState] = useState<string | null>(null);
+  const [maskOverlayVisible, setMaskOverlayVisible] = useState(true);
+
+  function setActiveMaskId(id: string | null) {
+    setActiveMaskIdState(id);
+    if (id) setMaskOverlayVisible(true);
+  }
+
+  function setEditorMode(next: EditorMode) {
+    setMode(next);
+    if (next === 'masks') setMaskOverlayVisible(true);
+  }
+  const [brush, setBrushState] = useState<BrushToolState>({
+    size: 40,
+    feather: 50,
+    flow: 70,
+    erase: false,
+    moveOrigin: false,
+  });
+
+  function setBrush(patch: Partial<BrushToolState>) {
+    setBrushState((current) => ({ ...current, ...patch }));
+  }
+  const [paintOriginUv, setPaintOriginUv] = useState<{ x: number; y: number } | null>(null);
+  const [tipUv, setTipUv] = useState<{ x: number; y: number } | null>(null);
+  const [previewLayoutTick, setPreviewLayoutTick] = useState(0);
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewRendererRef = useRef<PhotoEditorRenderer | null>(null);
   const sourceSizeRef = useRef({ width: 0, height: 0 });
   const renderFrameRef = useRef(0);
+  const strokeAlphaRef = useRef<Uint8Array | null>(null);
+  const strokeMaskIdRef = useRef<string | null>(null);
+  const strokeStartRef = useRef<PhotoEditSettings | null>(null);
 
   const settings = history.present;
+  const activeMask = settings.masks.find((mask) => mask.id === activeMaskId) ?? null;
+
+  const originalFilename = sourceFilename(source);
+  const loadKey = sourceKey(source);
 
   useEffect(() => {
     let cancelled = false;
+
+    type LoadedSource =
+      | { readonly kind: 'raster'; readonly bitmap: ImageBitmap }
+      | { readonly kind: 'raw'; readonly image: FloatImage };
+
+    async function loadLocal(file: File): Promise<LoadedSource> {
+      if (isRawFilename(file.name)) {
+        return { kind: 'raw', image: await decodeRawBytesToFloat(await file.arrayBuffer()) };
+      }
+      return { kind: 'raster', bitmap: await decodeRasterBitmap(file) };
+    }
+
+    async function loadRemote(photoId: string, remoteFilename?: string): Promise<LoadedSource> {
+      const metaResponse = await fetch(`/api/admin/photos/${photoId}/meta`, { cache: 'no-store' });
+      const meta = metaResponse.ok
+        ? ((await metaResponse.json()) as { sourceKind?: string; hasFloatCache?: boolean; filename?: string | null })
+        : { sourceKind: 'raster', hasFloatCache: false, filename: remoteFilename };
+
+      const filenameHint = meta.filename ?? remoteFilename ?? '';
+      const isRaw = meta.sourceKind === 'raw' || isRawFilename(filenameHint);
+
+      if (isRaw) {
+        if (meta.hasFloatCache) {
+          const cacheResponse = await fetch(`/api/admin/photos/${photoId}/float-cache`, { cache: 'no-store' });
+          if (cacheResponse.ok) {
+            const floatImage = decodeFloatImageCache(await cacheResponse.arrayBuffer());
+            if (floatImage) return { kind: 'raw', image: floatImage };
+          }
+        }
+
+        const response = await fetch(`/api/admin/photos/${photoId}/source`, { cache: 'no-store' });
+        if (!response.ok) throw new Error('Failed to load photo source');
+        const floatImage = await decodeRawBytesToFloat(await response.arrayBuffer());
+
+        const cacheBody = encodeFloatImageCache(floatImage);
+        void fetch(`/api/admin/photos/${photoId}/meta`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: cacheBody,
+        });
+
+        if (!meta.hasFloatCache) {
+          const previewBlob = await floatImageToJpegBlob(floatImage);
+          void fetch(`/api/admin/photos/${photoId}/meta`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'image/jpeg' },
+            body: previewBlob,
+          });
+        }
+
+        return { kind: 'raw', image: floatImage };
+      }
+
+      const response = await fetch(`/api/admin/photos/${photoId}/source`, { cache: 'no-store' });
+      if (!response.ok) throw new Error('Failed to load photo source');
+      const contentType = response.headers.get('Content-Type') ?? '';
+      const bytes = await response.arrayBuffer();
+      const typedBlob = new Blob([bytes], {
+        type: contentType && contentType !== 'application/octet-stream' ? contentType : 'image/jpeg',
+      });
+      return { kind: 'raster', bitmap: await decodeRasterBitmap(typedBlob) };
+    }
 
     async function load() {
       if (!isWebGL2Supported()) {
@@ -77,40 +235,59 @@ export function usePhotoEditor({ photoId, galleryId, originalFilename, onSaved }
         return;
       }
 
-      const response = await fetch(`/api/admin/photos/${photoId}/source`, { cache: 'no-store' });
-      if (!response.ok) {
-        if (cancelled) return;
-        setErrorMessage('Failed to load photo source');
-        setLoadState('error');
-        return;
-      }
+      setLoadState('loading');
+      setErrorMessage(null);
 
-      await response
-        .blob()
-        .then(async (blob) => {
-          const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
-          if (cancelled) {
-            bitmap.close();
-            return;
+      try {
+        const loaded =
+          source.kind === 'local'
+            ? await loadLocal(source.file)
+            : await loadRemote(source.photoId, source.originalFilename);
+
+        if (cancelled) {
+          if (loaded.kind === 'raster') loaded.bitmap.close();
+          return;
+        }
+
+        sourceSizeRef.current =
+          loaded.kind === 'raster'
+            ? { width: loaded.bitmap.width, height: loaded.bitmap.height }
+            : { width: loaded.image.width, height: loaded.image.height };
+
+        previewRendererRef.current?.destroy();
+        previewRendererRef.current = null;
+
+        if (previewCanvasRef.current) {
+          const renderer = new PhotoEditorRenderer(previewCanvasRef.current);
+          if (loaded.kind === 'raster') {
+            renderer.loadImage(loaded.bitmap, loaded.bitmap.width, loaded.bitmap.height);
+            loaded.bitmap.close();
+          } else {
+            renderer.loadFloatImage(loaded.image.data, loaded.image.width, loaded.image.height);
           }
+          previewRendererRef.current = renderer;
+        } else if (loaded.kind === 'raster') {
+          loaded.bitmap.close();
+        }
 
-          sourceSizeRef.current = { width: bitmap.width, height: bitmap.height };
-
-          if (previewCanvasRef.current) {
-            const renderer = new PhotoEditorRenderer(previewCanvasRef.current);
-            renderer.loadImage(bitmap, bitmap.width, bitmap.height);
-            previewRendererRef.current = renderer;
-          }
-
-          bitmap.close();
+        const draft = loadEditorDraft(loadKey);
+        if (draft) {
+          setHistory(draft.history);
+          setActiveMaskId(
+            draft.activeMaskId && draft.history.present.masks.some((mask) => mask.id === draft.activeMaskId)
+              ? draft.activeMaskId
+              : (draft.history.present.masks[0]?.id ?? null)
+          );
+        } else {
           setHistory(createHistory(createDefaultSettings()));
-          setLoadState('ready');
-        })
-        .catch((error: unknown) => {
-          if (cancelled) return;
-          setErrorMessage(error instanceof Error ? error.message : 'Failed to load photo');
-          setLoadState('error');
-        });
+          setActiveMaskId(null);
+        }
+        setLoadState('ready');
+      } catch (error: unknown) {
+        if (cancelled) return;
+        setErrorMessage(error instanceof Error ? error.message : 'Failed to load photo');
+        setLoadState('error');
+      }
     }
 
     void load();
@@ -120,7 +297,9 @@ export function usePhotoEditor({ photoId, galleryId, originalFilename, onSaved }
       previewRendererRef.current?.destroy();
       previewRendererRef.current = null;
     };
-  }, [photoId]);
+    // loadKey uniquely identifies the source; re-run only when it changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional
+  }, [loadKey]);
 
   useEffect(() => {
     listPhotoPresetsAction()
@@ -128,25 +307,79 @@ export function usePhotoEditor({ photoId, galleryId, originalFilename, onSaved }
       .catch(() => setCustomPresets([]));
   }, []);
 
-  const previewSettings = !beforeAfter
-    ? settings
-    : clampSettings({
-        ...createDefaultSettings(settings.effects.grainSeed),
-        crop: settings.crop,
-      });
+  useEffect(() => {
+    if (loadState !== 'ready') return;
+
+    const timeoutId = window.setTimeout(() => {
+      saveEditorDraft(loadKey, history, activeMaskId);
+    }, DRAFT_SAVE_DEBOUNCE_MS);
+
+    function flushDraft() {
+      saveEditorDraft(loadKey, history, activeMaskId);
+    }
+
+    window.addEventListener('pagehide', flushDraft);
+    window.addEventListener('beforeunload', flushDraft);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      window.removeEventListener('pagehide', flushDraft);
+      window.removeEventListener('beforeunload', flushDraft);
+    };
+  }, [history, activeMaskId, loadKey, loadState]);
+
+  useEffect(() => {
+    if (loadState !== 'ready') return;
+    const canvas = previewCanvasRef.current;
+    if (!canvas) return;
+    const parent = canvas.parentElement;
+    if (!parent || typeof ResizeObserver === 'undefined') return;
+
+    const observer = new ResizeObserver(() => {
+      setPreviewLayoutTick((tick) => tick + 1);
+    });
+    observer.observe(parent);
+    return () => observer.disconnect();
+  }, [loadState]);
 
   useEffect(() => {
     if (loadState !== 'ready') return;
     const renderer = previewRendererRef.current;
-    if (!renderer) return;
+    const canvas = previewCanvasRef.current;
+    if (!renderer || !canvas) return;
+
+    const previewSettings = !beforeAfter
+      ? settings
+      : clampSettings({
+          ...createDefaultSettings(settings.effects.grainSeed),
+          crop: settings.crop,
+        });
+
+    const overlay =
+      !beforeAfter && mode === 'masks' && maskOverlayVisible && activeMaskId
+        ? { maskId: activeMaskId }
+        : null;
 
     cancelAnimationFrame(renderFrameRef.current);
     renderFrameRef.current = requestAnimationFrame(() => {
-      renderPreview(renderer, sourceSizeRef.current.width, sourceSizeRef.current.height, previewSettings, PREVIEW_MAX_LONG_EDGE);
+      const maxLongEdge = previewMaxLongEdge(
+        canvas,
+        sourceSizeRef.current.width,
+        sourceSizeRef.current.height,
+        renderer.getMaxSafeDimension()
+      );
+      renderPreview(
+        renderer,
+        sourceSizeRef.current.width,
+        sourceSizeRef.current.height,
+        previewSettings,
+        maxLongEdge,
+        overlay
+      );
     });
 
     return () => cancelAnimationFrame(renderFrameRef.current);
-  }, [previewSettings, loadState]);
+  }, [settings, beforeAfter, loadState, mode, maskOverlayVisible, activeMaskId, previewLayoutTick]);
 
   function commit(next: PhotoEditSettings) {
     setHistory((current) => pushHistory(current, clampSettings(next)));
@@ -157,29 +390,34 @@ export function usePhotoEditor({ photoId, galleryId, originalFilename, onSaved }
   }
 
   function setAdjustment(key: AdjustmentKey, value: number, options?: { commit?: boolean }) {
-    const next: PhotoEditSettings = {
-      ...settings,
-      adjustments: { ...settings.adjustments, [key]: clampAdjustment(key, value) },
-    };
-    if (options?.commit) commit(next);
-    else updateDraft(next);
+    setHistory((current) => {
+      const next = clampSettings({
+        ...current.present,
+        adjustments: {
+          ...current.present.adjustments,
+          [key]: clampAdjustment(key, value),
+        },
+      });
+      if (options?.commit) return pushHistory(current, next);
+      return { ...current, present: next };
+    });
   }
 
   function setEffect(key: EffectSliderKey, value: number, options?: { commit?: boolean }) {
-    const next: PhotoEditSettings = {
-      ...settings,
-      effects: { ...settings.effects, [key]: clampEffect(key, value) },
-    };
-    if (options?.commit) commit(next);
-    else updateDraft(next);
+    setHistory((current) => {
+      const next = clampSettings({
+        ...current.present,
+        effects: {
+          ...current.present.effects,
+          [key]: clampEffect(key, value),
+        },
+      });
+      if (options?.commit) return pushHistory(current, next);
+      return { ...current, present: next };
+    });
   }
 
-  function setColorWheel(
-    region: ColorWheelRegion,
-    hue: number,
-    saturation: number,
-    options?: { commit?: boolean }
-  ) {
+  function setColorWheel(region: ColorWheelRegion, hue: number, saturation: number, options?: { commit?: boolean }) {
     const next: PhotoEditSettings = {
       ...settings,
       colorGrading: {
@@ -249,6 +487,222 @@ export function usePhotoEditor({ photoId, galleryId, originalFilename, onSaved }
     else updateDraft(next);
   }
 
+  function updateMaskLocal(
+    updater: (local: LocalAdjustSettings) => LocalAdjustSettings,
+    options?: { commit?: boolean }
+  ) {
+    if (!activeMaskId) return;
+    setMaskOverlayVisible(false);
+    const next: PhotoEditSettings = {
+      ...settings,
+      masks: settings.masks.map((mask) =>
+        mask.id === activeMaskId ? { ...mask, settings: updater(mask.settings) } : mask
+      ),
+    };
+    if (options?.commit) commit(next);
+    else updateDraft(next);
+  }
+
+  function setMaskAdjustment(key: AdjustmentKey, value: number, options?: { commit?: boolean }) {
+    if (key === 'clarity' || key === 'texture') return;
+    updateMaskLocal(
+      (local) => ({
+        ...local,
+        adjustments: { ...local.adjustments, [key]: clampAdjustment(key, value) },
+      }),
+      options
+    );
+  }
+
+  function setMaskColorWheel(region: ColorWheelRegion, hue: number, saturation: number, options?: { commit?: boolean }) {
+    updateMaskLocal(
+      (local) => ({
+        ...local,
+        colorGrading: {
+          ...local.colorGrading,
+          [region]: {
+            ...local.colorGrading[region],
+            hue: clampColorWheel('hue', hue),
+            saturation: clampColorWheel('saturation', saturation),
+          },
+        },
+      }),
+      options
+    );
+  }
+
+  function setMaskColorWheelLuminance(region: ColorWheelRegion, value: number, options?: { commit?: boolean }) {
+    updateMaskLocal(
+      (local) => ({
+        ...local,
+        colorGrading: {
+          ...local.colorGrading,
+          [region]: {
+            ...local.colorGrading[region],
+            luminance: clampColorWheel('luminance', value),
+          },
+        },
+      }),
+      options
+    );
+  }
+
+  function setMaskColorGradingGlobal(key: ColorGradingGlobalKey, value: number, options?: { commit?: boolean }) {
+    updateMaskLocal(
+      (local) => ({
+        ...local,
+        colorGrading: {
+          ...local.colorGrading,
+          [key]: clampColorGradingGlobal(key, value),
+        },
+      }),
+      options
+    );
+  }
+
+  function setMaskHsl(band: HslBand, channel: HslChannel, value: number, options?: { commit?: boolean }) {
+    updateMaskLocal(
+      (local) => ({
+        ...local,
+        hsl: {
+          ...local.hsl,
+          [band]: {
+            ...local.hsl[band],
+            [channel]: clampHslChannel(channel, value),
+          },
+        },
+      }),
+      options
+    );
+  }
+
+  function setMaskCurvePoints(channel: CurveChannel, points: readonly CurvePoint[], options?: { commit?: boolean }) {
+    updateMaskLocal(
+      (local) => ({
+        ...local,
+        curves: clampCurvesSettings({
+          ...local.curves,
+          [channel]: points,
+        }),
+      }),
+      options
+    );
+  }
+
+  function setMaskOrtonAmount(value: number, options?: { commit?: boolean }) {
+    updateMaskLocal(
+      (local) => ({
+        ...local,
+        ortonAmount: clampEffect('ortonAmount', value),
+      }),
+      options
+    );
+  }
+
+  function addMask() {
+    const dims = maskDimensionsForSource(sourceSizeRef.current.width, sourceSizeRef.current.height);
+    const id = createId();
+    const mask = createEmptyMask(id, `Mask ${settings.masks.length + 1}`, dims.width, dims.height);
+    commit({ ...settings, masks: [...settings.masks, mask] });
+    setActiveMaskId(id);
+  }
+
+  function deleteMask(maskId: string) {
+    const nextMasks = settings.masks.filter((mask) => mask.id !== maskId);
+    commit({ ...settings, masks: nextMasks });
+    if (activeMaskId === maskId) setActiveMaskId(nextMasks[0]?.id ?? null);
+  }
+
+  function renameMask(maskId: string, name: string) {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    commit({
+      ...settings,
+      masks: settings.masks.map((mask) => (mask.id === maskId ? { ...mask, name: trimmed } : mask)),
+    });
+  }
+
+  function setMaskInvert(maskId: string, invert: boolean) {
+    commit({
+      ...settings,
+      masks: settings.masks.map((mask) => (mask.id === maskId ? { ...mask, invert } : mask)),
+    });
+  }
+
+  function setMaskAmount(maskId: string, amount: number, options?: { commit?: boolean }) {
+    const next = {
+      ...settings,
+      masks: settings.masks.map((mask) =>
+        mask.id === maskId ? { ...mask, amount: Math.min(100, Math.max(0, amount)) } : mask
+      ),
+    };
+    if (options?.commit) commit(next);
+    else updateDraft(next);
+  }
+
+  function beginBrushStroke(uvX: number, uvY: number) {
+    const mask = settings.masks.find((item) => item.id === activeMaskId);
+    if (!mask) return;
+    setMaskOverlayVisible(true);
+    const alpha = base64ToUint8(mask.alphaBase64);
+    strokeAlphaRef.current = alpha;
+    strokeMaskIdRef.current = mask.id;
+    strokeStartRef.current = settings;
+    applyBrushAt(uvX, uvY, false);
+  }
+
+  function applyBrushAt(uvX: number, uvY: number, _commitStroke: boolean) {
+    const maskId = strokeMaskIdRef.current ?? activeMaskId;
+    const alpha = strokeAlphaRef.current;
+    if (!maskId || !alpha) return;
+
+    setHistory((current) => {
+      const mask = current.present.masks.find((item) => item.id === maskId);
+      if (!mask) return current;
+
+      const cx = uvX * mask.width;
+      const cy = uvY * mask.height;
+      const radius = (brush.size / 100) * Math.min(mask.width, mask.height) * 0.25;
+      paintBrushStamp(alpha, mask.width, mask.height, cx, cy, {
+        size: radius * 2,
+        feather: brush.feather,
+        flow: brush.flow,
+        erase: brush.erase,
+      });
+
+      const next = clampSettings({
+        ...current.present,
+        masks: current.present.masks.map((item) =>
+          item.id === maskId ? { ...item, alphaBase64: uint8ToBase64(alpha) } : item
+        ),
+      });
+      return { ...current, present: next };
+    });
+  }
+
+  function endBrushStroke() {
+    const maskId = strokeMaskIdRef.current;
+    const alpha = strokeAlphaRef.current;
+    const start = strokeStartRef.current;
+    if (!maskId || !alpha || !start) return;
+    strokeAlphaRef.current = null;
+    strokeMaskIdRef.current = null;
+    strokeStartRef.current = null;
+    setHistory((current) => {
+      const next = clampSettings({
+        ...current.present,
+        masks: current.present.masks.map((item) =>
+          item.id === maskId ? { ...item, alphaBase64: uint8ToBase64(alpha) } : item
+        ),
+      });
+      return {
+        past: [...current.past, start],
+        present: next,
+        future: [],
+      };
+    });
+  }
+
   function applyBuiltInPreset(presetId: string) {
     const preset = findBuiltInPreset(presetId);
     if (!preset) return;
@@ -283,15 +737,24 @@ export function usePhotoEditor({ photoId, galleryId, originalFilename, onSaved }
   }
 
   function undo() {
-    setHistory((current) => undoHistory(current));
+    setHistory((current) => {
+      const next = undoHistory(current);
+      return { ...next, present: clampSettings(next.present) };
+    });
   }
 
   function redo() {
-    setHistory((current) => redoHistory(current));
+    setHistory((current) => {
+      const next = redoHistory(current);
+      return { ...next, present: clampSettings(next.present) };
+    });
   }
 
   function resetAll() {
-    commit(createDefaultSettings(settings.effects.grainSeed));
+    const next = createDefaultSettings(settings.effects.grainSeed);
+    setHistory(createHistory(next));
+    setActiveMaskId(null);
+    clearEditorDraft(loadKey);
   }
 
   const isDirty = history.past.length > 0;
@@ -299,49 +762,75 @@ export function usePhotoEditor({ photoId, galleryId, originalFilename, onSaved }
   const canRedo = history.future.length > 0;
 
   const outputExtension = 'jpg';
+  const isLocal = source.kind === 'local';
+  const defaultGalleryId = source.kind === 'remote' ? source.galleryId : undefined;
   const [saveFilename, setSaveFilename] = useState(() => defaultEditFilename(originalFilename, outputExtension));
 
-  async function save(filename: string) {
-    const renderer = previewRendererRef.current;
-    if (!renderer || !galleryId) throw new Error('Editor is not ready');
+  useEffect(() => {
+    setSaveFilename(defaultEditFilename(originalFilename, outputExtension));
+  }, [originalFilename]);
 
-    setIsSaving(true);
-    await exportEditedBlob(
+  async function exportBlob() {
+    const renderer = previewRendererRef.current;
+    if (!renderer) throw new Error('Editor is not ready');
+    return exportEditedBlob(
       renderer,
       sourceSizeRef.current.width,
       sourceSizeRef.current.height,
       settings,
       EXPORT_MIME,
       EXPORT_QUALITY
-    )
-      .then(async (blob) => {
-        const finalName = ensureExtension(filename, outputExtension);
-        const mimeType = mimeTypeForExtension(outputExtension) ?? EXPORT_MIME;
-        const file = new File([blob], finalName, { type: mimeType });
+    );
+  }
 
-        const { uploadUrl, key } = await getR2UploadUrlAction(file.name, file.type);
-        const uploadResponse = await fetch(uploadUrl, {
-          method: 'PUT',
-          headers: { 'Content-Type': file.type },
-          body: file,
-        });
-        if (!uploadResponse.ok) {
-          throw new Error('Failed to upload edited photo');
-        }
+  async function download(filename: string) {
+    setIsSaving(true);
+    try {
+      const blob = await exportBlob();
+      const finalName = ensureExtension(filename, outputExtension);
+      const objectUrl = URL.createObjectURL(blob);
+      try {
+        triggerDownload(objectUrl, finalName);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  }
 
-        await sendPhotoAction({ r2Key: key, galleryId, filename: finalName });
-        onSaved?.();
-      })
-      .finally(() => {
-        setIsSaving(false);
+  async function saveToGallery(filename: string, galleryId: string) {
+    if (!galleryId) throw new Error('Gallery is required');
+
+    setIsSaving(true);
+    try {
+      const blob = await exportBlob();
+      const finalName = ensureExtension(filename, outputExtension);
+      const mimeType = mimeTypeForExtension(outputExtension) ?? EXPORT_MIME;
+      const file = new File([blob], finalName, { type: mimeType });
+
+      const { uploadUrl, key } = await getR2UploadUrlAction(file.name, file.type);
+      const uploadResponse = await fetch(uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': file.type },
+        body: file,
       });
+      if (!uploadResponse.ok) {
+        throw new Error('Failed to upload edited photo');
+      }
+
+      await sendPhotoAction({ r2Key: key, galleryId, filename: finalName });
+      onSaved?.();
+    } finally {
+      setIsSaving(false);
+    }
   }
 
   return {
     loadState,
     errorMessage,
     mode,
-    setMode,
+    setMode: setEditorMode,
     settings,
     beforeAfter,
     setBeforeAfter,
@@ -353,6 +842,30 @@ export function usePhotoEditor({ photoId, galleryId, originalFilename, onSaved }
     setColorGradingGlobal,
     setHsl,
     setCurvePoints,
+    activeMaskId,
+    setActiveMaskId,
+    activeMask,
+    brush,
+    setBrush,
+    paintOriginUv,
+    setPaintOriginUv,
+    tipUv,
+    setTipUv,
+    addMask,
+    deleteMask,
+    renameMask,
+    setMaskInvert,
+    setMaskAmount,
+    setMaskAdjustment,
+    setMaskColorWheel,
+    setMaskColorWheelLuminance,
+    setMaskColorGradingGlobal,
+    setMaskHsl,
+    setMaskCurvePoints,
+    setMaskOrtonAmount,
+    beginBrushStroke,
+    applyBrushAt,
+    endBrushStroke,
     builtInPresets: BUILT_IN_PRESETS,
     customPresets,
     applyBuiltInPreset,
@@ -368,9 +881,13 @@ export function usePhotoEditor({ photoId, galleryId, originalFilename, onSaved }
     resetAll,
     isDirty,
     isSaving,
-    save,
+    isLocal,
+    defaultGalleryId,
+    download,
+    saveToGallery,
     saveFilename,
     setSaveFilename,
     outputExtension,
+    editorSessionId: loadKey,
   };
 }

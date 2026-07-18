@@ -1,5 +1,5 @@
 import type { PhotoEditSettings } from './types';
-import { PhotoEditorRenderer } from './gl/renderer';
+import { PhotoEditorRenderer, type MaskOverlayOptions } from './gl/renderer';
 import { computeCropPixelSize, computeRenderOutputSize } from './gl/output-size';
 
 const BLUR_OVERLAP_PX = 24;
@@ -9,19 +9,23 @@ export function renderPreview(
   sourceWidth: number,
   sourceHeight: number,
   settings: PhotoEditSettings,
-  maxLongEdge: number
+  maxLongEdge: number,
+  overlay?: MaskOverlayOptions | null
 ): { width: number; height: number } {
   const outputSize = computeRenderOutputSize(sourceWidth, sourceHeight, settings, maxLongEdge);
-  renderer.render(settings, outputSize);
+  renderer.render(settings, outputSize, undefined, overlay);
   return outputSize;
 }
 
 function needsBlurOverlap(settings: PhotoEditSettings): boolean {
-  return (
+  if (
     settings.adjustments.texture !== 0 ||
     settings.adjustments.clarity !== 0 ||
     settings.effects.ortonAmount > 0
-  );
+  ) {
+    return true;
+  }
+  return settings.masks.some((mask) => mask.amount > 0 && mask.settings.ortonAmount > 0);
 }
 
 function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string, quality: number): Promise<Blob> {

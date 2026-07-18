@@ -23,6 +23,7 @@ uniform vec2 uRotatedSize;
 uniform vec2 uCanonicalSize;
 
 uniform float uExposure;
+uniform float uContrast;
 uniform float uHighlights;
 uniform float uShadows;
 uniform float uWhites;
@@ -30,6 +31,7 @@ uniform float uBlacks;
 uniform float uTemperature;
 uniform float uSaturation;
 uniform float uVibrance;
+uniform float uDehaze;
 uniform float uVignetteAmount;
 uniform vec2 uOutputResolution;
 uniform vec2 uFullOutputResolution;
@@ -226,6 +228,31 @@ vec3 applyColorGrading(vec3 color) {
   return clamp(graded, 0.0, 1.0);
 }
 
+vec3 applyDehaze(vec3 color) {
+  float amount = clamp(uDehaze / 100.0, -1.0, 1.0);
+  if (abs(amount) < 1e-5) return color;
+
+  vec3 atmospheric = vec3(0.9, 0.93, 1.0);
+  float dark = min(color.r, min(color.g, color.b));
+
+  if (amount > 0.0) {
+    float strength = amount * 0.9;
+    float t = max(1.0 - strength * dark, 0.12);
+    color = (color - atmospheric * (1.0 - t)) / t;
+    float luma = dot(color, LUMA_WEIGHTS);
+    color = mix(vec3(luma), color, 1.0 + amount * 0.28);
+    color -= amount * 0.02;
+  } else {
+    float strength = -amount;
+    float t = 1.0 - strength * (0.3 + 0.45 * (1.0 - dark));
+    color = color * t + atmospheric * (1.0 - t);
+    float luma = dot(color, LUMA_WEIGHTS);
+    color = mix(vec3(luma), color, 1.0 - strength * 0.22);
+  }
+
+  return clamp(color, 0.0, 1.0);
+}
+
 void main() {
   vec2 canonicalPoint = (uCropOffset + vUv * uCropSize) * uCanonicalSize;
   vec2 centered = canonicalPoint - uCanonicalSize * 0.5;
@@ -266,6 +293,7 @@ void main() {
   );
 
   color.rgb *= pow(2.0, uExposure);
+  color.rgb = max(color.rgb, 0.0);
 
   float luma = dot(color.rgb, LUMA_WEIGHTS);
   float shadowMask = pow(clamp(1.0 - luma, 0.0, 1.0), 2.0);
@@ -279,6 +307,9 @@ void main() {
   color.rgb += blackMask * (uBlacks / 100.0) * 0.35;
   color.rgb = clamp(color.rgb, 0.0, 1.0);
 
+  float contrastFactor = 1.0 + uContrast * 0.01;
+  color.rgb = clamp((color.rgb - 0.5) * contrastFactor + 0.5, 0.0, 1.0);
+
   float lumaAfterTone = dot(color.rgb, LUMA_WEIGHTS);
   color.rgb = mix(vec3(lumaAfterTone), color.rgb, 1.0 + uSaturation / 100.0);
   color.rgb = clamp(color.rgb, 0.0, 1.0);
@@ -290,6 +321,8 @@ void main() {
   float vibranceAmount = (uVibrance / 100.0) * (1.0 - currentSaturation);
   color.rgb = mix(vec3(lumaForVibrance), color.rgb, 1.0 + vibranceAmount);
   color.rgb = clamp(color.rgb, 0.0, 1.0);
+
+  color.rgb = applyDehaze(color.rgb);
 
   color.rgb = applyCurves(color.rgb);
   color.rgb = applySelectiveHsl(color.rgb);
@@ -406,5 +439,48 @@ out vec4 outColor;
 uniform sampler2D uSource;
 void main() {
   outColor = texture(uSource, vUv);
+}
+`;
+
+export const MASK_BLEND_FRAGMENT_SOURCE = `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+out vec4 outColor;
+
+uniform sampler2D uBase;
+uniform sampler2D uLocal;
+uniform sampler2D uMask;
+uniform float uAmount;
+uniform int uInvert;
+
+void main() {
+  vec4 base = texture(uBase, vUv);
+  vec4 local = texture(uLocal, vUv);
+  float mask = texture(uMask, vec2(vUv.x, 1.0 - vUv.y)).r;
+  if (uInvert == 1) mask = 1.0 - mask;
+  float weight = clamp(mask * (uAmount / 100.0), 0.0, 1.0);
+  outColor = mix(base, local, weight);
+}
+`;
+
+export const MASK_OVERLAY_FRAGMENT_SOURCE = `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+out vec4 outColor;
+
+uniform sampler2D uSource;
+uniform sampler2D uMask;
+uniform vec3 uOverlayColor;
+uniform float uOverlayOpacity;
+uniform int uInvert;
+
+void main() {
+  vec4 src = texture(uSource, vUv);
+  float mask = texture(uMask, vec2(vUv.x, 1.0 - vUv.y)).r;
+  if (uInvert == 1) mask = 1.0 - mask;
+  float alpha = clamp(mask * uOverlayOpacity, 0.0, 1.0);
+  outColor = vec4(mix(src.rgb, uOverlayColor, alpha), src.a);
 }
 `;

@@ -4,8 +4,52 @@ import { useState, useRef } from "react";
 import { to } from "@/lib/utils";
 import { getR2UploadUrlAction } from "@/actions/r2";
 import { sendPhotoAction } from "@/actions/photos";
+import { isRawFilename, mimeTypeForUpload, UPLOAD_ACCEPT } from "@/lib/photo-editor/raw-formats";
+import { decodeRasterBlobToFloat } from "@/lib/photo-editor/float-image";
+import { floatImageToJpegBlob } from "@/lib/photo-editor/mask-brush";
 
 const CONCURRENCY_LIMIT = 5;
+
+export { UPLOAD_ACCEPT };
+
+async function makeRasterPreviewBlob(file: File): Promise<Blob | null> {
+  if (isRawFilename(file.name)) return null;
+  try {
+    const floatImage = await decodeRasterBlobToFloat(file);
+    const maxEdge = 1200;
+    const longEdge = Math.max(floatImage.width, floatImage.height, 1);
+    if (longEdge <= maxEdge) {
+      return await floatImageToJpegBlob(floatImage, 0.82);
+    }
+    const scale = maxEdge / longEdge;
+    const width = Math.max(1, Math.round(floatImage.width * scale));
+    const height = Math.max(1, Math.round(floatImage.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    const source = document.createElement("canvas");
+    source.width = floatImage.width;
+    source.height = floatImage.height;
+    const sourceCtx = source.getContext("2d");
+    if (!sourceCtx) return null;
+    const imageData = sourceCtx.createImageData(floatImage.width, floatImage.height);
+    for (let i = 0, p = 0; i < floatImage.width * floatImage.height; i++, p += 4) {
+      imageData.data[p] = Math.round(Math.min(1, Math.max(0, floatImage.data[p] ?? 0)) * 255);
+      imageData.data[p + 1] = Math.round(Math.min(1, Math.max(0, floatImage.data[p + 1] ?? 0)) * 255);
+      imageData.data[p + 2] = Math.round(Math.min(1, Math.max(0, floatImage.data[p + 2] ?? 0)) * 255);
+      imageData.data[p + 3] = 255;
+    }
+    sourceCtx.putImageData(imageData, 0, 0);
+    ctx.drawImage(source, 0, 0, width, height);
+    return await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.82);
+    });
+  } catch {
+    return null;
+  }
+}
 
 export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void) {
   const [isUploading, setIsUploading] = useState(false);
@@ -15,11 +59,12 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
   const folderInputRef = useRef<HTMLInputElement>(null);
 
   const uploadFile = async (
-    file: File, 
+    file: File,
     onProgress: (loaded: number, total: number) => void
   ): Promise<void> => {
     if (!galleryId) throw new Error("No gallery selected");
-    const { uploadUrl, key } = await getR2UploadUrlAction(file.name, file.type);
+    const contentType = mimeTypeForUpload(file.name, file.type);
+    const { uploadUrl, key } = await getR2UploadUrlAction(file.name, contentType);
 
     const xhr = new XMLHttpRequest();
     const promise = new Promise<void>((resolve, reject) => {
@@ -42,15 +87,32 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
     });
 
     xhr.open("PUT", uploadUrl);
-    xhr.setRequestHeader("Content-Type", file.type);
+    xhr.setRequestHeader("Content-Type", contentType);
     xhr.send(file);
 
     await promise;
-    
-    await sendPhotoAction({ 
+
+    let previewR2Key: string | undefined;
+    const previewBlob = await makeRasterPreviewBlob(file);
+    if (previewBlob) {
+      const previewName = file.name.replace(/\.[^.]+$/, "") + "-preview.jpg";
+      const previewUpload = await getR2UploadUrlAction(previewName, "image/jpeg");
+      const previewResponse = await fetch(previewUpload.uploadUrl, {
+        method: "PUT",
+        headers: { "Content-Type": "image/jpeg" },
+        body: previewBlob,
+      });
+      if (previewResponse.ok) {
+        previewR2Key = previewUpload.key;
+      }
+    }
+
+    await sendPhotoAction({
       r2Key: key,
       galleryId,
-      filename: file.name 
+      filename: file.name,
+      sourceKind: isRawFilename(file.name) ? "raw" : "raster",
+      previewR2Key,
     });
   };
 
@@ -66,11 +128,11 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
     files.forEach((file, index) => {
       fileProgresses.set(index, { loaded: 0, total: file.size });
     });
-    
+
     const updateAggregateProgress = () => {
       let totalLoaded = 0;
       let totalSize = 0;
-      
+
       fileProgresses.forEach((p) => {
         totalLoaded += p.loaded;
         totalSize += p.total;
@@ -89,9 +151,9 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
         const item = queue.shift();
         if (!item) break;
         const [index, file] = item;
-        
+
         fileProgresses.set(index, { loaded: 0, total: file.size });
-        
+
         const { error: fileError } = await to(
           uploadFile(file, (loaded, total) => {
             fileProgresses.set(index, { loaded, total });
@@ -107,7 +169,7 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
         }
 
         completedCount = completedCount + 1;
-        setUploadStats(s => ({ ...s, completed: completedCount }));
+        setUploadStats((s) => ({ ...s, completed: completedCount }));
       }
     };
 

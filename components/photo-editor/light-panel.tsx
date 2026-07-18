@@ -22,6 +22,14 @@ export function LightPanel({ adjustments, onChange, onCommit }: LightPanelProps)
         onCommit={(v) => onCommit('exposure', v)}
       />
       <SliderRow
+        label='Contrast'
+        value={adjustments.contrast}
+        min={-100}
+        max={100}
+        onChange={(v) => onChange('contrast', v)}
+        onCommit={(v) => onCommit('contrast', v)}
+      />
+      <SliderRow
         label='Highlights'
         value={adjustments.highlights}
         min={-100}

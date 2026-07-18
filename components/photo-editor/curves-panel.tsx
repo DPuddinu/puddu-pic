@@ -20,8 +20,31 @@ const CHANNEL_STROKE: Record<CurveChannel, string> = {
   b: '#3b82f6',
 };
 
+const CURVES_HEIGHT_KEY = 'puddu_pic_curves_height';
+const CURVES_HEIGHT_DEFAULT = 176;
+const CURVES_HEIGHT_MIN = 120;
+const CURVES_HEIGHT_MAX = 420;
+
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
+}
+
+function clampCurvesHeight(value: number): number {
+  return Math.min(CURVES_HEIGHT_MAX, Math.max(CURVES_HEIGHT_MIN, value));
+}
+
+function readStoredCurvesHeight(): number {
+  if (typeof window === 'undefined') return CURVES_HEIGHT_DEFAULT;
+  const raw = window.localStorage.getItem(CURVES_HEIGHT_KEY);
+  if (raw === null) return CURVES_HEIGHT_DEFAULT;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return CURVES_HEIGHT_DEFAULT;
+  return clampCurvesHeight(parsed);
+}
+
+function writeStoredCurvesHeight(height: number): void {
+  if (typeof window === 'undefined') return;
+  window.localStorage.setItem(CURVES_HEIGHT_KEY, String(clampCurvesHeight(height)));
 }
 
 function pointerToCurvePoint(clientX: number, clientY: number, rect: DOMRect): CurvePoint {
@@ -65,9 +88,11 @@ function insertPoint(points: readonly CurvePoint[], next: CurvePoint): { points:
 
 export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
   const [channel, setChannel] = useState<CurveChannel>('rgb');
+  const [height, setHeight] = useState(readStoredCurvesHeight);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragIndexRef = useRef<number | null>(null);
   const pointsRef = useRef(curves[channel]);
+  const resizeStartRef = useRef<{ y: number; height: number } | null>(null);
 
   const points = curves[channel];
   pointsRef.current = points;
@@ -128,6 +153,26 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
     onCommit(channel, defaultCurvesSettings()[channel]);
   }
 
+  function handleResizePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    event.preventDefault();
+    resizeStartRef.current = { y: event.clientY, height };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function handleResizePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const start = resizeStartRef.current;
+    if (!start) return;
+    setHeight(clampCurvesHeight(start.height + (event.clientY - start.y)));
+  }
+
+  function handleResizePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!resizeStartRef.current) return;
+    const nextHeight = clampCurvesHeight(resizeStartRef.current.height + (event.clientY - resizeStartRef.current.y));
+    resizeStartRef.current = null;
+    setHeight(nextHeight);
+    writeStoredCurvesHeight(nextHeight);
+  }
+
   return (
     <div className='space-y-2'>
       <div className='flex items-center gap-1'>
@@ -157,37 +202,42 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
         </Button>
       </div>
 
-      <div className='mx-auto w-full max-w-44 rounded-md border border-border bg-muted/30 p-1.5'>
-        <svg
-          ref={svgRef}
-          viewBox='0 0 1 1'
-          className='aspect-square w-full touch-none select-none'
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-          onDoubleClick={handleDoubleClick}
+      <div className='w-full rounded-md border border-border bg-muted/30 p-1.5'>
+        <div style={{ height }} className='w-full'>
+          <svg
+            ref={svgRef}
+            viewBox='0 0 1 1'
+            preserveAspectRatio='none'
+            className='size-full touch-none select-none'
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            onDoubleClick={handleDoubleClick}
+          >
+            <rect width='1' height='1' className='fill-background' />
+            <line x1='0.25' y1='0' x2='0.25' y2='1' className='stroke-border' strokeWidth='0.005' />
+            <line x1='0.5' y1='0' x2='0.5' y2='1' className='stroke-border' strokeWidth='0.005' />
+            <line x1='0.75' y1='0' x2='0.75' y2='1' className='stroke-border' strokeWidth='0.005' />
+            <line x1='0' y1='0.25' x2='1' y2='0.25' className='stroke-border' strokeWidth='0.005' />
+            <line x1='0' y1='0.5' x2='1' y2='0.5' className='stroke-border' strokeWidth='0.005' />
+            <line x1='0' y1='0.75' x2='1' y2='0.75' className='stroke-border' strokeWidth='0.005' />
+            <line x1='0' y1='1' x2='1' y2='0' className='stroke-muted-foreground/30' strokeWidth='0.008' strokeDasharray='0.02 0.02' />
+            <path d={pathD} fill='none' stroke={CHANNEL_STROKE[channel]} strokeWidth='0.02' />
+          </svg>
+        </div>
+        <div
+          role='separator'
+          aria-orientation='horizontal'
+          aria-label='Resize curves'
+          className='flex h-3 cursor-ns-resize touch-none items-center justify-center'
+          onPointerDown={handleResizePointerDown}
+          onPointerMove={handleResizePointerMove}
+          onPointerUp={handleResizePointerUp}
+          onPointerCancel={handleResizePointerUp}
         >
-          <rect width='1' height='1' className='fill-background' />
-          <line x1='0.25' y1='0' x2='0.25' y2='1' className='stroke-border' strokeWidth='0.005' />
-          <line x1='0.5' y1='0' x2='0.5' y2='1' className='stroke-border' strokeWidth='0.005' />
-          <line x1='0.75' y1='0' x2='0.75' y2='1' className='stroke-border' strokeWidth='0.005' />
-          <line x1='0' y1='0.25' x2='1' y2='0.25' className='stroke-border' strokeWidth='0.005' />
-          <line x1='0' y1='0.5' x2='1' y2='0.5' className='stroke-border' strokeWidth='0.005' />
-          <line x1='0' y1='0.75' x2='1' y2='0.75' className='stroke-border' strokeWidth='0.005' />
-          <line x1='0' y1='1' x2='1' y2='0' className='stroke-muted-foreground/30' strokeWidth='0.008' strokeDasharray='0.02 0.02' />
-          <path d={pathD} fill='none' stroke={CHANNEL_STROKE[channel]} strokeWidth='0.02' />
-          {points.map((point, index) => (
-            <circle
-              key={`${index}-${point.x}-${point.y}`}
-              cx={point.x}
-              cy={1 - point.y}
-              r='0.035'
-              className='fill-background stroke-foreground'
-              strokeWidth='0.015'
-            />
-          ))}
-        </svg>
+          <div className='h-0.5 w-8 rounded-full bg-border' />
+        </div>
       </div>
     </div>
   );

@@ -1,16 +1,18 @@
 'use client';
 
 import { cn } from '@/lib/utils';
-import type { EditorMode } from '@/hooks/use-photo-editor';
+import type { BrushToolState, EditorMode } from '@/hooks/use-photo-editor';
 import type {
   AdjustmentKey,
   ColorGradingGlobalKey,
   ColorWheelRegion,
   CurveChannel,
   CurvePoint,
+  EditMask,
   EffectSliderKey,
   HslBand,
   HslChannel,
+  LocalAdjustSettings,
   PhotoEditSettings,
 } from '@/lib/photo-editor/types';
 import type { BuiltInPreset } from '@/lib/photo-editor/presets';
@@ -22,9 +24,11 @@ import { ColorGradingPanel } from './color-grading-panel';
 import { HslPanel } from './hsl-panel';
 import { EffectsPanel } from './effects-panel';
 import { PresetsPanel } from './presets-panel';
+import { MasksPanel } from './masks-panel';
 
 const MODE_TABS: { readonly value: EditorMode; readonly label: string }[] = [
   { value: 'adjust', label: 'Adjust' },
+  { value: 'masks', label: 'Masks' },
   { value: 'effects', label: 'Effects' },
   { value: 'presets', label: 'Presets' },
 ];
@@ -40,6 +44,25 @@ interface EditorSidePanelProps {
   readonly setColorGradingGlobal: (key: ColorGradingGlobalKey, value: number, opts?: { commit?: boolean }) => void;
   readonly setHsl: (band: HslBand, channel: HslChannel, value: number, opts?: { commit?: boolean }) => void;
   readonly setCurvePoints: (channel: CurveChannel, points: readonly CurvePoint[], opts?: { commit?: boolean }) => void;
+  readonly masks: readonly EditMask[];
+  readonly activeMaskId: string | null;
+  readonly activeMaskSettings: LocalAdjustSettings | null;
+  readonly brush: BrushToolState;
+  readonly setActiveMaskId: (id: string) => void;
+  readonly addMask: () => void;
+  readonly deleteMask: (id: string) => void;
+  readonly renameMask: (id: string, name: string) => void;
+  readonly setMaskInvert: (id: string, invert: boolean) => void;
+  readonly setMaskAmount: (id: string, amount: number, opts?: { commit?: boolean }) => void;
+  readonly setBrush: (patch: Partial<BrushToolState>) => void;
+  readonly resetPaintOrigin: () => void;
+  readonly setMaskAdjustment: (key: AdjustmentKey, value: number, opts?: { commit?: boolean }) => void;
+  readonly setMaskColorWheel: (region: ColorWheelRegion, hue: number, saturation: number, opts?: { commit?: boolean }) => void;
+  readonly setMaskColorWheelLuminance: (region: ColorWheelRegion, value: number, opts?: { commit?: boolean }) => void;
+  readonly setMaskColorGradingGlobal: (key: ColorGradingGlobalKey, value: number, opts?: { commit?: boolean }) => void;
+  readonly setMaskHsl: (band: HslBand, channel: HslChannel, value: number, opts?: { commit?: boolean }) => void;
+  readonly setMaskCurvePoints: (channel: CurveChannel, points: readonly CurvePoint[], opts?: { commit?: boolean }) => void;
+  readonly setMaskOrtonAmount: (value: number, opts?: { commit?: boolean }) => void;
   readonly builtInPresets: readonly BuiltInPreset[];
   readonly customPresets: readonly CustomPreset[];
   readonly applyBuiltInPreset: (id: string) => void;
@@ -61,6 +84,25 @@ export function EditorSidePanel({
   setColorGradingGlobal,
   setHsl,
   setCurvePoints,
+  masks,
+  activeMaskId,
+  activeMaskSettings,
+  brush,
+  setActiveMaskId,
+  addMask,
+  deleteMask,
+  renameMask,
+  setMaskInvert,
+  setMaskAmount,
+  setBrush,
+  resetPaintOrigin,
+  setMaskAdjustment,
+  setMaskColorWheel,
+  setMaskColorWheelLuminance,
+  setMaskColorGradingGlobal,
+  setMaskHsl,
+  setMaskCurvePoints,
+  setMaskOrtonAmount,
   builtInPresets,
   customPresets,
   applyBuiltInPreset,
@@ -139,6 +181,30 @@ export function EditorSidePanel({
             />
           </div>
         </div>
+      )}
+
+      {mode === 'masks' && (
+        <MasksPanel
+          masks={masks}
+          activeMaskId={activeMaskId}
+          activeSettings={activeMaskSettings}
+          brush={brush}
+          onSelectMask={setActiveMaskId}
+          onAddMask={addMask}
+          onDeleteMask={deleteMask}
+          onRenameMask={renameMask}
+          onSetInvert={setMaskInvert}
+          onSetAmount={setMaskAmount}
+          onBrushChange={setBrush}
+          onResetOrigin={resetPaintOrigin}
+          onSetAdjustment={setMaskAdjustment}
+          onSetColorWheel={setMaskColorWheel}
+          onSetColorWheelLuminance={setMaskColorWheelLuminance}
+          onSetColorGradingGlobal={setMaskColorGradingGlobal}
+          onSetHsl={setMaskHsl}
+          onSetCurvePoints={setMaskCurvePoints}
+          onSetOrtonAmount={setMaskOrtonAmount}
+        />
       )}
 
       {mode === 'effects' && (

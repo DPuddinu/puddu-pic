@@ -38,6 +38,14 @@ export function EffectsPanel({
         onChange={(v) => onAdjustmentChange('texture', v)}
         onCommit={(v) => onAdjustmentCommit('texture', v)}
       />
+      <SliderRow
+        label='Dehaze'
+        value={adjustments.dehaze}
+        min={-100}
+        max={100}
+        onChange={(v) => onAdjustmentChange('dehaze', v)}
+        onCommit={(v) => onAdjustmentCommit('dehaze', v)}
+      />
       <div className='h-px bg-border' />
       <SliderRow
         label='Vignette'
