@@ -120,6 +120,11 @@ export function MaskPaintOverlay({
 
   const displayTip = tipUv ?? paintOriginUv;
   const brushRadiusPx = layout ? (brush.size / 100) * Math.min(layout.width, layout.height) * 0.25 : 12;
+  const featherT = Math.min(1, Math.max(0, brush.feather / 100));
+  const hardness = 1 - featherT;
+  const innerRadiusPx = Math.max(featherT >= 0.999 ? 1 : 0, brushRadiusPx * hardness);
+  const tipLeft = layout && displayTip ? layout.left + displayTip.x * layout.width : 0;
+  const tipTop = layout && displayTip ? layout.top + displayTip.y * layout.height : 0;
 
   return (
     <div
@@ -130,16 +135,30 @@ export function MaskPaintOverlay({
       onPointerCancel={handlePointerUp}
     >
       {layout && displayTip && (
-        <div
-          className='pointer-events-none absolute rounded-full border-2 border-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.45)]'
-          style={{
-            left: layout.left + displayTip.x * layout.width,
-            top: layout.top + displayTip.y * layout.height,
-            width: brushRadiusPx * 2,
-            height: brushRadiusPx * 2,
-            transform: 'translate(-50%, -50%)',
-          }}
-        />
+        <>
+          <div
+            className='pointer-events-none absolute rounded-full border-2 border-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.45)]'
+            style={{
+              left: tipLeft,
+              top: tipTop,
+              width: brushRadiusPx * 2,
+              height: brushRadiusPx * 2,
+              transform: 'translate(-50%, -50%)',
+            }}
+          />
+          {featherT > 0.02 && (
+            <div
+              className='pointer-events-none absolute rounded-full border border-white/70 shadow-[0_0_0_1px_rgba(0,0,0,0.35)]'
+              style={{
+                left: tipLeft,
+                top: tipTop,
+                width: Math.max(2, innerRadiusPx * 2),
+                height: Math.max(2, innerRadiusPx * 2),
+                transform: 'translate(-50%, -50%)',
+              }}
+            />
+          )}
+        </>
       )}
     </div>
   );

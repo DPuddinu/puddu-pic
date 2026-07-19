@@ -1,5 +1,7 @@
 'use client';
 
+import { useState } from 'react';
+import { cn } from '@/lib/utils';
 import { ColorWheel } from './color-wheel';
 import { SliderRow } from './slider-row';
 import type { ColorGradingSettings, ColorWheelRegion } from '@/lib/photo-editor/types';
@@ -29,35 +31,57 @@ export function ColorGradingPanel({
   onGlobalChange,
   onGlobalCommit,
 }: ColorGradingPanelProps) {
+  const [activeRegion, setActiveRegion] = useState<ColorWheelRegion>('midtones');
+  const wheel = colorGrading[activeRegion];
+
   return (
     <div className='space-y-4'>
-      <div className='flex justify-between gap-2'>
-        {WHEELS.map(({ region, label }) => {
-          const wheel = colorGrading[region];
-          return (
-            <div key={region} className='flex flex-1 flex-col items-center gap-2'>
-              <ColorWheel
-                hue={wheel.hue}
-                saturation={wheel.saturation}
-                label={label}
-                size={84}
-                onChange={(hue, saturation) => onWheelChange(region, hue, saturation)}
-                onCommit={(hue, saturation) => onWheelCommit(region, hue, saturation)}
-              />
-              <div className='w-full px-0.5'>
-                <SliderRow
-                  label='Lum'
-                  value={wheel.luminance}
-                  min={-100}
-                  max={100}
-                  onChange={(v) => onLuminanceChange(region, v)}
-                  onCommit={(v) => onLuminanceCommit(region, v)}
-                />
-              </div>
-            </div>
-          );
-        })}
+      <div className='flex gap-1 rounded-md bg-muted p-1'>
+        {WHEELS.map(({ region, label }) => (
+          <button
+            key={region}
+            type='button'
+            onClick={() => setActiveRegion(region)}
+            className={cn(
+              'flex-1 rounded-sm py-1 text-[10px] font-semibold transition-colors',
+              activeRegion === region ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            {label}
+          </button>
+        ))}
       </div>
+
+      <div className='flex flex-col items-center gap-3'>
+        <ColorWheel
+          hue={wheel.hue}
+          saturation={wheel.saturation}
+          label={WHEELS.find((item) => item.region === activeRegion)?.label ?? ''}
+          size={168}
+          onChange={(hue, saturation) => onWheelChange(activeRegion, hue, saturation)}
+          onCommit={(hue, saturation) => onWheelCommit(activeRegion, hue, saturation)}
+        />
+        <div className='w-full space-y-2'>
+          <SliderRow
+            label='Sat'
+            value={wheel.saturation}
+            min={0}
+            max={100}
+            defaultValue={0}
+            onChange={(v) => onWheelChange(activeRegion, wheel.hue, v)}
+            onCommit={(v) => onWheelCommit(activeRegion, wheel.hue, v)}
+          />
+          <SliderRow
+            label='Lum'
+            value={wheel.luminance}
+            min={-100}
+            max={100}
+            onChange={(v) => onLuminanceChange(activeRegion, v)}
+            onCommit={(v) => onLuminanceCommit(activeRegion, v)}
+          />
+        </div>
+      </div>
+
       <SliderRow
         label='Blending'
         value={colorGrading.blending}

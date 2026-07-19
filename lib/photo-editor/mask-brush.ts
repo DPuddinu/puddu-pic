@@ -1,4 +1,5 @@
 import type { FloatImage } from './float-image';
+import { linearRgbToDisplayBytes } from './tonemap';
 
 export const MASK_MAX_LONG_EDGE = 1024;
 
@@ -32,7 +33,11 @@ export function paintBrushStamp(
   const radius = Math.max(0.5, params.size * 0.5);
   const feather = Math.max(0, Math.min(1, params.feather / 100));
   const flow = Math.max(0, Math.min(1, params.flow / 100));
-  const softStart = radius * (1 - feather);
+  const hardness = 1 - feather;
+  const softStart = Math.max(0, radius * hardness);
+  const outer2 = radius * radius;
+  const inner2 = softStart * softStart;
+  const border2 = Math.max(1e-6, outer2 - inner2);
   const minX = Math.max(0, Math.floor(cx - radius - 1));
   const maxX = Math.min(width - 1, Math.ceil(cx + radius + 1));
   const minY = Math.max(0, Math.floor(cy - radius - 1));
@@ -42,18 +47,20 @@ export function paintBrushStamp(
     for (let x = minX; x <= maxX; x++) {
       const dx = x + 0.5 - cx;
       const dy = y + 0.5 - cy;
-      const dist = Math.hypot(dx, dy);
-      if (dist > radius) continue;
+      const dist2 = dx * dx + dy * dy;
+      if (dist2 > outer2) continue;
       let coverage = 1;
-      if (dist > softStart) {
-        coverage = 1 - (dist - softStart) / Math.max(1e-6, radius - softStart);
+      if (dist2 > inner2) {
+        const ratio = Math.min(1, Math.max(0, (outer2 - dist2) / border2));
+        coverage = ratio * ratio;
       }
       const delta = Math.round(255 * coverage * flow);
+      if (delta <= 0) continue;
       const idx = y * width + x;
       const current = alpha[idx] ?? 0;
       alpha[idx] = params.erase
         ? Math.max(0, current - delta)
-        : Math.min(255, current + delta);
+        : Math.max(current, delta);
     }
   }
 }
@@ -66,9 +73,10 @@ export async function floatImageToJpegBlob(image: FloatImage, quality = 0.85): P
   if (!ctx) throw new Error('Could not create preview canvas');
   const imageData = ctx.createImageData(image.width, image.height);
   for (let i = 0, p = 0; i < image.width * image.height; i++, p += 4) {
-    imageData.data[p] = Math.round(Math.min(1, Math.max(0, image.data[p] ?? 0)) * 255);
-    imageData.data[p + 1] = Math.round(Math.min(1, Math.max(0, image.data[p + 1] ?? 0)) * 255);
-    imageData.data[p + 2] = Math.round(Math.min(1, Math.max(0, image.data[p + 2] ?? 0)) * 255);
+    const [r, g, b] = linearRgbToDisplayBytes(image.data[p] ?? 0, image.data[p + 1] ?? 0, image.data[p + 2] ?? 0);
+    imageData.data[p] = r;
+    imageData.data[p + 1] = g;
+    imageData.data[p + 2] = b;
     imageData.data[p + 3] = 255;
   }
   ctx.putImageData(imageData, 0, 0);

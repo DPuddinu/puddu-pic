@@ -4,7 +4,7 @@ export interface FloatImage {
   readonly data: Float32Array;
 }
 
-const FLOAT_CACHE_MAGIC = 0x31504650; // 'PPF1' little-endian
+const FLOAT_CACHE_MAGIC = 0x32504650; // 'PPF2' little-endian — scene-linear RAW cache
 
 export function encodeFloatImageCache(image: FloatImage): ArrayBuffer {
   const header = new ArrayBuffer(16);
@@ -141,6 +141,60 @@ export async function decodeRasterBlobToFloat(blob: Blob): Promise<FloatImage> {
   }
 }
 
+function normalizeSceneLinearExposure(image: FloatImage): FloatImage {
+  const data = image.data;
+  const pixelCount = image.width * image.height;
+  const sampleStep = Math.max(1, Math.floor(pixelCount / 250_000));
+  const lumas: number[] = [];
+
+  for (let i = 0; i < pixelCount; i += sampleStep) {
+    const p = i * 4;
+    const y = 0.2126 * (data[p] ?? 0) + 0.7152 * (data[p + 1] ?? 0) + 0.0722 * (data[p + 2] ?? 0);
+    if (y > 1e-5) lumas.push(y);
+  }
+
+  if (lumas.length < 16) return image;
+  lumas.sort((a, b) => a - b);
+
+  const at = (t: number) => lumas[Math.min(lumas.length - 1, Math.max(0, Math.floor(t * (lumas.length - 1))))]!;
+  const p90 = at(0.9);
+  const p995 = at(0.995);
+
+  let fullLogSum = 0;
+  let bodyLogSum = 0;
+  let fullSamples = 0;
+  let bodySamples = 0;
+  for (const y of lumas) {
+    const logY = Math.log(y);
+    fullLogSum += logY;
+    fullSamples += 1;
+    if (y <= p90) {
+      bodyLogSum += logY;
+      bodySamples += 1;
+    }
+  }
+  if (fullSamples === 0) return image;
+
+  const fullLogAverage = Math.exp(fullLogSum / fullSamples);
+  const bodyLogAverage = Math.exp(bodyLogSum / Math.max(1, bodySamples));
+  const blendedLogAverage = Math.exp(0.6 * Math.log(fullLogAverage) + 0.4 * Math.log(bodyLogAverage));
+  let scale = 0.16 / Math.max(blendedLogAverage, 1e-6);
+  scale = Math.min(10, Math.max(0.4, scale));
+
+  if (p995 * scale > 4) {
+    scale *= 4 / (p995 * scale);
+  }
+
+  if (Math.abs(scale - 1) < 0.02) return image;
+
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = (data[i] ?? 0) * scale;
+    data[i + 1] = (data[i + 1] ?? 0) * scale;
+    data[i + 2] = (data[i + 2] ?? 0) * scale;
+  }
+  return image;
+}
+
 export async function decodeRawBytesToFloat(bytes: ArrayBuffer): Promise<FloatImage> {
   const LibRaw = (await import('libraw-wasm')).default;
   const raw = new LibRaw();
@@ -149,20 +203,24 @@ export async function decodeRawBytesToFloat(bytes: ArrayBuffer): Promise<FloatIm
       outputBps: 16,
       outputColor: 1,
       useCameraWb: true,
+      useCameraMatrix: 3,
       noAutoBright: true,
       userQual: 3,
-      highlight: 1,
+      highlight: 2,
       gamm: [1, 1],
+      bright: 1,
     });
     const image = await raw.imageData();
     if (!image) throw new Error('Failed to demosaic RAW file');
+    let floatImage: FloatImage;
     if (image.bits === 16 && image.data instanceof Uint16Array) {
-      return uint16RgbToFloat(image.data, image.width, image.height, image.colors);
+      floatImage = uint16RgbToFloat(image.data, image.width, image.height, image.colors);
+    } else if (image.data instanceof Uint8Array) {
+      floatImage = uint8RgbToFloat(image.data, image.width, image.height, image.colors);
+    } else {
+      throw new Error('Unexpected RAW pixel format');
     }
-    if (image.data instanceof Uint8Array) {
-      return uint8RgbToFloat(image.data, image.width, image.height, image.colors);
-    }
-    throw new Error('Unexpected RAW pixel format');
+    return normalizeSceneLinearExposure(floatImage);
   } finally {
     raw.dispose();
   }

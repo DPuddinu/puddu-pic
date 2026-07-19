@@ -55,6 +55,7 @@ export class PhotoEditorRenderer {
   private sourceTexture: WebGLTexture | null = null;
   private sourceWidth = 0;
   private sourceHeight = 0;
+  private sourceIsLinear = false;
   private curvesLutTexture: WebGLTexture | null = null;
   private readonly maskTextures = new Map<string, WebGLTexture>();
 
@@ -80,8 +81,8 @@ export class PhotoEditorRenderer {
     this.gl = gl;
 
     this.geometryProgram = createProgram(gl, GEOMETRY_ADJUST_FRAGMENT_SOURCE);
-    if (!this.geometryProgram.hasUniform('uContrast')) {
-      throw new Error('Photo editor shader is missing contrast support. Hard-refresh the page.');
+    if (!this.geometryProgram.hasUniform('uContrast') || !this.geometryProgram.hasUniform('uSourceLinear')) {
+      throw new Error('Photo editor shader is outdated. Hard-refresh the page.');
     }
     this.blurProgram = createProgram(gl, BLUR_FRAGMENT_SOURCE);
     this.unsharpProgram = createProgram(gl, UNSHARP_FRAGMENT_SOURCE);
@@ -119,6 +120,7 @@ export class PhotoEditorRenderer {
     this.sourceTexture = createSourceTexture(this.gl, source);
     this.sourceWidth = width;
     this.sourceHeight = height;
+    this.sourceIsLinear = false;
   }
 
   loadFloatImage(data: Float32Array, width: number, height: number) {
@@ -126,6 +128,7 @@ export class PhotoEditorRenderer {
     this.sourceTexture = createFloatSourceTexture(this.gl, data, width, height);
     this.sourceWidth = width;
     this.sourceHeight = height;
+    this.sourceIsLinear = true;
   }
 
   getMaxSafeDimension(): number {
@@ -213,6 +216,7 @@ export class PhotoEditorRenderer {
       uStraightenCos: Math.cos(straightenRad),
       uRotatedSize: [rotatedWidth, rotatedHeight],
       uCanonicalSize: [canonical.width, canonical.height],
+      uSourceLinear: this.sourceIsLinear ? 1 : 0,
       uExposure: settings.adjustments.exposure ?? 0,
       uContrast: settings.adjustments.contrast ?? 0,
       uHighlights: settings.adjustments.highlights ?? 0,

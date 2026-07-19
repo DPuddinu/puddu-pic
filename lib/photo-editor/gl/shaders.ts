@@ -22,6 +22,7 @@ uniform float uStraightenCos;
 uniform vec2 uRotatedSize;
 uniform vec2 uCanonicalSize;
 
+uniform float uSourceLinear;
 uniform float uExposure;
 uniform float uContrast;
 uniform float uHighlights;
@@ -60,6 +61,67 @@ uniform vec4 uHslLumB;
 uniform sampler2D uCurvesLut;
 
 const vec3 LUMA_WEIGHTS = vec3(0.2126, 0.7152, 0.0722);
+const float MIDDLE_GRAY = 0.18;
+
+float srgbToLinearChannel(float c) {
+  return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+
+vec3 srgbToLinear(vec3 c) {
+  return vec3(srgbToLinearChannel(c.r), srgbToLinearChannel(c.g), srgbToLinearChannel(c.b));
+}
+
+float linearToSrgbChannel(float c) {
+  float v = max(c, 0.0);
+  return v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1.0 / 2.4) - 0.055;
+}
+
+vec3 filmicTonemap(vec3 x) {
+  vec3 v = max(x, vec3(0.0));
+  vec3 compressed = v / (1.0 + v * 0.3);
+  vec3 toeLifted = pow(compressed, vec3(0.9));
+  vec3 display = vec3(
+    linearToSrgbChannel(toeLifted.r),
+    linearToSrgbChannel(toeLifted.g),
+    linearToSrgbChannel(toeLifted.b)
+  );
+  display = (display - 0.5) * 1.28 + 0.5;
+  const float blackPoint = 0.03;
+  display = (display - blackPoint) / (1.0 - blackPoint);
+  return clamp(display, 0.0, 1.0);
+}
+
+vec3 scaleLumaPreserveChroma(vec3 color, float newLuma) {
+  float luma = max(dot(color, LUMA_WEIGHTS), 1e-6);
+  return color * (max(newLuma, 0.0) / luma);
+}
+
+vec3 applyToneRegionControls(vec3 color) {
+  float luma = max(dot(color, LUMA_WEIGHTS), 0.0);
+  float shadowsAmt = uShadows / 100.0;
+  float highlightsAmt = uHighlights / 100.0;
+  float whitesAmt = uWhites / 100.0;
+  float blacksAmt = uBlacks / 100.0;
+
+  float shadowMask = 1.0 - smoothstep(0.0, MIDDLE_GRAY * 1.35, luma);
+  shadowMask *= shadowMask;
+  float highlightMask = smoothstep(MIDDLE_GRAY * 0.9, MIDDLE_GRAY * 3.8, luma);
+  float blacksMask = 1.0 - smoothstep(0.0, MIDDLE_GRAY * 0.55, luma);
+  float whitesMask = smoothstep(MIDDLE_GRAY * 3.2, MIDDLE_GRAY * 14.0, luma);
+
+  float shadowGain = pow(2.0, shadowsAmt * shadowMask * 1.35);
+  float highlightGain = pow(2.0, highlightsAmt * highlightMask * 1.05);
+  float whitesGain = pow(2.0, whitesAmt * whitesMask * 0.75);
+  float newLuma = luma * shadowGain * highlightGain * whitesGain;
+
+  if (blacksAmt >= 0.0) {
+    newLuma += blacksAmt * blacksMask * MIDDLE_GRAY * 0.35 * (1.0 - smoothstep(0.0, MIDDLE_GRAY * 0.35, luma));
+  } else {
+    newLuma *= 1.0 + blacksAmt * blacksMask * 0.9;
+  }
+
+  return scaleLumaPreserveChroma(max(color, 0.0), max(newLuma, 0.0));
+}
 
 vec3 rgbToHsl(vec3 c) {
   float maxC = max(c.r, max(c.g, c.b));
@@ -237,20 +299,20 @@ vec3 applyDehaze(vec3 color) {
 
   if (amount > 0.0) {
     float strength = amount * 0.9;
-    float t = max(1.0 - strength * dark, 0.12);
+    float t = max(1.0 - strength * min(dark, 1.0), 0.12);
     color = (color - atmospheric * (1.0 - t)) / t;
-    float luma = dot(color, LUMA_WEIGHTS);
+    float luma = max(dot(color, LUMA_WEIGHTS), 0.0);
     color = mix(vec3(luma), color, 1.0 + amount * 0.28);
     color -= amount * 0.02;
   } else {
     float strength = -amount;
-    float t = 1.0 - strength * (0.3 + 0.45 * (1.0 - dark));
+    float t = 1.0 - strength * (0.3 + 0.45 * (1.0 - min(dark, 1.0)));
     color = color * t + atmospheric * (1.0 - t);
-    float luma = dot(color, LUMA_WEIGHTS);
+    float luma = max(dot(color, LUMA_WEIGHTS), 0.0);
     color = mix(vec3(luma), color, 1.0 - strength * 0.22);
   }
 
-  return clamp(color, 0.0, 1.0);
+  return max(color, 0.0);
 }
 
 void main() {
@@ -283,6 +345,9 @@ void main() {
   }
 
   vec4 color = texture(uSource, vec2(su, 1.0 - sv));
+  if (uSourceLinear < 0.5) {
+    color.rgb = srgbToLinear(color.rgb);
+  }
 
   float temperature = uTemperature / 100.0;
   float miredShift = temperature * 0.35;
@@ -294,35 +359,27 @@ void main() {
 
   color.rgb *= pow(2.0, uExposure);
   color.rgb = max(color.rgb, 0.0);
+  color.rgb = applyToneRegionControls(color.rgb);
 
-  float luma = dot(color.rgb, LUMA_WEIGHTS);
-  float shadowMask = pow(clamp(1.0 - luma, 0.0, 1.0), 2.0);
-  float highlightMask = pow(clamp(luma, 0.0, 1.0), 2.0);
-  float whiteMask = smoothstep(0.5, 1.0, luma);
-  float blackMask = 1.0 - smoothstep(0.0, 0.5, luma);
-
-  color.rgb += shadowMask * (uShadows / 100.0) * 0.6;
-  color.rgb += highlightMask * (uHighlights / 100.0) * 0.6;
-  color.rgb += whiteMask * (uWhites / 100.0) * 0.35;
-  color.rgb += blackMask * (uBlacks / 100.0) * 0.35;
-  color.rgb = clamp(color.rgb, 0.0, 1.0);
-
-  float contrastFactor = 1.0 + uContrast * 0.01;
-  color.rgb = clamp((color.rgb - 0.5) * contrastFactor + 0.5, 0.0, 1.0);
-
-  float lumaAfterTone = dot(color.rgb, LUMA_WEIGHTS);
+  float lumaAfterTone = max(dot(color.rgb, LUMA_WEIGHTS), 0.0);
   color.rgb = mix(vec3(lumaAfterTone), color.rgb, 1.0 + uSaturation / 100.0);
-  color.rgb = clamp(color.rgb, 0.0, 1.0);
+  color.rgb = max(color.rgb, 0.0);
 
   float maxChannel = max(color.r, max(color.g, color.b));
   float minChannel = min(color.r, min(color.g, color.b));
-  float currentSaturation = maxChannel - minChannel;
-  float lumaForVibrance = dot(color.rgb, LUMA_WEIGHTS);
+  float currentSaturation = maxChannel > 1e-5 ? (maxChannel - minChannel) / maxChannel : 0.0;
+  float lumaForVibrance = max(dot(color.rgb, LUMA_WEIGHTS), 0.0);
   float vibranceAmount = (uVibrance / 100.0) * (1.0 - currentSaturation);
   color.rgb = mix(vec3(lumaForVibrance), color.rgb, 1.0 + vibranceAmount);
-  color.rgb = clamp(color.rgb, 0.0, 1.0);
+  color.rgb = max(color.rgb, 0.0);
 
   color.rgb = applyDehaze(color.rgb);
+  color.rgb = max(color.rgb, 0.0);
+
+  color.rgb = filmicTonemap(color.rgb);
+
+  float contrastFactor = 1.0 + uContrast * 0.0045;
+  color.rgb = max((color.rgb - 0.5) * contrastFactor + 0.5, 0.0);
 
   color.rgb = applyCurves(color.rgb);
   color.rgb = applySelectiveHsl(color.rgb);
