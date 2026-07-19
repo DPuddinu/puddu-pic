@@ -410,6 +410,7 @@ export class PhotoEditorRenderer {
           uMask: { texture: maskTex, unit: 1 },
           uOverlayColor: [color[0], color[1], color[2]],
           uOverlayOpacity: overlay.opacity ?? DEFAULT_MASK_OVERLAY_OPACITY,
+          uAmount: overlayMask.amount,
           uInvert: overlayMask.invert ? 1 : 0,
         });
         this.maskOverlayProgram.use();

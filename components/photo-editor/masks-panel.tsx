@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
-import type { BrushToolState } from '@/hooks/use-photo-editor';
+import type { BrushToolState, MaskToolKind } from '@/hooks/use-photo-editor';
 import type {
   AdjustmentKey,
   ColorGradingGlobalKey,
@@ -35,7 +35,6 @@ interface MasksPanelProps {
   readonly onSetInvert: (id: string, invert: boolean) => void;
   readonly onSetAmount: (id: string, amount: number, opts?: { commit?: boolean }) => void;
   readonly onBrushChange: (patch: Partial<BrushToolState>) => void;
-  readonly onResetOrigin: () => void;
   readonly onSetAdjustment: (key: AdjustmentKey, value: number, opts?: { commit?: boolean }) => void;
   readonly onSetColorWheel: (region: ColorWheelRegion, hue: number, saturation: number, opts?: { commit?: boolean }) => void;
   readonly onSetColorWheelLuminance: (region: ColorWheelRegion, value: number, opts?: { commit?: boolean }) => void;
@@ -44,6 +43,12 @@ interface MasksPanelProps {
   readonly onSetCurvePoints: (channel: CurveChannel, points: readonly CurvePoint[], opts?: { commit?: boolean }) => void;
   readonly onSetOrtonAmount: (value: number, opts?: { commit?: boolean }) => void;
 }
+
+const TOOLS: { readonly id: MaskToolKind; readonly label: string }[] = [
+  { id: 'brush', label: 'Brush' },
+  { id: 'linear', label: 'Linear' },
+  { id: 'radial', label: 'Radial' },
+];
 
 export function MasksPanel({
   masks,
@@ -57,7 +62,6 @@ export function MasksPanel({
   onSetInvert,
   onSetAmount,
   onBrushChange,
-  onResetOrigin,
   onSetAdjustment,
   onSetColorWheel,
   onSetColorWheelLuminance,
@@ -102,7 +106,7 @@ export function MasksPanel({
           </Button>
         </div>
         {masks.length === 0 ? (
-          <p className='text-xs text-muted-foreground'>Add a mask, then paint with the brush on the image.</p>
+          <p className='text-xs text-muted-foreground'>Add a mask, then paint or place a gradient on the image.</p>
         ) : (
           <ul className='space-y-1'>
             {masks.map((mask) => (
@@ -170,52 +174,72 @@ export function MasksPanel({
       {active && (
         <>
           <div className='space-y-3'>
-            <p className='text-xs font-semibold text-foreground'>Brush</p>
-            <SliderRow
-              label='Size'
-              value={brush.size}
-              min={1}
-              max={100}
-              onChange={(v) => onBrushChange({ size: v })}
-              onCommit={(v) => onBrushChange({ size: v })}
-            />
+            <p className='text-xs font-semibold text-foreground'>Tool</p>
+            <div className='flex gap-1 rounded-md bg-muted p-1'>
+              {TOOLS.map((tool) => (
+                <button
+                  key={tool.id}
+                  type='button'
+                  onClick={() => onBrushChange({ tool: tool.id, erase: tool.id === 'brush' ? brush.erase : false })}
+                  className={cn(
+                    'flex-1 rounded-sm py-1 text-[10px] font-semibold transition-colors',
+                    brush.tool === tool.id ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  {tool.label}
+                </button>
+              ))}
+            </div>
+
+            {brush.tool === 'brush' && (
+              <>
+                <SliderRow
+                  label='Size'
+                  value={brush.size}
+                  min={1}
+                  max={100}
+                  onChange={(v) => onBrushChange({ size: v })}
+                  onCommit={(v) => onBrushChange({ size: v })}
+                />
+                <SliderRow
+                  label='Flow'
+                  value={brush.flow}
+                  min={1}
+                  max={100}
+                  onChange={(v) => onBrushChange({ flow: v })}
+                  onCommit={(v) => onBrushChange({ flow: v })}
+                />
+              </>
+            )}
+
             <SliderRow
               label='Feather'
               value={brush.feather}
               min={0}
-              max={100}
+              max={brush.tool === 'linear' ? Math.max(100, Math.ceil(brush.feather)) : 100}
               onChange={(v) => onBrushChange({ feather: v })}
               onCommit={(v) => onBrushChange({ feather: v })}
             />
-            <SliderRow
-              label='Flow'
-              value={brush.flow}
-              min={1}
-              max={100}
-              onChange={(v) => onBrushChange({ flow: v })}
-              onCommit={(v) => onBrushChange({ flow: v })}
-            />
-            <div className='flex flex-wrap gap-2'>
+
+            {brush.tool === 'brush' && (
               <Button
                 type='button'
                 size='sm'
                 variant={brush.erase ? 'default' : 'secondary'}
-                onClick={() => onBrushChange({ erase: !brush.erase, moveOrigin: false })}
+                onClick={() => onBrushChange({ erase: !brush.erase })}
               >
                 {brush.erase ? 'Erase' : 'Paint'}
               </Button>
-              <Button
-                type='button'
-                size='sm'
-                variant={brush.moveOrigin ? 'default' : 'secondary'}
-                onClick={() => onBrushChange({ moveOrigin: !brush.moveOrigin })}
-              >
-                Move origin
-              </Button>
-              <Button type='button' size='sm' variant='secondary' onClick={onResetOrigin}>
-                Reset origin
-              </Button>
-            </div>
+            )}
+
+            {brush.tool === 'linear' && (
+              <p className='text-[10px] text-muted-foreground'>
+                Click and drag to set the line angle. Full strength at the solid line, fading toward the dotted line, then holding that strength past it.
+              </p>
+            )}
+            {brush.tool === 'radial' && (
+              <p className='text-[10px] text-muted-foreground'>Drag from center to the outer edge. Feather softens the rim.</p>
+            )}
           </div>
 
           <div className='h-px bg-border' />
@@ -223,10 +247,11 @@ export function MasksPanel({
           <div className='space-y-3'>
             <p className='text-xs font-semibold text-foreground'>Mask</p>
             <SliderRow
-              label='Amount'
+              label='Opacity'
               value={active.amount}
               min={0}
               max={100}
+              defaultValue={100}
               onChange={(v) => onSetAmount(active.id, v)}
               onCommit={(v) => onSetAmount(active.id, v, { commit: true })}
             />

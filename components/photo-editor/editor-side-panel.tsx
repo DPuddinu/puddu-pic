@@ -55,7 +55,6 @@ interface EditorSidePanelProps {
   readonly setMaskInvert: (id: string, invert: boolean) => void;
   readonly setMaskAmount: (id: string, amount: number, opts?: { commit?: boolean }) => void;
   readonly setBrush: (patch: Partial<BrushToolState>) => void;
-  readonly resetPaintOrigin: () => void;
   readonly setMaskAdjustment: (key: AdjustmentKey, value: number, opts?: { commit?: boolean }) => void;
   readonly setMaskColorWheel: (region: ColorWheelRegion, hue: number, saturation: number, opts?: { commit?: boolean }) => void;
   readonly setMaskColorWheelLuminance: (region: ColorWheelRegion, value: number, opts?: { commit?: boolean }) => void;
@@ -95,7 +94,6 @@ export function EditorSidePanel({
   setMaskInvert,
   setMaskAmount,
   setBrush,
-  resetPaintOrigin,
   setMaskAdjustment,
   setMaskColorWheel,
   setMaskColorWheelLuminance,
@@ -196,7 +194,6 @@ export function EditorSidePanel({
           onSetInvert={setMaskInvert}
           onSetAmount={setMaskAmount}
           onBrushChange={setBrush}
-          onResetOrigin={resetPaintOrigin}
           onSetAdjustment={setMaskAdjustment}
           onSetColorWheel={setMaskColorWheel}
           onSetColorWheelLuminance={setMaskColorWheelLuminance}

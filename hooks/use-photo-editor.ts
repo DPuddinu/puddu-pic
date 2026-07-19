@@ -41,6 +41,7 @@ import {
 } from '@/lib/photo-editor/float-image';
 import { isRawFilename } from '@/lib/photo-editor/raw-formats';
 import { floatImageToJpegBlob, maskDimensionsForSource, paintBrushStamp } from '@/lib/photo-editor/mask-brush';
+import { fillLinearMask, fillRadialMask } from '@/lib/photo-editor/mask-shapes';
 import { clearEditorDraft, loadEditorDraft, saveEditorDraft } from '@/lib/photo-editor/draft-storage';
 import { getR2UploadUrlAction } from '@/actions/r2';
 import { sendPhotoAction } from '@/actions/photos';
@@ -83,12 +84,14 @@ function previewMaxLongEdge(
 
 export type EditorMode = 'adjust' | 'effects' | 'presets' | 'masks';
 
+export type MaskToolKind = 'brush' | 'linear' | 'radial';
+
 export interface BrushToolState {
+  readonly tool: MaskToolKind;
   readonly size: number;
   readonly feather: number;
   readonly flow: number;
   readonly erase: boolean;
-  readonly moveOrigin: boolean;
 }
 
 export type PhotoEditorSource =
@@ -135,15 +138,66 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     if (next === 'masks') setMaskOverlayVisible(true);
   }
   const [brush, setBrushState] = useState<BrushToolState>({
+    tool: 'brush',
     size: 40,
     feather: 50,
     flow: 70,
     erase: false,
-    moveOrigin: false,
   });
+  const brushRef = useRef(brush);
+  brushRef.current = brush;
+
+  function rebakeLastShape(feather: number) {
+    const shape = lastShapeRef.current;
+    if (!shape || shape.maskId !== activeMaskId) return;
+    setHistory((current) => {
+      const mask = current.present.masks.find((item) => item.id === shape.maskId);
+      if (!mask) return current;
+      const alpha = new Uint8Array(mask.width * mask.height);
+      if (shape.kind === 'linear') {
+        fillLinearMask(
+          alpha,
+          mask.width,
+          mask.height,
+          shape.originX,
+          shape.originY,
+          shape.dirX,
+          shape.dirY,
+          feather
+        );
+      } else {
+        fillRadialMask(alpha, mask.width, mask.height, shape.cx, shape.cy, shape.radius, feather);
+      }
+      if (strokeMaskIdRef.current === shape.maskId) {
+        strokeAlphaRef.current = alpha;
+      }
+      return {
+        ...current,
+        present: clampSettings({
+          ...current.present,
+          masks: current.present.masks.map((item) =>
+            item.id === shape.maskId ? { ...item, alphaBase64: uint8ToBase64(alpha) } : item
+          ),
+        }),
+      };
+    });
+  }
+
+  function beginMaskFeatherAdjust() {
+    const mask = settings.masks.find((item) => item.id === activeMaskId);
+    if (!mask || brush.tool !== 'linear') return;
+    setMaskOverlayVisible(true);
+    strokeMaskIdRef.current = mask.id;
+    strokeStartRef.current = settings;
+    strokeAlphaRef.current = base64ToUint8(mask.alphaBase64);
+  }
 
   function setBrush(patch: Partial<BrushToolState>) {
+    const nextTool = patch.tool ?? brush.tool;
     setBrushState((current) => ({ ...current, ...patch }));
+    if (patch.feather !== undefined && (nextTool === 'linear' || nextTool === 'radial')) {
+      rebakeLastShape(patch.feather);
+    }
   }
   const [paintOriginUv, setPaintOriginUv] = useState<{ x: number; y: number } | null>(null);
   const [tipUv, setTipUv] = useState<{ x: number; y: number } | null>(null);
@@ -156,6 +210,12 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   const strokeAlphaRef = useRef<Uint8Array | null>(null);
   const strokeMaskIdRef = useRef<string | null>(null);
   const strokeStartRef = useRef<PhotoEditSettings | null>(null);
+  const shapeStartUvRef = useRef<{ x: number; y: number } | null>(null);
+  const lastShapeRef = useRef<
+    | { kind: 'linear'; maskId: string; originX: number; originY: number; dirX: number; dirY: number }
+    | { kind: 'radial'; maskId: string; cx: number; cy: number; radius: number }
+    | null
+  >(null);
 
   const settings = history.present;
   const activeMask = settings.masks.find((mask) => mask.id === activeMaskId) ?? null;
@@ -364,7 +424,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
         });
 
     const overlay =
-      !beforeAfter && mode === 'masks' && maskOverlayVisible && activeMaskId
+      !beforeAfter && mode === 'masks' && activeMaskId && maskOverlayVisible
         ? { maskId: activeMaskId }
         : null;
 
@@ -387,7 +447,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     });
 
     return () => cancelAnimationFrame(renderFrameRef.current);
-  }, [settings, beforeAfter, loadState, mode, maskOverlayVisible, activeMaskId, previewLayoutTick]);
+  }, [settings, beforeAfter, loadState, mode, activeMaskId, maskOverlayVisible, previewLayoutTick]);
 
   function commit(next: PhotoEditSettings) {
     setHistory((current) => pushHistory(current, clampSettings(next)));
@@ -638,20 +698,65 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   }
 
   function setMaskAmount(maskId: string, amount: number, options?: { commit?: boolean }) {
-    const next = {
-      ...settings,
-      masks: settings.masks.map((mask) =>
-        mask.id === maskId ? { ...mask, amount: Math.min(100, Math.max(0, amount)) } : mask
-      ),
-    };
-    if (options?.commit) commit(next);
-    else updateDraft(next);
+    setMaskOverlayVisible(false);
+    setHistory((current) => {
+      const next = clampSettings({
+        ...current.present,
+        masks: current.present.masks.map((mask) =>
+          mask.id === maskId ? { ...mask, amount: Math.min(100, Math.max(0, amount)) } : mask
+        ),
+      });
+      if (options?.commit) return pushHistory(current, next);
+      return { ...current, present: next };
+    });
   }
 
-  function applyBrushAt(uvX: number, uvY: number, _commitStroke: boolean) {
+  function applyShapeAt(uvX: number, uvY: number) {
+    const maskId = strokeMaskIdRef.current;
+    const startUv = shapeStartUvRef.current;
+    if (!maskId || !startUv) return;
+    const tool = brushRef.current.tool;
+    const feather = brushRef.current.feather;
+
+    setHistory((current) => {
+      const mask = current.present.masks.find((item) => item.id === maskId);
+      if (!mask) return current;
+
+      const alpha = new Uint8Array(mask.width * mask.height);
+      const x0 = startUv.x * mask.width;
+      const y0 = startUv.y * mask.height;
+      const x1 = uvX * mask.width;
+      const y1 = uvY * mask.height;
+
+      if (tool === 'linear') {
+        const dirX = x1 - x0;
+        const dirY = y1 - y0;
+        fillLinearMask(alpha, mask.width, mask.height, x0, y0, dirX, dirY, feather);
+        lastShapeRef.current = { kind: 'linear', maskId, originX: x0, originY: y0, dirX, dirY };
+      } else if (tool === 'radial') {
+        const radius = Math.hypot(x1 - x0, y1 - y0);
+        fillRadialMask(alpha, mask.width, mask.height, x0, y0, radius, feather);
+        lastShapeRef.current = { kind: 'radial', maskId, cx: x0, cy: y0, radius };
+      } else {
+        return current;
+      }
+
+      strokeAlphaRef.current = alpha;
+      const next = clampSettings({
+        ...current.present,
+        masks: current.present.masks.map((item) =>
+          item.id === maskId ? { ...item, alphaBase64: uint8ToBase64(alpha) } : item
+        ),
+      });
+      return { ...current, present: next };
+    });
+  }
+
+  function applyBrushAt(uvX: number, uvY: number) {
     const maskId = strokeMaskIdRef.current ?? activeMaskId;
     const alpha = strokeAlphaRef.current;
     if (!maskId || !alpha) return;
+    const brushState = brushRef.current;
 
     setHistory((current) => {
       const mask = current.present.masks.find((item) => item.id === maskId);
@@ -659,12 +764,12 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
       const cx = uvX * mask.width;
       const cy = uvY * mask.height;
-      const radius = (brush.size / 100) * Math.min(mask.width, mask.height) * 0.25;
+      const radius = (brushState.size / 100) * Math.min(mask.width, mask.height) * 0.25;
       paintBrushStamp(alpha, mask.width, mask.height, cx, cy, {
         size: radius * 2,
-        feather: brush.feather,
-        flow: brush.flow,
-        erase: brush.erase,
+        feather: brushState.feather,
+        flow: brushState.flow,
+        erase: brushState.erase,
       });
 
       const next = clampSettings({
@@ -677,38 +782,64 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     });
   }
 
-  function beginBrushStroke(uvX: number, uvY: number) {
+  function beginMaskStroke(uvX: number, uvY: number) {
     const mask = settings.masks.find((item) => item.id === activeMaskId);
     if (!mask) return;
     setMaskOverlayVisible(true);
-    const alpha = base64ToUint8(mask.alphaBase64);
-    strokeAlphaRef.current = alpha;
     strokeMaskIdRef.current = mask.id;
     strokeStartRef.current = settings;
-    applyBrushAt(uvX, uvY, false);
+    shapeStartUvRef.current = { x: uvX, y: uvY };
+
+    if (brushRef.current.tool === 'brush') {
+      lastShapeRef.current = null;
+      const alpha = base64ToUint8(mask.alphaBase64);
+      strokeAlphaRef.current = alpha;
+      applyBrushAt(uvX, uvY);
+      return;
+    }
+
+    strokeAlphaRef.current = new Uint8Array(mask.width * mask.height);
+    applyShapeAt(uvX, uvY);
   }
 
-  function endBrushStroke() {
+  function beginMaskShapeMove(originX: number, originY: number, tipX: number, tipY: number) {
+    const mask = settings.masks.find((item) => item.id === activeMaskId);
+    if (!mask || (brushRef.current.tool !== 'linear' && brushRef.current.tool !== 'radial')) return;
+    setMaskOverlayVisible(true);
+    strokeMaskIdRef.current = mask.id;
+    strokeStartRef.current = settings;
+    shapeStartUvRef.current = { x: originX, y: originY };
+    strokeAlphaRef.current = new Uint8Array(mask.width * mask.height);
+    applyShapeAt(tipX, tipY);
+  }
+
+  function continueMaskStroke(uvX: number, uvY: number) {
+    if (brushRef.current.tool === 'brush') {
+      applyBrushAt(uvX, uvY);
+      return;
+    }
+    applyShapeAt(uvX, uvY);
+  }
+
+  function continueMaskShapeMove(originX: number, originY: number, tipX: number, tipY: number) {
+    if (brushRef.current.tool !== 'linear' && brushRef.current.tool !== 'radial') return;
+    shapeStartUvRef.current = { x: originX, y: originY };
+    applyShapeAt(tipX, tipY);
+  }
+
+  function endMaskStroke() {
     const maskId = strokeMaskIdRef.current;
-    const alpha = strokeAlphaRef.current;
     const start = strokeStartRef.current;
-    if (!maskId || !alpha || !start) return;
+    if (!maskId || !start) return;
     strokeAlphaRef.current = null;
     strokeMaskIdRef.current = null;
     strokeStartRef.current = null;
-    setHistory((current) => {
-      const next = clampSettings({
-        ...current.present,
-        masks: current.present.masks.map((item) =>
-          item.id === maskId ? { ...item, alphaBase64: uint8ToBase64(alpha) } : item
-        ),
-      });
-      return {
-        past: [...current.past, start],
-        present: next,
-        future: [],
-      };
-    });
+    shapeStartUvRef.current = null;
+    setHistory((current) => ({
+      past: [...current.past, start],
+      present: current.present,
+      future: [],
+    }));
   }
 
   function applyBuiltInPreset(presetId: string) {
@@ -874,9 +1005,12 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     setMaskHsl,
     setMaskCurvePoints,
     setMaskOrtonAmount,
-    beginBrushStroke,
-    applyBrushAt,
-    endBrushStroke,
+    beginMaskStroke,
+    beginMaskShapeMove,
+    beginMaskFeatherAdjust,
+    continueMaskStroke,
+    continueMaskShapeMove,
+    endMaskStroke,
     builtInPresets: BUILT_IN_PRESETS,
     customPresets,
     applyBuiltInPreset,

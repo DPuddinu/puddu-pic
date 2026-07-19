@@ -60,9 +60,12 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
     setMaskHsl,
     setMaskCurvePoints,
     setMaskOrtonAmount,
-    beginBrushStroke,
-    applyBrushAt,
-    endBrushStroke,
+    beginMaskStroke,
+    beginMaskShapeMove,
+    beginMaskFeatherAdjust,
+    continueMaskStroke,
+    continueMaskShapeMove,
+    endMaskStroke,
     builtInPresets,
     customPresets,
     applyBuiltInPreset,
@@ -152,11 +155,6 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
       setMaskInvert={setMaskInvert}
       setMaskAmount={setMaskAmount}
       setBrush={setBrush}
-      resetPaintOrigin={() => {
-        setPaintOriginUv(null);
-        setTipUv(null);
-        setBrush({ moveOrigin: false });
-      }}
       setMaskAdjustment={setMaskAdjustment}
       setMaskColorWheel={setMaskColorWheel}
       setMaskColorWheelLuminance={setMaskColorWheelLuminance}
@@ -228,9 +226,13 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
               tipUv={tipUv}
               onPaintOriginChange={setPaintOriginUv}
               onTipChange={setTipUv}
-              onBeginStroke={beginBrushStroke}
-              onStroke={(uvX, uvY) => applyBrushAt(uvX, uvY, false)}
-              onEndStroke={endBrushStroke}
+              onBeginStroke={beginMaskStroke}
+              onStroke={continueMaskStroke}
+              onBeginShapeMove={beginMaskShapeMove}
+              onShapeMove={continueMaskShapeMove}
+              onBeginFeatherAdjust={beginMaskFeatherAdjust}
+              onFeatherChange={(feather) => setBrush({ feather })}
+              onEndStroke={endMaskStroke}
             />
           </div>
         </div>

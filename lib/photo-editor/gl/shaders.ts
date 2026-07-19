@@ -531,13 +531,14 @@ uniform sampler2D uSource;
 uniform sampler2D uMask;
 uniform vec3 uOverlayColor;
 uniform float uOverlayOpacity;
+uniform float uAmount;
 uniform int uInvert;
 
 void main() {
   vec4 src = texture(uSource, vUv);
   float mask = texture(uMask, vec2(vUv.x, 1.0 - vUv.y)).r;
   if (uInvert == 1) mask = 1.0 - mask;
-  float alpha = clamp(mask * uOverlayOpacity, 0.0, 1.0);
+  float alpha = clamp(mask * (uAmount / 100.0) * uOverlayOpacity, 0.0, 1.0);
   outColor = vec4(mix(src.rgb, uOverlayColor, alpha), src.a);
 }
 `;
