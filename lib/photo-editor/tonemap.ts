@@ -1,6 +1,6 @@
 const LUMA_WEIGHTS = [0.2126, 0.7152, 0.0722] as const;
 
-export function srgbToLinearChannel(value: number): number {
+function srgbToLinearChannel(value: number): number {
   const c = Math.min(1, Math.max(0, value));
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 }
@@ -28,7 +28,7 @@ export function filmicTonemapRgb(r: number, g: number, b: number): [number, numb
   return [filmicTonemapChannel(r), filmicTonemapChannel(g), filmicTonemapChannel(b)];
 }
 
-export function lumaLinear(r: number, g: number, b: number): number {
+function lumaLinear(r: number, g: number, b: number): number {
   return r * LUMA_WEIGHTS[0] + g * LUMA_WEIGHTS[1] + b * LUMA_WEIGHTS[2];
 }
 

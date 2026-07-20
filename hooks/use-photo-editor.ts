@@ -145,38 +145,46 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     erase: false,
   });
   const brushRef = useRef(brush);
-  brushRef.current = brush;
+  useEffect(() => {
+    brushRef.current = brush;
+  }, [brush]);
 
   function rebakeLastShape(feather: number) {
     const shape = lastShapeRef.current;
     if (!shape || shape.maskId !== activeMaskId) return;
+    const mask = settings.masks.find((item) => item.id === shape.maskId);
+    if (!mask) return;
+
+    const alpha = new Uint8Array(mask.width * mask.height);
+    if (shape.kind === 'linear') {
+      fillLinearMask(
+        alpha,
+        mask.width,
+        mask.height,
+        shape.originX,
+        shape.originY,
+        shape.dirX,
+        shape.dirY,
+        feather
+      );
+    } else {
+      fillRadialMask(alpha, mask.width, mask.height, shape.cx, shape.cy, shape.radius, feather);
+    }
+
+    if (strokeMaskIdRef.current === shape.maskId) {
+      strokeAlphaRef.current = alpha;
+    }
+
+    const alphaBase64 = uint8ToBase64(alpha);
     setHistory((current) => {
-      const mask = current.present.masks.find((item) => item.id === shape.maskId);
-      if (!mask) return current;
-      const alpha = new Uint8Array(mask.width * mask.height);
-      if (shape.kind === 'linear') {
-        fillLinearMask(
-          alpha,
-          mask.width,
-          mask.height,
-          shape.originX,
-          shape.originY,
-          shape.dirX,
-          shape.dirY,
-          feather
-        );
-      } else {
-        fillRadialMask(alpha, mask.width, mask.height, shape.cx, shape.cy, shape.radius, feather);
-      }
-      if (strokeMaskIdRef.current === shape.maskId) {
-        strokeAlphaRef.current = alpha;
-      }
+      const currentMask = current.present.masks.find((item) => item.id === shape.maskId);
+      if (!currentMask) return current;
       return {
         ...current,
         present: clampSettings({
           ...current.present,
           masks: current.present.masks.map((item) =>
-            item.id === shape.maskId ? { ...item, alphaBase64: uint8ToBase64(alpha) } : item
+            item.id === shape.maskId ? { ...item, alphaBase64 } : item
           ),
         }),
       };
@@ -189,13 +197,29 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     setMaskOverlayVisible(true);
     strokeMaskIdRef.current = mask.id;
     strokeStartRef.current = settings;
+    shapeGestureRef.current = 'transform';
     strokeAlphaRef.current = base64ToUint8(mask.alphaBase64);
   }
 
   function setBrush(patch: Partial<BrushToolState>) {
     const nextTool = patch.tool ?? brush.tool;
     setBrushState((current) => ({ ...current, ...patch }));
-    if (patch.feather !== undefined && (nextTool === 'linear' || nextTool === 'radial')) {
+    if (patch.feather !== undefined && nextTool === 'linear') {
+      const shape = lastShapeRef.current;
+      const mask = settings.masks.find((item) => item.id === activeMaskId);
+      if (shape?.kind === 'linear' && mask && shape.maskId === mask.id) {
+        const len = Math.hypot(shape.dirX, shape.dirY);
+        const nx = len > 1e-6 ? shape.dirX / len : 0;
+        const ny = len > 1e-6 ? shape.dirY / len : 1;
+        const featherPx = (Math.max(0, patch.feather) / 100) * Math.hypot(mask.width, mask.height);
+        setPaintOriginUv({ x: shape.originX / mask.width, y: shape.originY / mask.height });
+        setTipUv({
+          x: (shape.originX + nx * featherPx) / mask.width,
+          y: (shape.originY + ny * featherPx) / mask.height,
+        });
+      }
+      rebakeLastShape(patch.feather);
+    } else if (patch.feather !== undefined && nextTool === 'radial') {
       rebakeLastShape(patch.feather);
     }
   }
@@ -211,6 +235,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   const strokeMaskIdRef = useRef<string | null>(null);
   const strokeStartRef = useRef<PhotoEditSettings | null>(null);
   const shapeStartUvRef = useRef<{ x: number; y: number } | null>(null);
+  const shapeGestureRef = useRef<'create' | 'transform'>('create');
   const lastShapeRef = useRef<
     | { kind: 'linear'; maskId: string; originX: number; originY: number; dirX: number; dirY: number }
     | { kind: 'radial'; maskId: string; cx: number; cy: number; radius: number }
@@ -717,39 +742,57 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     if (!maskId || !startUv) return;
     const tool = brushRef.current.tool;
     const feather = brushRef.current.feather;
+    const gesture = shapeGestureRef.current;
+
+    const mask = settings.masks.find((item) => item.id === maskId);
+    if (!mask) return;
+
+    const alpha = new Uint8Array(mask.width * mask.height);
+    const x0 = startUv.x * mask.width;
+    const y0 = startUv.y * mask.height;
+    const x1 = uvX * mask.width;
+    const y1 = uvY * mask.height;
+
+    let syncedLinearFeather: number | null = null;
+
+    if (tool === 'linear') {
+      const dirX = x1 - x0;
+      const dirY = y1 - y0;
+      const dragLen = Math.hypot(dirX, dirY);
+      const diagonal = Math.hypot(mask.width, mask.height) || 1;
+      const featherFromDrag = (dragLen / diagonal) * 100;
+      const linearFeather = gesture === 'create' ? featherFromDrag : feather;
+      if (gesture === 'create') syncedLinearFeather = linearFeather;
+      fillLinearMask(alpha, mask.width, mask.height, x0, y0, dirX, dirY, linearFeather);
+      lastShapeRef.current = { kind: 'linear', maskId, originX: x0, originY: y0, dirX, dirY };
+    } else if (tool === 'radial') {
+      const radius = Math.hypot(x1 - x0, y1 - y0);
+      fillRadialMask(alpha, mask.width, mask.height, x0, y0, radius, feather);
+      lastShapeRef.current = { kind: 'radial', maskId, cx: x0, cy: y0, radius };
+    } else {
+      return;
+    }
+
+    strokeAlphaRef.current = alpha;
+    const alphaBase64 = uint8ToBase64(alpha);
 
     setHistory((current) => {
-      const mask = current.present.masks.find((item) => item.id === maskId);
-      if (!mask) return current;
-
-      const alpha = new Uint8Array(mask.width * mask.height);
-      const x0 = startUv.x * mask.width;
-      const y0 = startUv.y * mask.height;
-      const x1 = uvX * mask.width;
-      const y1 = uvY * mask.height;
-
-      if (tool === 'linear') {
-        const dirX = x1 - x0;
-        const dirY = y1 - y0;
-        fillLinearMask(alpha, mask.width, mask.height, x0, y0, dirX, dirY, feather);
-        lastShapeRef.current = { kind: 'linear', maskId, originX: x0, originY: y0, dirX, dirY };
-      } else if (tool === 'radial') {
-        const radius = Math.hypot(x1 - x0, y1 - y0);
-        fillRadialMask(alpha, mask.width, mask.height, x0, y0, radius, feather);
-        lastShapeRef.current = { kind: 'radial', maskId, cx: x0, cy: y0, radius };
-      } else {
-        return current;
-      }
-
-      strokeAlphaRef.current = alpha;
+      const currentMask = current.present.masks.find((item) => item.id === maskId);
+      if (!currentMask) return current;
       const next = clampSettings({
         ...current.present,
         masks: current.present.masks.map((item) =>
-          item.id === maskId ? { ...item, alphaBase64: uint8ToBase64(alpha) } : item
+          item.id === maskId ? { ...item, alphaBase64 } : item
         ),
       });
       return { ...current, present: next };
     });
+
+    if (syncedLinearFeather !== null) {
+      setBrushState((current) =>
+        current.tool === 'linear' ? { ...current, feather: syncedLinearFeather } : current
+      );
+    }
   }
 
   function applyBrushAt(uvX: number, uvY: number) {
@@ -789,6 +832,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     strokeMaskIdRef.current = mask.id;
     strokeStartRef.current = settings;
     shapeStartUvRef.current = { x: uvX, y: uvY };
+    shapeGestureRef.current = 'create';
 
     if (brushRef.current.tool === 'brush') {
       lastShapeRef.current = null;
@@ -809,6 +853,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     strokeMaskIdRef.current = mask.id;
     strokeStartRef.current = settings;
     shapeStartUvRef.current = { x: originX, y: originY };
+    shapeGestureRef.current = 'transform';
     strokeAlphaRef.current = new Uint8Array(mask.width * mask.height);
     applyShapeAt(tipX, tipY);
   }

@@ -6,6 +6,11 @@ export function linearFeatherPx(feather: number, width: number, height: number):
   return Math.max(0, feather / 100) * Math.hypot(width, height);
 }
 
+function effectiveMaskCoverage(alpha: number, invert: boolean): number {
+  const coverage = clamp01(alpha / 255);
+  return invert ? 1 - coverage : coverage;
+}
+
 export function fillLinearMask(
   alpha: Uint8Array,
   width: number,
@@ -33,17 +38,15 @@ export function fillLinearMask(
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const t = (x + 0.5 - originX) * nx + (y + 0.5 - originY) * ny;
-      const edgeCoverage = 0.4;
       let coverage = 0;
-      if (t >= 0) {
-        if (featherPx <= 1e-6) {
-          coverage = 1;
-        } else if (t >= featherPx) {
-          coverage = edgeCoverage;
-        } else {
-          const ratio = 1 - t / featherPx;
-          coverage = edgeCoverage + (1 - edgeCoverage) * ratio * ratio;
-        }
+      if (t <= 0) {
+        coverage = 1;
+      } else if (featherPx <= 1e-6) {
+        coverage = 0;
+      } else if (t >= featherPx) {
+        coverage = 0;
+      } else {
+        coverage = 1 - t / featherPx;
       }
       alpha[y * width + x] = Math.round(255 * coverage);
     }

@@ -234,7 +234,7 @@ export function MasksPanel({
 
             {brush.tool === 'linear' && (
               <p className='text-[10px] text-muted-foreground'>
-                Click and drag to set the line angle. Full strength at the solid line, fading toward the dotted line, then holding that strength past it.
+                Click and drag: full effect at the start line, zero at the end line, linear falloff between. Invert flips the selection.
               </p>
             )}
             {brush.tool === 'radial' && (
