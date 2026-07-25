@@ -12,16 +12,18 @@ const CONCURRENCY_LIMIT = 5;
 
 export { UPLOAD_ACCEPT };
 
+const PREVIEW_MAX_LONG_EDGE = 2560;
+const PREVIEW_JPEG_QUALITY = 0.9;
+
 async function makeRasterPreviewBlob(file: File): Promise<Blob | null> {
   if (isRawFilename(file.name)) return null;
   try {
     const floatImage = await decodeRasterBlobToFloat(file);
-    const maxEdge = 1200;
     const longEdge = Math.max(floatImage.width, floatImage.height, 1);
-    if (longEdge <= maxEdge) {
-      return await floatImageToJpegBlob(floatImage, 0.82);
+    if (longEdge <= PREVIEW_MAX_LONG_EDGE) {
+      return await floatImageToJpegBlob(floatImage, PREVIEW_JPEG_QUALITY);
     }
-    const scale = maxEdge / longEdge;
+    const scale = PREVIEW_MAX_LONG_EDGE / longEdge;
     const width = Math.max(1, Math.round(floatImage.width * scale));
     const height = Math.max(1, Math.round(floatImage.height * scale));
     const canvas = document.createElement("canvas");
@@ -44,7 +46,7 @@ async function makeRasterPreviewBlob(file: File): Promise<Blob | null> {
     sourceCtx.putImageData(imageData, 0, 0);
     ctx.drawImage(source, 0, 0, width, height);
     return await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.82);
+      canvas.toBlob((blob) => resolve(blob), "image/jpeg", PREVIEW_JPEG_QUALITY);
     });
   } catch {
     return null;

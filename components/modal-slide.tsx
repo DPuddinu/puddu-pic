@@ -6,7 +6,7 @@ import { useModalSlideZoom } from '@/hooks/use-modal-slide-zoom';
 import type { PhotoModalPhoto } from './photo-modal';
 
 const MODAL_IMAGE_SIZES = '100vw';
-const MODAL_IMAGE_QUALITY = 75;
+const MODAL_IMAGE_QUALITY = 90;
 
 interface ModalSlideProps {
   readonly photo: PhotoModalPhoto;

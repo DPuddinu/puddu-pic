@@ -91,7 +91,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
             alt='Client Photo'
             fill
             sizes='(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw'
-            quality={75}
+            quality={90}
             onLoad={() => setLoaded(true)}
             className={cn(
               'object-cover transition-all duration-300 group-hover:scale-105',

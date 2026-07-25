@@ -1,7 +1,43 @@
 import { cacheLife, cacheTag } from "next/cache";
 import { db } from "@/db";
 import { galleries, photos, ratings } from "@/db/schema";
-import { eq, and, gte, desc, asc, or, like, sql } from "drizzle-orm";
+import { eq, and, desc, asc, or, like, sql } from "drizzle-orm";
+
+function r2PublicUrl(key: string | null | undefined): string | null {
+  if (!key) return null;
+  const base = process.env.R2_PUBLIC_URL;
+  if (!base) return null;
+  return `${base}/${key}`;
+}
+
+function isWebDisplayableKey(key: string | null | undefined): boolean {
+  if (!key) return false;
+  return /\.(jpe?g|png|webp|avif|gif)(?:$|\?)/i.test(key);
+}
+
+/** Lightweight key for gallery-list thumbs (preview preferred). */
+function photoThumbKey(photo: {
+  previewR2Key: string | null;
+  r2Key: string | null;
+  sourceKind: string | null;
+}): string | null {
+  return photo.previewR2Key ?? (photo.sourceKind === "raw" ? null : photo.r2Key);
+}
+
+/**
+ * Best displayable key for in-gallery viewing.
+ * Raster JPEG/PNG/etc: prefer the full original so cards/modal stay sharp.
+ * RAW / HEIC / other non-web sources: only the JPEG preview is safe in next/image.
+ */
+function photoDisplayKey(photo: {
+  previewR2Key: string | null;
+  r2Key: string | null;
+  sourceKind: string | null;
+}): string | null {
+  if (photo.sourceKind === "raw") return photo.previewR2Key;
+  if (isWebDisplayableKey(photo.r2Key)) return photo.r2Key;
+  return photo.previewR2Key ?? photo.r2Key;
+}
 
 export async function listGalleriesWithPreviews() {
   const allGalleries = await db.select()
@@ -17,8 +53,7 @@ export async function listGalleriesWithPreviews() {
       let previewUrl = null;
       const firstPhoto = galleryPhotos[0];
       if (firstPhoto) {
-        const displayKey = firstPhoto.previewR2Key ?? (firstPhoto.sourceKind === 'raw' ? null : firstPhoto.r2Key);
-        previewUrl = displayKey ? `${process.env.R2_PUBLIC_URL}/${displayKey}` : null;
+        previewUrl = r2PublicUrl(photoThumbKey(firstPhoto));
       }
 
       return {
@@ -153,8 +188,7 @@ export async function getCachedPhotosPaginated(args: {
         userRating = rating?.rating ?? 0;
       }
 
-      const displayKey = photo.previewR2Key ?? (photo.sourceKind === 'raw' ? null : photo.r2Key);
-      const url = displayKey ? `${process.env.R2_PUBLIC_URL}/${displayKey}` : null;
+      const url = r2PublicUrl(photoDisplayKey(photo));
 
       return {
         ...photo,
