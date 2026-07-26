@@ -392,7 +392,7 @@ void main() {
 
   color.rgb = linearToDisplay(color.rgb);
 
-  float contrastFactor = 1.0 + uContrast * 0.0045;
+  float contrastFactor = 1.0 + uContrast * 0.0032;
   color.rgb = max((color.rgb - 0.5) * contrastFactor + 0.5, 0.0);
 
   color.rgb = applyCurves(color.rgb);

@@ -178,6 +178,8 @@ const COMPONENT_KIND_LABELS: Record<MaskComponent['kind'], string> = {
   brush: 'Brush',
   linear: 'Linear',
   radial: 'Radial',
+  colorRange: 'Color',
+  luminanceRange: 'Luminance',
   subject: 'Subject',
   background: 'Background',
   sky: 'Sky',

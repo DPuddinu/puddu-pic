@@ -13,7 +13,9 @@ import type {
   HslBand,
   HslChannel,
   LocalAdjustSettings,
+  MaskColorRange,
   MaskCombineMode,
+  MaskLuminanceRange,
   PhotoEditSettings,
 } from '@/lib/photo-editor/types';
 import type { BuiltInPreset } from '@/lib/photo-editor/presets';
@@ -63,6 +65,8 @@ interface EditorSidePanelProps {
   readonly setBrush: (patch: Partial<BrushToolState>) => void;
   readonly setCombineMode: (mode: MaskCombineMode | null) => void;
   readonly applyAiMask: (kind: AiMaskKind) => void;
+  readonly setColorRangeParams: (patch: Partial<MaskColorRange>, opts?: { commit?: boolean }) => void;
+  readonly setLuminanceRangeParams: (patch: Partial<MaskLuminanceRange>, opts?: { commit?: boolean }) => void;
   readonly aiMaskLoading: boolean;
   readonly aiMaskError: string | null;
   readonly setMaskAdjustment: (key: AdjustmentKey, value: number, opts?: { commit?: boolean }) => void;
@@ -74,12 +78,13 @@ interface EditorSidePanelProps {
   readonly setMaskOrtonAmount: (value: number, opts?: { commit?: boolean }) => void;
   readonly builtInPresets: readonly BuiltInPreset[];
   readonly customPresets: readonly CustomPreset[];
+  readonly favoritePresetIds: readonly string[];
   readonly applyBuiltInPreset: (id: string) => void;
   readonly applyCustomPreset: (preset: CustomPreset) => void;
   readonly saveCurrentAsPreset: (name: string) => Promise<unknown>;
   readonly renamePreset: (id: string, name: string) => Promise<unknown>;
   readonly overwritePreset: (id: string) => Promise<unknown>;
-  readonly deletePreset: (id: string) => Promise<unknown>;
+  readonly toggleFavoritePreset: (id: string) => Promise<unknown>;
   readonly historyEntries: readonly HistoryEntry[];
   readonly activeHistoryIndex: number;
   readonly jumpToHistory: (index: number) => void;
@@ -118,6 +123,8 @@ export function EditorSidePanel({
   setBrush,
   setCombineMode,
   applyAiMask,
+  setColorRangeParams,
+  setLuminanceRangeParams,
   aiMaskLoading,
   aiMaskError,
   setMaskAdjustment,
@@ -129,12 +136,13 @@ export function EditorSidePanel({
   setMaskOrtonAmount,
   builtInPresets,
   customPresets,
+  favoritePresetIds,
   applyBuiltInPreset,
   applyCustomPreset,
   saveCurrentAsPreset,
   renamePreset,
   overwritePreset,
-  deletePreset,
+  toggleFavoritePreset,
   historyEntries,
   activeHistoryIndex,
   jumpToHistory,
@@ -190,6 +198,8 @@ export function EditorSidePanel({
           onBrushChange={setBrush}
           onCombineModeChange={setCombineMode}
           onApplyAiMask={applyAiMask}
+          onSetColorRangeParams={setColorRangeParams}
+          onSetLuminanceRangeParams={setLuminanceRangeParams}
           aiMaskLoading={aiMaskLoading}
           aiMaskError={aiMaskError}
           onSetAdjustment={setMaskAdjustment}
@@ -217,12 +227,13 @@ export function EditorSidePanel({
         <PresetsPanel
           builtInPresets={builtInPresets}
           customPresets={customPresets}
+          favoritePresetIds={favoritePresetIds}
           onApplyBuiltIn={applyBuiltInPreset}
           onApplyCustom={applyCustomPreset}
           onSaveCurrentAsPreset={saveCurrentAsPreset}
           onRenamePreset={renamePreset}
           onOverwritePreset={overwritePreset}
-          onDeletePreset={deletePreset}
+          onToggleFavorite={toggleFavoritePreset}
         />
       )}
 

@@ -39,6 +39,11 @@ export const photoPresets = sqliteTable('photo_presets', {
   updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
 });
 
+export const photoPresetFavorites = sqliteTable('photo_preset_favorites', {
+  presetId: text('preset_id').primaryKey(),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
+});
+
 export const photoEdits = sqliteTable('photo_edits', {
   photoId: text('photo_id')
     .primaryKey()

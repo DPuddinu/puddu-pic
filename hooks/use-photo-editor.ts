@@ -15,9 +15,11 @@ import {
   clampSettings,
   createAiMaskComponent,
   createBrushComponent,
+  createColorRangeComponent,
   createDefaultSettings,
   createEmptyMask,
   createLinearComponent,
+  createLuminanceRangeComponent,
   createRadialComponent,
   extractPresetSettings,
   uint8ToBase64,
@@ -31,8 +33,10 @@ import {
   type HslBand,
   type HslChannel,
   type LocalAdjustSettings,
+  type MaskColorRange,
   type MaskCombineMode,
   type MaskComponent,
+  type MaskLuminanceRange,
   type EditMask,
   type PhotoEditSettings,
 } from '@/lib/photo-editor/types';
@@ -78,6 +82,14 @@ import {
   upsertMaskComponent,
   type BrushComposeLayer,
 } from '@/lib/photo-editor/mask-compose';
+import {
+  bakeColorRangeAlpha,
+  bakeLuminanceRangeAlpha,
+  defaultColorRangeFromSample,
+  defaultLuminanceRangeFromSample,
+  rgbaFromImageBitmap,
+  sampleRgbaAtUv,
+} from '@/lib/photo-editor/mask-range';
 import { buildAiMaskSettings } from '@/lib/photo-editor/ai-mask';
 import { clearEditorDraft, loadEditorDraft, saveEditorDraft } from '@/lib/photo-editor/draft-storage';
 import { resolveActiveMaskId } from '@/lib/photo-editor/resolve-active-mask';
@@ -104,9 +116,10 @@ import { getR2UploadUrlAction } from '@/actions/r2';
 import { sendPhotoAction } from '@/actions/photos';
 import {
   listPhotoPresetsAction,
+  listFavoritePresetIdsAction,
   createPhotoPresetAction,
   updatePhotoPresetAction,
-  deletePhotoPresetAction,
+  toggleFavoritePresetAction,
   type CustomPreset,
 } from '@/actions/photo-presets';
 import {
@@ -157,12 +170,14 @@ function previewMaxLongEdge(
 
 export type EditorMode = 'adjust' | 'effects' | 'presets' | 'masks' | 'history';
 
-export type MaskToolKind = 'brush' | 'linear' | 'radial';
+export type MaskToolKind = 'brush' | 'linear' | 'radial' | 'colorRange' | 'luminanceRange';
 
 const MASK_TOOL_LABELS: Record<MaskToolKind, string> = {
   brush: 'Mask',
   linear: 'Linear',
   radial: 'Radial',
+  colorRange: 'Color range',
+  luminanceRange: 'Luminance range',
 };
 
 export interface BrushToolState {
@@ -208,6 +223,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   const [mode, setMode] = useState<EditorMode>('adjust');
   const [beforeAfter, setBeforeAfter] = useState(false);
   const [customPresets, setCustomPresets] = useState<CustomPreset[]>([]);
+  const [favoritePresetIds, setFavoritePresetIds] = useState<readonly string[]>([]);
   const [snapshots, setSnapshots] = useState<PhotoEditSnapshot[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const isSavingRef = useRef(false);
@@ -220,7 +236,23 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   const [aiMaskLoading, setAiMaskLoading] = useState(false);
   const [aiMaskError, setAiMaskError] = useState<string | null>(null);
   const segmentationBitmapRef = useRef<ImageBitmap | null>(null);
+  const maskSourceRgbaRef = useRef<{
+    data: Uint8ClampedArray;
+    width: number;
+    height: number;
+  } | null>(null);
   const aiMaskInFlightRef = useRef(false);
+
+  function ensureMaskSourceRgba(width: number, height: number) {
+    const cached = maskSourceRgbaRef.current;
+    if (cached && cached.width === width && cached.height === height) return cached;
+    const bitmap = segmentationBitmapRef.current;
+    if (!bitmap) return null;
+    const data = rgbaFromImageBitmap(bitmap, width, height);
+    const next = { data, width, height };
+    maskSourceRgbaRef.current = next;
+    return next;
+  }
 
   function syncMaskGuides(maskId: string | null, componentId: string | null) {
     if (!maskId || !componentId) {
@@ -265,6 +297,21 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       setBrushState((current) => ({
         ...current,
         feather: component.feather ?? 0,
+      }));
+      setPaintOriginUv(null);
+      setTipUv(null);
+      return;
+    }
+    if (component.kind === 'colorRange' || component.kind === 'luminanceRange') {
+      const tool = component.kind;
+      const softness =
+        tool === 'colorRange'
+          ? (component.colorRange?.softness ?? 40)
+          : (component.luminanceRange?.softness ?? 20);
+      setBrushState((current) => ({
+        ...current,
+        tool,
+        feather: softness,
       }));
       setPaintOriginUv(null);
       setTipUv(null);
@@ -360,6 +407,30 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
           ...comp,
           feather,
         }))
+      );
+      return;
+    }
+    if (component.kind === 'colorRange' && component.colorRange) {
+      rebakeRangeComponent(
+        mask.id,
+        component.id,
+        (comp) => ({
+          ...comp,
+          colorRange: { ...comp.colorRange!, softness: feather },
+        }),
+        'Color range'
+      );
+      return;
+    }
+    if (component.kind === 'luminanceRange' && component.luminanceRange) {
+      rebakeRangeComponent(
+        mask.id,
+        component.id,
+        (comp) => ({
+          ...comp,
+          luminanceRange: { ...comp.luminanceRange!, softness: feather },
+        }),
+        'Luminance range'
       );
     }
   }
@@ -588,6 +659,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
           }
           segmentationBitmapRef.current?.close();
           segmentationBitmapRef.current = segmentationBitmap;
+          maskSourceRgbaRef.current = null;
 
           previewRendererRef.current?.destroy();
           previewRendererRef.current = null;
@@ -659,6 +731,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       previewRendererRef.current = null;
       segmentationBitmapRef.current?.close();
       segmentationBitmapRef.current = null;
+      maskSourceRgbaRef.current = null;
     };
     // loadKey uniquely identifies the source; re-run only when it changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional
@@ -666,12 +739,16 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
   useEffect(() => {
     let cancelled = false;
-    listPhotoPresetsAction()
-      .then((presets) => {
-        if (!cancelled) setCustomPresets(presets);
+    Promise.all([listPhotoPresetsAction(), listFavoritePresetIdsAction()])
+      .then(([presets, favoriteIds]) => {
+        if (cancelled) return;
+        setCustomPresets(presets);
+        setFavoritePresetIds(favoriteIds);
       })
       .catch(() => {
-        if (!cancelled) setCustomPresets([]);
+        if (cancelled) return;
+        setCustomPresets([]);
+        setFavoritePresetIds([]);
       });
     return () => {
       cancelled = true;
@@ -841,7 +918,6 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   }
 
   function setMaskAdjustment(key: AdjustmentKey, value: number, options?: { commit?: boolean }) {
-    if (key === 'clarity' || key === 'texture') return;
     updateMaskLocal((local) => patchMaskAdjustment(local, key, value), `Mask ${ADJUSTMENT_LABELS[key]}`, options);
   }
 
@@ -1021,6 +1097,211 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     })();
   }
 
+  function applyRangeMaskAt(uvX: number, uvY: number, tool: 'colorRange' | 'luminanceRange') {
+    if (!activeMaskId) {
+      toast.error('Add or select a mask first');
+      return;
+    }
+    const mask = settingsRef.current.masks.find((item) => item.id === activeMaskId);
+    if (!mask) {
+      toast.error('Mask not found');
+      return;
+    }
+    const source = ensureMaskSourceRgba(mask.width, mask.height);
+    if (!source) {
+      toast.error('Photo is not ready for range masks');
+      return;
+    }
+
+    const combineMode = brushRef.current.combineMode;
+    const canEditExisting =
+      Boolean(activeComponentId) &&
+      mask.components.some((component) => component.id === activeComponentId && component.kind === tool);
+
+    if (mask.components.length > 0 && combineMode === null && !canEditExisting) {
+      toast.error('Select Add, Subtract, or Intersect to create a new component');
+      return;
+    }
+
+    const sample = sampleRgbaAtUv(source.data, source.width, source.height, uvX, uvY);
+    const forceNew = mask.components.length === 0 || combineMode !== null;
+    const existing =
+      !forceNew && activeComponentId
+        ? mask.components.find((component) => component.id === activeComponentId && component.kind === tool)
+        : undefined;
+    const softness = Math.min(100, Math.max(0, brushRef.current.feather));
+
+    let nextComponent: MaskComponent;
+    if (tool === 'colorRange') {
+      const sampled = defaultColorRangeFromSample(sample.r, sample.g, sample.b);
+      const colorRange: MaskColorRange = existing?.colorRange
+        ? {
+            ...existing.colorRange,
+            hue: sampled.hue,
+            saturation: sampled.saturation,
+            luminance: sampled.luminance,
+          }
+        : { ...sampled, softness };
+      const alpha = bakeColorRangeAlpha(source.data, mask.width, mask.height, colorRange);
+      if (existing) {
+        nextComponent = {
+          ...existing,
+          colorRange,
+          width: mask.width,
+          height: mask.height,
+          alphaBase64: uint8ToBase64(alpha),
+        };
+      } else {
+        const mode: MaskCombineMode = mask.components.length === 0 ? 'add' : (combineMode ?? 'add');
+        nextComponent = createColorRangeComponent(
+          createComponentId(),
+          nextComponentName(mask.components, 'colorRange'),
+          mode,
+          mask.width,
+          mask.height,
+          colorRange,
+          uint8ToBase64(alpha)
+        );
+      }
+    } else {
+      const sampled = defaultLuminanceRangeFromSample(sample.r, sample.g, sample.b);
+      const luminanceRange: MaskLuminanceRange = existing?.luminanceRange
+        ? {
+            ...existing.luminanceRange,
+            min: sampled.min,
+            max: sampled.max,
+          }
+        : { ...sampled, softness };
+      const alpha = bakeLuminanceRangeAlpha(source.data, mask.width, mask.height, luminanceRange);
+      if (existing) {
+        nextComponent = {
+          ...existing,
+          luminanceRange,
+          width: mask.width,
+          height: mask.height,
+          alphaBase64: uint8ToBase64(alpha),
+        };
+      } else {
+        const mode: MaskCombineMode = mask.components.length === 0 ? 'add' : (combineMode ?? 'add');
+        nextComponent = createLuminanceRangeComponent(
+          createComponentId(),
+          nextComponentName(mask.components, 'luminanceRange'),
+          mode,
+          mask.width,
+          mask.height,
+          luminanceRange,
+          uint8ToBase64(alpha)
+        );
+      }
+    }
+
+    const nextMask = upsertMaskComponent(mask, nextComponent);
+    commit(
+      {
+        ...settingsRef.current,
+        masks: settingsRef.current.masks.map((item) => (item.id === mask.id ? nextMask : item)),
+      },
+      MASK_TOOL_LABELS[tool]
+    );
+    setActiveComponentIdState(nextComponent.id);
+    setPendingNewComponent(false);
+    setBrushState((current) => ({ ...current, combineMode: null, tool }));
+    setMaskOverlayVisible(true);
+    syncMaskGuides(mask.id, nextComponent.id);
+  }
+
+  function rebakeRangeComponent(
+    maskId: string,
+    componentId: string,
+    updater: (component: MaskComponent) => MaskComponent,
+    label: string,
+    options?: { commit?: boolean }
+  ) {
+    const mask = settingsRef.current.masks.find((item) => item.id === maskId);
+    const component = mask?.components.find((item) => item.id === componentId);
+    if (!mask || !component) return;
+    const source = ensureMaskSourceRgba(mask.width, mask.height);
+    if (!source) {
+      toast.error('Photo is not ready for range masks');
+      return;
+    }
+
+    const patched = updater(component);
+    let nextComponent = patched;
+    if (patched.kind === 'colorRange' && patched.colorRange) {
+      const alpha = bakeColorRangeAlpha(source.data, mask.width, mask.height, patched.colorRange);
+      nextComponent = {
+        ...patched,
+        width: mask.width,
+        height: mask.height,
+        alphaBase64: uint8ToBase64(alpha),
+      };
+    } else if (patched.kind === 'luminanceRange' && patched.luminanceRange) {
+      const alpha = bakeLuminanceRangeAlpha(source.data, mask.width, mask.height, patched.luminanceRange);
+      nextComponent = {
+        ...patched,
+        width: mask.width,
+        height: mask.height,
+        alphaBase64: uint8ToBase64(alpha),
+      };
+    }
+
+    const nextMask = replaceMaskComponent(mask, componentId, () => nextComponent);
+    const nextSettings = clampSettings({
+      ...settingsRef.current,
+      masks: settingsRef.current.masks.map((item) => (item.id === maskId ? nextMask : item)),
+    });
+    setMaskOverlayVisible(true);
+    if (options?.commit) {
+      commit(nextSettings, label);
+      return;
+    }
+    setHistory((current) => ({
+      ...current,
+      present: withPresentSettings(current.present, nextSettings),
+    }));
+  }
+
+  function setColorRangeParams(
+    patch: Partial<MaskColorRange>,
+    options?: { commit?: boolean }
+  ) {
+    if (!activeMaskId || !activeComponentId) return;
+    rebakeRangeComponent(
+      activeMaskId,
+      activeComponentId,
+      (component) => {
+        if (component.kind !== 'colorRange' || !component.colorRange) return component;
+        return {
+          ...component,
+          colorRange: { ...component.colorRange, ...patch },
+        };
+      },
+      'Color range',
+      options
+    );
+  }
+
+  function setLuminanceRangeParams(
+    patch: Partial<MaskLuminanceRange>,
+    options?: { commit?: boolean }
+  ) {
+    if (!activeMaskId || !activeComponentId) return;
+    rebakeRangeComponent(
+      activeMaskId,
+      activeComponentId,
+      (component) => {
+        if (component.kind !== 'luminanceRange' || !component.luminanceRange) return component;
+        return {
+          ...component,
+          luminanceRange: { ...component.luminanceRange, ...patch },
+        };
+      },
+      'Luminance range',
+      options
+    );
+  }
+
   function setMaskInvert(maskId: string, invert: boolean) {
     commit(
       {
@@ -1049,7 +1330,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
   function resolveStrokeComponent(
     mask: EditMask,
-    tool: MaskToolKind,
+    tool: 'brush' | 'linear' | 'radial',
     forceNew: boolean
   ): { mask: EditMask; component: MaskComponent; created: boolean } {
     const canEdit =
@@ -1319,6 +1600,16 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   }
 
   function beginMaskStroke(uvX: number, uvY: number) {
+    const tool = brushRef.current.tool;
+    if (tool === 'colorRange' || tool === 'luminanceRange') {
+      clearBrushStrokeBuffers();
+      strokeMaskIdRef.current = null;
+      strokeComponentIdRef.current = null;
+      strokeStartRef.current = null;
+      applyRangeMaskAt(uvX, uvY, tool);
+      return;
+    }
+
     const mask = settings.masks.find((item) => item.id === activeMaskId);
     if (!mask) return;
     setMaskOverlayVisible(true);
@@ -1326,7 +1617,6 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     shapeStartUvRef.current = { x: uvX, y: uvY };
     shapeGestureRef.current = 'create';
 
-    const tool = brushRef.current.tool;
     const combineMode = brushRef.current.combineMode;
     const canEditExisting =
       Boolean(activeComponentId) &&
@@ -1338,7 +1628,8 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     }
 
     const forceNew = mask.components.length === 0 || combineMode !== null;
-    const resolved = resolveStrokeComponent(mask, tool, forceNew);
+    const shapeTool = tool as 'brush' | 'linear' | 'radial';
+    const resolved = resolveStrokeComponent(mask, shapeTool, forceNew);
     setPendingNewComponent(false);
 
     if (resolved.created) {
@@ -1397,6 +1688,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   }
 
   function continueMaskStroke(uvX: number, uvY: number) {
+    if (brushRef.current.tool === 'colorRange' || brushRef.current.tool === 'luminanceRange') return;
     if (brushRef.current.tool === 'brush') {
       queueBrushStroke(uvX, uvY);
       return;
@@ -1518,9 +1810,10 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     return updated;
   }
 
-  async function deletePreset(id: string) {
-    await deletePhotoPresetAction(id);
-    setCustomPresets((prev) => prev.filter((p) => p.id !== id));
+  async function toggleFavoritePreset(id: string) {
+    const next = await toggleFavoritePresetAction(id);
+    setFavoritePresetIds(next);
+    return next;
   }
 
   function undo() {
@@ -1725,6 +2018,8 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     setBrush,
     setCombineMode,
     applyAiMask,
+    setColorRangeParams,
+    setLuminanceRangeParams,
     aiMaskLoading,
     aiMaskError,
     paintOriginUv,
@@ -1754,12 +2049,13 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     endMaskStroke,
     builtInPresets: BUILT_IN_PRESETS,
     customPresets,
+    favoritePresetIds,
     applyBuiltInPreset,
     applyCustomPreset,
     saveCurrentAsPreset,
     renamePreset,
     overwritePreset,
-    deletePreset,
+    toggleFavoritePreset,
     undo,
     redo,
     jumpToHistory,

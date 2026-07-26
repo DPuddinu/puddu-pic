@@ -1,7 +1,7 @@
 'use server';
 
 import { db } from '@/db';
-import { photoPresets } from '@/db/schema';
+import { photoPresetFavorites, photoPresets } from '@/db/schema';
 import { eq, desc } from 'drizzle-orm';
 import { requireAuth } from '@/lib/auth';
 import { revalidatePath } from 'next/cache';
@@ -94,6 +94,46 @@ export async function updatePhotoPresetAction(
 
 export async function deletePhotoPresetAction(id: string): Promise<void> {
   await requireAuth();
+  await db.delete(photoPresetFavorites).where(eq(photoPresetFavorites.presetId, id));
   await db.delete(photoPresets).where(eq(photoPresets.id, id));
   revalidatePath('/');
+}
+
+export async function listFavoritePresetIdsAction(): Promise<string[]> {
+  await requireAuth();
+
+  const rows = await db
+    .select({ presetId: photoPresetFavorites.presetId })
+    .from(photoPresetFavorites)
+    .orderBy(desc(photoPresetFavorites.createdAt));
+
+  return rows.map((row) => row.presetId);
+}
+
+export async function toggleFavoritePresetAction(presetId: string): Promise<string[]> {
+  await requireAuth();
+
+  const trimmedId = presetId.trim();
+  if (!trimmedId) throw new Error('Preset id is required');
+
+  const existing = await db
+    .select({ presetId: photoPresetFavorites.presetId })
+    .from(photoPresetFavorites)
+    .where(eq(photoPresetFavorites.presetId, trimmedId))
+    .then((res) => res[0]);
+
+  if (existing) {
+    await db.delete(photoPresetFavorites).where(eq(photoPresetFavorites.presetId, trimmedId));
+  } else {
+    await db.insert(photoPresetFavorites).values({ presetId: trimmedId });
+  }
+
+  revalidatePath('/');
+
+  const rows = await db
+    .select({ presetId: photoPresetFavorites.presetId })
+    .from(photoPresetFavorites)
+    .orderBy(desc(photoPresetFavorites.createdAt));
+
+  return rows.map((row) => row.presetId);
 }

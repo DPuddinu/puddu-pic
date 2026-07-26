@@ -77,7 +77,15 @@ export interface LocalAdjustSettings {
 }
 
 export type MaskCombineMode = 'add' | 'subtract' | 'intersect';
-export type MaskComponentKind = 'brush' | 'linear' | 'radial' | 'subject' | 'background' | 'sky';
+export type MaskComponentKind =
+  | 'brush'
+  | 'linear'
+  | 'radial'
+  | 'colorRange'
+  | 'luminanceRange'
+  | 'subject'
+  | 'background'
+  | 'sky';
 export type AiMaskKind = 'subject' | 'background' | 'sky';
 
 export interface MaskLinearGeometry {
@@ -95,6 +103,20 @@ export interface MaskRadialGeometry {
   readonly feather: number;
 }
 
+export interface MaskColorRange {
+  readonly hue: number;
+  readonly saturation: number;
+  readonly luminance: number;
+  readonly range: number;
+  readonly softness: number;
+}
+
+export interface MaskLuminanceRange {
+  readonly min: number;
+  readonly max: number;
+  readonly softness: number;
+}
+
 export interface MaskComponent {
   readonly id: string;
   readonly name: string;
@@ -107,6 +129,8 @@ export interface MaskComponent {
   readonly feather?: number;
   readonly linear?: MaskLinearGeometry;
   readonly radial?: MaskRadialGeometry;
+  readonly colorRange?: MaskColorRange;
+  readonly luminanceRange?: MaskLuminanceRange;
 }
 
 export interface EditMask {
@@ -376,6 +400,54 @@ export function createRadialComponent(
   };
 }
 
+export function createColorRangeComponent(
+  id: string,
+  name: string,
+  mode: MaskCombineMode,
+  width: number,
+  height: number,
+  colorRange: MaskColorRange,
+  alphaBase64: string
+): MaskComponent {
+  const w = Math.max(1, width);
+  const h = Math.max(1, height);
+  return {
+    id,
+    name,
+    kind: 'colorRange',
+    mode,
+    invert: false,
+    width: w,
+    height: h,
+    colorRange,
+    alphaBase64,
+  };
+}
+
+export function createLuminanceRangeComponent(
+  id: string,
+  name: string,
+  mode: MaskCombineMode,
+  width: number,
+  height: number,
+  luminanceRange: MaskLuminanceRange,
+  alphaBase64: string
+): MaskComponent {
+  const w = Math.max(1, width);
+  const h = Math.max(1, height);
+  return {
+    id,
+    name,
+    kind: 'luminanceRange',
+    mode,
+    invert: false,
+    width: w,
+    height: h,
+    luminanceRange,
+    alphaBase64,
+  };
+}
+
 export function createAiMaskComponent(
   id: string,
   name: string,
@@ -583,11 +655,33 @@ function clampRadialGeometry(radial: MaskRadialGeometry): MaskRadialGeometry {
   };
 }
 
+function clampColorRange(colorRange: MaskColorRange): MaskColorRange {
+  return {
+    hue: clamp(colorRange.hue, [0, 360]),
+    saturation: clamp(colorRange.saturation, [0, 100]),
+    luminance: clamp(colorRange.luminance, [0, 100]),
+    range: clamp(colorRange.range, [0, 100]),
+    softness: clamp(colorRange.softness, [0, 100]),
+  };
+}
+
+function clampLuminanceRange(luminanceRange: MaskLuminanceRange): MaskLuminanceRange {
+  const min = clamp(luminanceRange.min, [0, 100]);
+  const max = clamp(luminanceRange.max, [0, 100]);
+  return {
+    min: Math.min(min, max),
+    max: Math.max(min, max),
+    softness: clamp(luminanceRange.softness, [0, 100]),
+  };
+}
+
 function clampMaskComponent(component: MaskComponent, maskWidth: number, maskHeight: number): MaskComponent {
   const kind: MaskComponentKind =
     component.kind === 'linear' ||
     component.kind === 'radial' ||
     component.kind === 'brush' ||
+    component.kind === 'colorRange' ||
+    component.kind === 'luminanceRange' ||
     component.kind === 'subject' ||
     component.kind === 'background' ||
     component.kind === 'sky'
@@ -629,14 +723,48 @@ function clampMaskComponent(component: MaskComponent, maskWidth: number, maskHei
   const width = Math.max(1, Math.round(component.width ?? maskWidth));
   const height = Math.max(1, Math.round(component.height ?? maskHeight));
   const isAi = kind === 'subject' || kind === 'background' || kind === 'sky';
+  const alphaBase64 =
+    typeof component.alphaBase64 === 'string'
+      ? component.alphaBase64
+      : uint8ToBase64(new Uint8Array(width * height));
+
+  if (kind === 'colorRange') {
+    const colorRange = component.colorRange ?? {
+      hue: 0,
+      saturation: 50,
+      luminance: 50,
+      range: 40,
+      softness: 40,
+    };
+    return {
+      ...base,
+      width,
+      height,
+      colorRange: clampColorRange(colorRange),
+      alphaBase64,
+    };
+  }
+
+  if (kind === 'luminanceRange') {
+    const luminanceRange = component.luminanceRange ?? {
+      min: 0,
+      max: 50,
+      softness: 20,
+    };
+    return {
+      ...base,
+      width,
+      height,
+      luminanceRange: clampLuminanceRange(luminanceRange),
+      alphaBase64,
+    };
+  }
+
   return {
     ...base,
     width,
     height,
-    alphaBase64:
-      typeof component.alphaBase64 === 'string'
-        ? component.alphaBase64
-        : uint8ToBase64(new Uint8Array(width * height)),
+    alphaBase64,
     ...(isAi ? { feather: clamp(typeof component.feather === 'number' ? component.feather : 0, [0, 100]) } : {}),
   };
 }

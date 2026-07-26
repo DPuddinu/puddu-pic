@@ -1,9 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { Pencil, Save, Trash2 } from 'lucide-react';
+import { Pencil, Save, Star } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
@@ -17,36 +16,89 @@ import type { CustomPreset } from '@/actions/photo-presets';
 interface PresetsPanelProps {
   readonly builtInPresets: readonly BuiltInPreset[];
   readonly customPresets: readonly CustomPreset[];
+  readonly favoritePresetIds: readonly string[];
   readonly onApplyBuiltIn: (id: string) => void;
   readonly onApplyCustom: (preset: CustomPreset) => void;
   readonly onSaveCurrentAsPreset: (name: string) => Promise<unknown>;
   readonly onRenamePreset: (id: string, name: string) => Promise<unknown>;
   readonly onOverwritePreset: (id: string) => Promise<unknown>;
-  readonly onDeletePreset: (id: string) => Promise<unknown>;
+  readonly onToggleFavorite: (id: string) => Promise<unknown>;
 }
 
 type NameDialogState = { readonly mode: 'create' } | { readonly mode: 'rename'; readonly preset: CustomPreset } | null;
 
+type FavoriteEntry =
+  | { readonly kind: 'builtIn'; readonly preset: BuiltInPreset }
+  | { readonly kind: 'custom'; readonly preset: CustomPreset };
+
+function FavoriteButton({
+  id,
+  name,
+  isFavorite,
+  disabled,
+  onToggle,
+}: {
+  readonly id: string;
+  readonly name: string;
+  readonly isFavorite: boolean;
+  readonly disabled: boolean;
+  readonly onToggle: (id: string) => void;
+}) {
+  return (
+    <button
+      type='button'
+      onClick={() => onToggle(id)}
+      disabled={disabled}
+      className={cn(
+        'cursor-pointer rounded p-0.5 transition-colors',
+        isFavorite
+          ? 'text-amber-500 hover:text-amber-600'
+          : 'text-muted-foreground hover:text-foreground',
+        disabled && 'opacity-50'
+      )}
+      title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+      aria-label={isFavorite ? `Unfavorite ${name}` : `Favorite ${name}`}
+      aria-pressed={isFavorite}
+    >
+      <Star className={cn('size-3.5', isFavorite && 'fill-current')} />
+    </button>
+  );
+}
+
 export function PresetsPanel({
   builtInPresets,
   customPresets,
+  favoritePresetIds,
   onApplyBuiltIn,
   onApplyCustom,
   onSaveCurrentAsPreset,
   onRenamePreset,
   onOverwritePreset,
-  onDeletePreset,
+  onToggleFavorite,
 }: PresetsPanelProps) {
-  const [activeCategory, setActiveCategory] = useState<PresetCategoryId>('essentials');
+  const [activeCategory, setActiveCategory] = useState<PresetCategoryId>('favorites');
   const [nameDialog, setNameDialog] = useState<NameDialogState>(null);
   const [nameInput, setNameInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [overwritingId, setOverwritingId] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [presetToDelete, setPresetToDelete] = useState<CustomPreset | null>(null);
+  const [togglingFavoriteId, setTogglingFavoriteId] = useState<string | null>(null);
+
+  const favoriteIdSet = new Set(favoritePresetIds);
+  const customById = new Map(customPresets.map((preset) => [preset.id, preset]));
+  const builtInById = new Map(builtInPresets.map((preset) => [preset.id, preset]));
+
+  const favoriteEntries: FavoriteEntry[] = favoritePresetIds.flatMap((id) => {
+    const builtIn = builtInById.get(id);
+    if (builtIn) return [{ kind: 'builtIn' as const, preset: builtIn }];
+    const custom = customById.get(id);
+    if (custom) return [{ kind: 'custom' as const, preset: custom }];
+    return [];
+  });
 
   const categoryPresets =
-    activeCategory === 'personal' ? [] : builtInPresets.filter((preset) => preset.category === activeCategory);
+    activeCategory === 'personal' || activeCategory === 'favorites'
+      ? []
+      : builtInPresets.filter((preset) => preset.category === activeCategory);
 
   async function handleNameSubmit() {
     const trimmed = nameInput.trim();
@@ -76,13 +128,10 @@ export function PresetsPanel({
     });
   }
 
-  async function handleDeleteConfirm() {
-    if (!presetToDelete) return;
-    const preset = presetToDelete;
-    setPresetToDelete(null);
-    setDeletingId(preset.id);
-    await onDeletePreset(preset.id).finally(() => {
-      setDeletingId(null);
+  async function handleToggleFavorite(id: string) {
+    setTogglingFavoriteId(id);
+    await onToggleFavorite(id).finally(() => {
+      setTogglingFavoriteId(null);
     });
   }
 
@@ -102,12 +151,53 @@ export function PresetsPanel({
             )}
           >
             {category.name}
-            {category.id === 'personal' && customPresets.length > 0 ? ` (${customPresets.length})` : ''}
+            {category.id === 'favorites' && favoriteEntries.length > 0
+              ? ` (${favoriteEntries.length})`
+              : ''}
+            {category.id === 'personal' && customPresets.length > 0
+              ? ` (${customPresets.length})`
+              : ''}
           </button>
         ))}
       </div>
 
-      {activeCategory === 'personal' ? (
+      {activeCategory === 'favorites' ? (
+        <div className='space-y-2'>
+          {favoriteEntries.length === 0 ? (
+            <p className='text-xs text-muted-foreground'>
+              Star presets to add them here.
+            </p>
+          ) : (
+            <div className='flex flex-wrap gap-1.5'>
+              {favoriteEntries.map((entry) => (
+                <div
+                  key={entry.preset.id}
+                  className='flex items-center gap-0.5 rounded-md border border-input pl-2.5 pr-1 py-1 hover:bg-muted'
+                >
+                  <button
+                    type='button'
+                    onClick={() =>
+                      entry.kind === 'builtIn'
+                        ? onApplyBuiltIn(entry.preset.id)
+                        : onApplyCustom(entry.preset)
+                    }
+                    className='cursor-pointer text-xs'
+                  >
+                    {entry.preset.name}
+                  </button>
+                  <FavoriteButton
+                    id={entry.preset.id}
+                    name={entry.preset.name}
+                    isFavorite={favoriteIdSet.has(entry.preset.id)}
+                    disabled={togglingFavoriteId === entry.preset.id}
+                    onToggle={(id) => void handleToggleFavorite(id)}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : activeCategory === 'personal' ? (
         <div className='space-y-2'>
           <div className='flex items-center justify-between'>
             <p className='text-xs text-muted-foreground'>Your saved presets</p>
@@ -142,6 +232,13 @@ export function PresetsPanel({
                     {preset.name}
                   </button>
                   <div className='flex items-center gap-0.5'>
+                    <FavoriteButton
+                      id={preset.id}
+                      name={preset.name}
+                      isFavorite={favoriteIdSet.has(preset.id)}
+                      disabled={togglingFavoriteId === preset.id}
+                      onToggle={(id) => void handleToggleFavorite(id)}
+                    />
                     <button
                       type='button'
                       onClick={() => {
@@ -167,19 +264,6 @@ export function PresetsPanel({
                     >
                       <Save className='size-3.5' />
                     </button>
-                    <button
-                      type='button'
-                      onClick={() => setPresetToDelete(preset)}
-                      disabled={deletingId === preset.id}
-                      className={cn(
-                        'cursor-pointer rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive',
-                        deletingId === preset.id && 'opacity-50'
-                      )}
-                      title='Delete'
-                      aria-label='Delete preset'
-                    >
-                      <Trash2 className='size-3.5' />
-                    </button>
                   </div>
                 </li>
               ))}
@@ -189,14 +273,25 @@ export function PresetsPanel({
       ) : (
         <div className='flex flex-wrap gap-1.5'>
           {categoryPresets.map((preset) => (
-            <button
+            <div
               key={preset.id}
-              type='button'
-              onClick={() => onApplyBuiltIn(preset.id)}
-              className='cursor-pointer rounded-md border border-input px-2.5 py-1 text-xs hover:bg-muted'
+              className='flex items-center gap-0.5 rounded-md border border-input pl-2.5 pr-1 py-1 hover:bg-muted'
             >
-              {preset.name}
-            </button>
+              <button
+                type='button'
+                onClick={() => onApplyBuiltIn(preset.id)}
+                className='cursor-pointer text-xs'
+              >
+                {preset.name}
+              </button>
+              <FavoriteButton
+                id={preset.id}
+                name={preset.name}
+                isFavorite={favoriteIdSet.has(preset.id)}
+                disabled={togglingFavoriteId === preset.id}
+                onToggle={(id) => void handleToggleFavorite(id)}
+              />
+            </div>
           ))}
         </div>
       )}
@@ -225,16 +320,6 @@ export function PresetsPanel({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      <ConfirmDialog
-        open={presetToDelete !== null}
-        onOpenChange={(open) => !open && setPresetToDelete(null)}
-        title='Delete preset?'
-        description={`"${presetToDelete?.name ?? ''}" will be permanently deleted. This cannot be undone.`}
-        onConfirm={() => {
-          void handleDeleteConfirm();
-        }}
-      />
     </div>
   );
 }

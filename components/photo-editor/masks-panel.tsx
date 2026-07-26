@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { Circle, Cloud, Image, Paintbrush, Square, User } from 'lucide-react';
+import { Circle, Cloud, Droplets, Image, Paintbrush, Pipette, Square, User } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { BrushToolState, MaskToolKind } from '@/hooks/use-photo-editor';
 import type {
@@ -15,8 +15,10 @@ import type {
   HslBand,
   HslChannel,
   LocalAdjustSettings,
+  MaskColorRange,
   MaskCombineMode,
   MaskComponent,
+  MaskLuminanceRange,
 } from '@/lib/photo-editor/types';
 import { ADJUSTMENT_RANGES, EFFECT_RANGES } from '@/lib/photo-editor/types';
 import { AdjustStack } from './adjust-stack';
@@ -42,6 +44,8 @@ interface MasksPanelProps {
   readonly onBrushChange: (patch: Partial<BrushToolState>) => void;
   readonly onCombineModeChange: (mode: MaskCombineMode | null) => void;
   readonly onApplyAiMask: (kind: AiMaskKind) => void;
+  readonly onSetColorRangeParams: (patch: Partial<MaskColorRange>, opts?: { commit?: boolean }) => void;
+  readonly onSetLuminanceRangeParams: (patch: Partial<MaskLuminanceRange>, opts?: { commit?: boolean }) => void;
   readonly aiMaskLoading: boolean;
   readonly aiMaskError: string | null;
   readonly onSetAdjustment: (key: AdjustmentKey, value: number, opts?: { commit?: boolean }) => void;
@@ -61,6 +65,8 @@ const TOOLS: {
   { id: 'brush', label: 'Brush', icon: Paintbrush },
   { id: 'linear', label: 'Linear', icon: Square },
   { id: 'radial', label: 'Radial', icon: Circle },
+  { id: 'colorRange', label: 'Color', icon: Pipette },
+  { id: 'luminanceRange', label: 'Luma', icon: Droplets },
 ];
 
 const COMBINE_MODES: { readonly id: MaskCombineMode; readonly label: string }[] = [
@@ -103,6 +109,8 @@ export function MasksPanel({
   onBrushChange,
   onCombineModeChange,
   onApplyAiMask,
+  onSetColorRangeParams,
+  onSetLuminanceRangeParams,
   aiMaskLoading,
   aiMaskError,
   onSetAdjustment,
@@ -114,6 +122,7 @@ export function MasksPanel({
   onSetOrtonAmount,
 }: MasksPanelProps) {
   const active = masks.find((mask) => mask.id === activeMaskId) ?? null;
+  const activeComponent = active?.components.find((component) => component.id === activeComponentId) ?? null;
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
   const skipRenameCommitRef = useRef(false);
@@ -291,13 +300,32 @@ export function MasksPanel({
             <p className='text-xs font-semibold text-foreground'>Tool</p>
             <div className='space-y-1 rounded-md bg-muted p-1'>
               <div className='flex gap-1'>
-                {TOOLS.map((tool) => {
+                {TOOLS.slice(0, 3).map((tool) => {
                   const Icon = tool.icon;
                   return (
                     <button
                       key={tool.id}
                       type='button'
                       onClick={() => onBrushChange({ tool: tool.id, erase: tool.id === 'brush' ? brush.erase : false })}
+                      className={cn(
+                        'flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-sm py-1 text-[10px] font-semibold transition-colors',
+                        brush.tool === tool.id ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      <Icon className='size-3.5 shrink-0' aria-hidden />
+                      {tool.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className='flex gap-1'>
+                {TOOLS.slice(3).map((tool) => {
+                  const Icon = tool.icon;
+                  return (
+                    <button
+                      key={tool.id}
+                      type='button'
+                      onClick={() => onBrushChange({ tool: tool.id, erase: false })}
                       className={cn(
                         'flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-sm py-1 text-[10px] font-semibold transition-colors',
                         brush.tool === tool.id ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'
@@ -384,6 +412,44 @@ export function MasksPanel({
             {brush.tool === 'radial' && (
               <p className='text-[10px] text-muted-foreground'>Drag from center to the outer edge. Feather softens the rim.</p>
             )}
+            {brush.tool === 'colorRange' && (
+              <p className='text-[10px] text-muted-foreground'>Click the image to sample a color. Feather softens the color match edge.</p>
+            )}
+            {brush.tool === 'luminanceRange' && (
+              <p className='text-[10px] text-muted-foreground'>Click the image to sample luminance. Feather softens the band edges.</p>
+            )}
+
+            {activeComponent?.kind === 'colorRange' && activeComponent.colorRange && (
+              <SliderRow
+                label='Range'
+                value={activeComponent.colorRange.range}
+                min={0}
+                max={100}
+                onChange={(v) => onSetColorRangeParams({ range: v })}
+                onCommit={(v) => onSetColorRangeParams({ range: v }, { commit: true })}
+              />
+            )}
+
+            {activeComponent?.kind === 'luminanceRange' && activeComponent.luminanceRange && (
+              <>
+                <SliderRow
+                  label='Min'
+                  value={activeComponent.luminanceRange.min}
+                  min={0}
+                  max={100}
+                  onChange={(v) => onSetLuminanceRangeParams({ min: v })}
+                  onCommit={(v) => onSetLuminanceRangeParams({ min: v }, { commit: true })}
+                />
+                <SliderRow
+                  label='Max'
+                  value={activeComponent.luminanceRange.max}
+                  min={0}
+                  max={100}
+                  onChange={(v) => onSetLuminanceRangeParams({ max: v })}
+                  onCommit={(v) => onSetLuminanceRangeParams({ max: v }, { commit: true })}
+                />
+              </>
+            )}
           </div>
 
           <div className='h-px bg-border' />
@@ -430,6 +496,22 @@ export function MasksPanel({
               <div className='h-px bg-border' />
               <div className='space-y-3'>
                 <p className='text-xs font-semibold text-foreground'>Local Effects</p>
+                <SliderRow
+                  label='Clarity'
+                  value={activeSettings.adjustments.clarity}
+                  min={ADJUSTMENT_RANGES.clarity[0]}
+                  max={ADJUSTMENT_RANGES.clarity[1]}
+                  onChange={(v) => onSetAdjustment('clarity', v)}
+                  onCommit={(v) => onSetAdjustment('clarity', v, { commit: true })}
+                />
+                <SliderRow
+                  label='Texture'
+                  value={activeSettings.adjustments.texture}
+                  min={ADJUSTMENT_RANGES.texture[0]}
+                  max={ADJUSTMENT_RANGES.texture[1]}
+                  onChange={(v) => onSetAdjustment('texture', v)}
+                  onCommit={(v) => onSetAdjustment('texture', v, { commit: true })}
+                />
                 <SliderRow
                   label='Dehaze'
                   value={activeSettings.adjustments.dehaze}

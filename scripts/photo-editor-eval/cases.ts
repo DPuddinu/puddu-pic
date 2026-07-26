@@ -3,14 +3,18 @@ import path from 'node:path';
 import {
   createDefaultSettings,
   createEmptyMask,
+  createColorRangeComponent,
   createLinearComponent,
+  createLuminanceRangeComponent,
   createRadialComponent,
   defaultLocalAdjustSettings,
   serializePhotoEditSettings,
   type PhotoEditSettings,
 } from '../../lib/photo-editor/types';
 import { fillLinearMask, fillRadialMask } from '../../lib/photo-editor/mask-shapes';
+import { bakeColorRangeAlpha, bakeLuminanceRangeAlpha } from '../../lib/photo-editor/mask-range';
 import { uint8ToBase64 } from '../../lib/photo-editor/types';
+import { withRecomposedAlpha } from '../../lib/photo-editor/mask-compose';
 
 export const FIXTURES_ROOT = path.resolve(process.cwd(), 'fixtures/photo-editor');
 export const SOURCE_PATH = path.join(FIXTURES_ROOT, 'source', 'color-chart-256.jpg');
@@ -208,5 +212,79 @@ export function generateEvalCases() {
   writeCase('masks-local-exposure', {
     ...base,
     masks: [linearMask, radialMask],
+  });
+
+  const chartRgba = new Uint8ClampedArray(maskW * maskH * 4);
+  for (let y = 0; y < maskH; y++) {
+    for (let x = 0; x < maskW; x++) {
+      const i = (y * maskW + x) * 4;
+      const hx = x / Math.max(1, maskW - 1);
+      const hy = y / Math.max(1, maskH - 1);
+      chartRgba[i] = Math.round(hx * 255);
+      chartRgba[i + 1] = Math.round((1 - hx) * hy * 255);
+      chartRgba[i + 2] = Math.round((1 - hy) * 255);
+      chartRgba[i + 3] = 255;
+    }
+  }
+
+  const colorRange = {
+    hue: 0,
+    saturation: 70,
+    luminance: 45,
+    range: 45,
+    softness: 30,
+  };
+  const colorAlpha = bakeColorRangeAlpha(chartRgba, maskW, maskH, colorRange);
+  const colorMask = withRecomposedAlpha({
+    ...createEmptyMask('mask_color', 'Color', maskW, maskH),
+    components: [
+      createColorRangeComponent(
+        'comp_color',
+        'Color 1',
+        'add',
+        maskW,
+        maskH,
+        colorRange,
+        uint8ToBase64(colorAlpha)
+      ),
+    ],
+    settings: {
+      ...defaultLocalAdjustSettings(),
+      adjustments: {
+        ...defaultLocalAdjustSettings().adjustments,
+        exposure: 0.7,
+        saturation: 25,
+      },
+    },
+  });
+
+  const luminanceRange = { min: 15, max: 45, softness: 18 };
+  const lumaAlpha = bakeLuminanceRangeAlpha(chartRgba, maskW, maskH, luminanceRange);
+  const lumaMask = withRecomposedAlpha({
+    ...createEmptyMask('mask_luma', 'Luminance', maskW, maskH),
+    components: [
+      createLuminanceRangeComponent(
+        'comp_luma',
+        'Luminance 1',
+        'add',
+        maskW,
+        maskH,
+        luminanceRange,
+        uint8ToBase64(lumaAlpha)
+      ),
+    ],
+    settings: {
+      ...defaultLocalAdjustSettings(),
+      adjustments: {
+        ...defaultLocalAdjustSettings().adjustments,
+        exposure: -0.5,
+        contrast: 20,
+      },
+    },
+  });
+
+  writeCase('masks-color-luminance', {
+    ...base,
+    masks: [colorMask, lumaMask],
   });
 }

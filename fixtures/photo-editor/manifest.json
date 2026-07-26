@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-07-26T18:05:11.867Z",
+  "generatedAt": "2026-07-26T18:50:41.694Z",
   "cases": [
     {
       "name": "crop-rotate",
@@ -44,6 +44,12 @@
       "bytes": 4353
     },
     {
+      "name": "masks-color-luminance",
+      "width": 256,
+      "height": 256,
+      "bytes": 13505
+    },
+    {
       "name": "masks-local-exposure",
       "width": 256,
       "height": 256,
@@ -59,7 +65,7 @@
       "name": "tone-combo",
       "width": 256,
       "height": 256,
-      "bytes": 4309
+      "bytes": 4362
     },
     {
       "name": "vignette",

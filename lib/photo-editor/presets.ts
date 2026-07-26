@@ -12,7 +12,7 @@ import {
 } from './types';
 
 export type BuiltInPresetCategoryId = 'essentials' | 'color-film' | 'cinema' | 'black-white';
-export type PresetCategoryId = BuiltInPresetCategoryId | 'personal';
+export type PresetCategoryId = 'favorites' | BuiltInPresetCategoryId | 'personal';
 
 export interface PresetCategory {
   readonly id: PresetCategoryId;
@@ -20,6 +20,7 @@ export interface PresetCategory {
 }
 
 export const PRESET_CATEGORIES: readonly PresetCategory[] = [
+  { id: 'favorites', name: 'Favorites' },
   { id: 'essentials', name: 'Essentials' },
   { id: 'color-film', name: 'Color Film' },
   { id: 'cinema', name: 'Cinema' },
@@ -498,6 +499,118 @@ export const BUILT_IN_PRESETS: readonly BuiltInPreset[] = [
     }),
     curves: curves({
       rgb: pts([0, 0.05], [0.3, 0.32], [0.6, 0.58], [1, 0.95]),
+    }),
+  }),
+
+  preset('muted-street', 'Monaris Muted Street', 'cinema', {
+    exposure: -0.18,
+    contrast: 10,
+    highlights: -36,
+    shadows: 22,
+    whites: 6,
+    blacks: 12,
+    temperature: -10,
+    saturation: -16,
+    vibrance: 6,
+    clarity: -14,
+    texture: -4,
+    grainAmount: 10,
+    grainSize: 42,
+    vignetteAmount: 10,
+    hsl: hsl({
+      orange: band({ hue: 4, saturation: -4, luminance: 6 }),
+      red: band({ saturation: -8, luminance: 2 }),
+      yellow: band({ saturation: -14, luminance: -4 }),
+      green: band({ hue: -6, saturation: -18, luminance: -6 }),
+      aqua: band({ hue: -4, saturation: -8 }),
+      blue: band({ hue: -6, saturation: -6, luminance: -4 }),
+    }),
+    colorGrading: grading({
+      shadows: wheel(200, 18, -2),
+      midtones: wheel(210, 8, 0),
+      highlights: wheel(35, 10, 4),
+      blending: 58,
+      balance: -12,
+    }),
+    curves: curves({
+      rgb: pts([0, 0.06], [0.22, 0.2], [0.48, 0.46], [0.72, 0.74], [1, 0.94]),
+      b: pts([0, 0.04], [0.5, 0.52], [1, 0.98]),
+      r: pts([0, 0], [0.5, 0.48], [1, 0.97]),
+    }),
+  }),
+
+  preset('cinematic-stoop', 'Monaris Cinematic Stoop', 'cinema', {
+    exposure: -0.1,
+    contrast: 12,
+    highlights: -28,
+    shadows: 16,
+    whites: -4,
+    blacks: 6,
+    temperature: -6,
+    saturation: -10,
+    vibrance: 8,
+    clarity: -8,
+    dehaze: 4,
+    grainAmount: 12,
+    grainSize: 48,
+    vignetteAmount: 14,
+    hsl: hsl({
+      orange: band({ hue: 6, saturation: 2, luminance: 4 }),
+      red: band({ hue: -2, saturation: -4 }),
+      yellow: band({ saturation: -10 }),
+      green: band({ hue: -8, saturation: -16, luminance: -4 }),
+      aqua: band({ hue: -6, saturation: 4 }),
+      blue: band({ hue: -8, saturation: 6, luminance: -6 }),
+    }),
+    colorGrading: grading({
+      shadows: wheel(195, 24, -4),
+      midtones: wheel(25, 8, 2),
+      highlights: wheel(32, 14, 6),
+      blending: 52,
+      balance: -14,
+    }),
+    curves: curves({
+      rgb: pts([0, 0.03], [0.2, 0.14], [0.45, 0.42], [0.7, 0.76], [1, 0.96]),
+      r: pts([0, 0], [0.55, 0.56], [1, 1]),
+      b: pts([0, 0.05], [0.4, 0.44], [1, 0.97]),
+    }),
+  }),
+
+  preset('urban-haze', 'Monaris Urban Haze', 'cinema', {
+    exposure: -0.08,
+    contrast: 10,
+    highlights: -26,
+    shadows: 14,
+    whites: 4,
+    blacks: -4,
+    temperature: -6,
+    saturation: -10,
+    vibrance: 6,
+    clarity: -4,
+    texture: 2,
+    dehaze: 6,
+    grainAmount: 10,
+    grainSize: 45,
+    vignetteAmount: 10,
+    hsl: hsl({
+      orange: band({ saturation: -4, luminance: 4 }),
+      red: band({ saturation: -8, luminance: 2 }),
+      yellow: band({ saturation: -12, luminance: -2 }),
+      green: band({ hue: -6, saturation: -16, luminance: -2 }),
+      aqua: band({ saturation: -6 }),
+      blue: band({ hue: -4, saturation: -4, luminance: -4 }),
+    }),
+    colorGrading: grading({
+      shadows: wheel(205, 16, -2),
+      midtones: wheel(200, 6, 0),
+      highlights: wheel(38, 10, 4),
+      blending: 55,
+      balance: -10,
+    }),
+    curves: curves({
+      rgb: pts([0, 0.02], [0.22, 0.18], [0.48, 0.48], [0.74, 0.78], [1, 0.97]),
+      b: pts([0, 0.03], [0.5, 0.52], [1, 0.98]),
+      r: pts([0, 0], [0.5, 0.49], [1, 0.97]),
     }),
   }),
 

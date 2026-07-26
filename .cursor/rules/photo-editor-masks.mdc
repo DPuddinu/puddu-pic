@@ -1,0 +1,126 @@
+---
+description: How EditMask local adjustments work — every mask has opacity (amount) and feather, component kinds, compose→alpha→blend pipeline, checklist for new mask types.
+globs: lib/photo-editor/**/*.{ts,tsx},components/photo-editor/mask*.{ts,tsx},components/photo-editor/masks-panel.tsx,hooks/use-photo-editor.ts,hooks/use-mask-paint-interaction.ts,tests/unit/photo-editor/mask*.ts
+alwaysApply: false
+---
+
+# Photo Editor Masks
+
+Masks are **local adjustment layers**, not a separate processing mode. Do not conflate them with tonal `shadowMask` / `highlightMask` in `gl/shaders.ts` (those are luma weights inside global shaders).
+
+## Mental model
+
+```
+EditMask (in PhotoEditSettings.masks)
+├── components[] → MaskComponent (brush | linear | radial | colorRange | luminanceRange | subject | background | sky)
+│     each has edge softness (feather / softness) — see table below
+│     combined with add | subtract | intersect → baked alphaBase64
+├── invert
+├── amount  ← mask Opacity (0–100); UI label "Opacity"
+└── settings: LocalAdjustSettings → blended over global grade via MASK_BLEND
+```
+
+Pipeline: **geometry/alpha → CPU compose → R8 texture → WebGL mix**.
+
+```
+global render (masks: [])
+  → for each mask with amount > 0 && maskHasLocalEffect(mask):
+       local = renderStack(mergeGlobalWithLocal(global, mask.settings))
+       current = MASK_BLEND(base, local, maskAlpha × amount)
+```
+
+## Opacity & feather (required on every mask)
+
+Every `EditMask` and every component kind must support **opacity** and **feather** (edge softness). Do not add a mask type that hard-cuts with no softness control, or that lacks a mask-level opacity.
+
+| Control | Where it lives | Role |
+|---------|----------------|------|
+| **Opacity** | `EditMask.amount` (0–100) | Scales composed alpha at blend time (`maskAlpha × amount`). UI: Mask → Opacity. Default **100**. |
+| **Feather** | Per component kind (see table) | Softens selection edges before/during compose. Always exposable in UI; clamp via factories/migration. |
+
+| Kind | Feather storage | Notes |
+|------|-----------------|--------|
+| `brush` | Brush tool `feather` → stamp hardness | Soft brush edge while painting |
+| `linear` | `linear.feather` | Falloff distance between solid and zero lines |
+| `radial` | `radial.feather` | Rim softness (hardness = `1 - feather/100`) |
+| `colorRange` | `colorRange.softness` | Feather analogue for hue/sat/luma distance |
+| `luminanceRange` | `luminanceRange.softness` | Feather analogue for luma band edges |
+| `subject` / `background` / `sky` | `component.feather` | Post-segment blur via `featherAlpha` / `aiFeatherRadius` |
+
+When adding a new kind: pick one storage path (geometry field, top-level `feather`, or a named softness param), wire it through create/clamp/compose, and expose a **Feather** (or Softness) slider in `masks-panel.tsx`. Never omit it.
+
+## Types & storage (`lib/photo-editor/types.ts`)
+
+| Kind | Stored as | Notes |
+|------|-----------|--------|
+| `brush` | `alphaBase64` + `width`/`height` | Painted coverage; feather via brush tool |
+| `linear` | `linear: { originX, originY, dirX, dirY, feather }` | Rasterized on compose |
+| `radial` | `radial: { cx, cy, radius, feather }` | Rasterized on compose |
+| `colorRange` | `colorRange` (+ softness) + baked `alphaBase64` | Sample color from source; re-bake on param change |
+| `luminanceRange` | `luminanceRange` (+ softness) + baked `alphaBase64` | Sample luma from source; re-bake on param change |
+| `subject` / `background` / `sky` | `alphaBase64` + `feather` | AI via `ai-mask.ts`; feather required, not optional in product UX |
+
+- IDs: `mask_*` / `comp_*` via `createPrefixedId`
+- First component mode is always `'add'` (`ensureFirstComponentIsAdd`)
+- Mask resolution capped at long edge **1024** (`MASK_MAX_LONG_EDGE`)
+- Every new mask from `createEmptyMask` starts with `amount: 100` (full opacity)
+
+## Non-negotiable invariants
+
+1. **Always recompose** after geometry/component changes via `upsertMaskComponent` / `replaceMaskComponent` / `withRecomposedAlpha` — never leave `EditMask.alphaBase64` stale.
+2. **Factories only** — `createEmptyMask`, `createBrushComponent`, `createLinearComponent`, `createRadialComponent`, `createColorRangeComponent`, `createLuminanceRangeComponent`, `createAiMaskComponent`; clamp through existing migration paths.
+3. **Every mask has opacity** — `EditMask.amount` is required; UI always exposes Mask → Opacity; blend uses `maskAlpha × amount`.
+4. **Every component kind has feather** — edge softness required (geometry `feather`, component `feather`, or range `softness`); factories default + clamp it; UI always exposes Feather/Softness for the active tool/component.
+5. **Empty local settings = no effect** even with painted alpha (`maskHasLocalEffect` gates the renderer).
+6. **Combine mode required** before adding a 2nd+ component (UI + hook).
+7. **Merge semantics** (`mask-merge.ts`): adjustments (including clarity/texture/dehaze) additive; curves/color grading replace if non-identity; HSL additive; Orton additive; merged result has `masks: []`.
+8. **Mask textures are R8** with `UNPACK_ALIGNMENT=1`; sample with Y flip `vec2(vUv.x, 1.0 - vUv.y)`.
+9. **No new blend shader** for a new component kind — anything that ends as R8 alpha works with existing `MASK_BLEND` / `MASK_OVERLAY`.
+10. **Presets preserve** `base.masks`; drafts restore `activeMaskId`.
+11. **Clear live mask alpha** after brush stroke ends (`setLiveMaskAlpha`) or preview desyncs.
+
+## File map
+
+| Area | Files |
+|------|--------|
+| Types / factories / clamp | `types.ts` |
+| Compose / CRUD | `mask-compose.ts` |
+| Shape fill | `mask-shapes.ts` |
+| Color / luminance range | `mask-range.ts` |
+| Brush dims / stamp | `mask-brush.ts` |
+| Local↔global merge | `mask-merge.ts` |
+| AI entry | `ai-mask.ts` + `segmentation/*` |
+| GL blend / textures | `gl/shader-passes.ts`, `gl/renderer.ts`, `gl/webgl-utils.ts` |
+| Orchestration | `hooks/use-photo-editor.ts` |
+| Paint UX | `mask-paint-overlay.tsx`, `mask-paint-guides.*`, `use-mask-paint-interaction.ts` |
+| Panel | `masks-panel.tsx` (local AdjustStack + clarity/texture/dehaze/Orton) |
+
+## Adding a new `MaskComponentKind`
+
+Do all of these (skip UI/guides only if the kind is non-interactive like AI):
+
+1. Extend `MaskComponentKind` (+ `AiMaskKind` if AI) in `types.ts`
+2. Add `createXComponent` + `clampMaskComponent` branch (unknown kinds fall back to `'brush'`) — **include feather/softness with default + clamp range**
+3. Add label in `COMPONENT_KIND_LABELS` / `nextComponentName`
+4. Implement `rasterizeComponent` path → `Uint8Array` (shape fill or decode alpha); **apply feather during rasterize/compose**
+5. Shape helper in `mask-shapes.ts` or segmenter in `segmentation/` as needed
+6. Wire create path in `use-photo-editor` (history label, combine-mode gating)
+7. UI tool/button in `masks-panel.tsx`; **Feather/Softness slider for the new kind**; guides/interaction if interactive
+8. Keep compose → `alphaBase64` → R8 → blend unchanged; mask Opacity remains `EditMask.amount` (do not invent a second opacity field)
+9. Add unit coverage and, if visual, an eval case under `scripts/photo-editor-eval/`
+
+```typescript
+// ✅ mutate component then recompose
+const nextMask = upsertMaskComponent(mask, createLinearComponent(id, name, mode, linear));
+
+// ❌ patch alphaBase64 without recomposing components
+mask = { ...mask, alphaBase64: painted };
+```
+
+## UX constraints to preserve
+
+- Zoom disabled in masks mode
+- Overlay auto-shows on mask select; hides while editing local adjustments
+- Every mask: Mask → **Opacity** (`amount`); every tool/component: **Feather** or Softness control
+- Local panels reuse AdjustStack with `titlePrefix='Local '`; Local Effects include clarity/texture/dehaze/Orton; vignette/grain stay global-only
+- AI (subject/background/sky) disabled until combine mode is chosen when components already exist

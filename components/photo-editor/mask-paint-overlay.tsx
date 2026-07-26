@@ -34,7 +34,7 @@ function getPaintCursor(
   if (hoverKind === 'rotate') return ROTATE_CURSOR;
   if (hoverKind === 'feather') return featherCursor;
   if (hoverKind === 'move') return 'move';
-  if (tool === 'linear') return 'crosshair';
+  if (tool === 'linear' || tool === 'colorRange' || tool === 'luminanceRange') return 'crosshair';
   return 'default';
 }
 

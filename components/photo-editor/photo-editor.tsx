@@ -50,6 +50,8 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
     setBrush,
     setCombineMode,
     applyAiMask,
+    setColorRangeParams,
+    setLuminanceRangeParams,
     aiMaskLoading,
     aiMaskError,
     paintOriginUv,
@@ -79,12 +81,13 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
     endMaskStroke,
     builtInPresets,
     customPresets,
+    favoritePresetIds,
     applyBuiltInPreset,
     applyCustomPreset,
     saveCurrentAsPreset,
     renamePreset,
     overwritePreset,
-    deletePreset,
+    toggleFavoritePreset,
     undo,
     redo,
     jumpToHistory,
@@ -183,6 +186,8 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
       setBrush={setBrush}
       setCombineMode={setCombineMode}
       applyAiMask={applyAiMask}
+      setColorRangeParams={setColorRangeParams}
+      setLuminanceRangeParams={setLuminanceRangeParams}
       aiMaskLoading={aiMaskLoading}
       aiMaskError={aiMaskError}
       setMaskAdjustment={setMaskAdjustment}
@@ -194,12 +199,13 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
       setMaskOrtonAmount={setMaskOrtonAmount}
       builtInPresets={builtInPresets}
       customPresets={customPresets}
+      favoritePresetIds={favoritePresetIds}
       applyBuiltInPreset={applyBuiltInPreset}
       applyCustomPreset={applyCustomPreset}
       saveCurrentAsPreset={saveCurrentAsPreset}
       renamePreset={renamePreset}
       overwritePreset={overwritePreset}
-      deletePreset={deletePreset}
+      toggleFavoritePreset={toggleFavoritePreset}
       historyEntries={historyEntries}
       activeHistoryIndex={activeHistoryIndex}
       jumpToHistory={jumpToHistory}

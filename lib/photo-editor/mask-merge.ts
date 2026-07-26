@@ -65,9 +65,6 @@ export function mergeGlobalWithLocal(global: PhotoEditSettings, local: LocalAdju
     !isIdentityCurve(local.curves.g) ||
     !isIdentityCurve(local.curves.b);
 
-  adjustments.clarity = global.adjustments.clarity;
-  adjustments.texture = global.adjustments.texture;
-
   return {
     ...global,
     adjustments,
