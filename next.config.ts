@@ -3,6 +3,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   reactCompiler: true,
   cacheComponents: true,
+  serverExternalPackages: ["@huggingface/transformers", "@mediapipe/tasks-vision"],
   images: {
     formats: ["image/avif", "image/webp"],
     deviceSizes: [640, 750, 828, 1080, 1200, 1920, 2048, 2560, 3840],
@@ -14,6 +15,14 @@ const nextConfig: NextConfig = {
         hostname: "pub-a4b6d5ea66ab45bc86f016ed8ca084c7.r2.dev",
       },
     ],
+  },
+  webpack: (config) => {
+    config.resolve.alias = {
+      ...config.resolve.alias,
+      sharp$: false,
+      "onnxruntime-node$": false,
+    };
+    return config;
   },
 };
 

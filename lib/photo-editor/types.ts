@@ -76,6 +76,38 @@ export interface LocalAdjustSettings {
   readonly ortonAmount: number;
 }
 
+export type MaskCombineMode = 'add' | 'subtract' | 'intersect';
+export type MaskComponentKind = 'brush' | 'linear' | 'radial' | 'subject' | 'background' | 'sky';
+export type AiMaskKind = 'subject' | 'background' | 'sky';
+
+export interface MaskLinearGeometry {
+  readonly originX: number;
+  readonly originY: number;
+  readonly dirX: number;
+  readonly dirY: number;
+  readonly feather: number;
+}
+
+export interface MaskRadialGeometry {
+  readonly cx: number;
+  readonly cy: number;
+  readonly radius: number;
+  readonly feather: number;
+}
+
+export interface MaskComponent {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: MaskComponentKind;
+  readonly mode: MaskCombineMode;
+  readonly invert: boolean;
+  readonly alphaBase64?: string;
+  readonly width?: number;
+  readonly height?: number;
+  readonly linear?: MaskLinearGeometry;
+  readonly radial?: MaskRadialGeometry;
+}
+
 export interface EditMask {
   readonly id: string;
   readonly name: string;
@@ -84,11 +116,12 @@ export interface EditMask {
   readonly width: number;
   readonly height: number;
   readonly alphaBase64: string;
+  readonly components: readonly MaskComponent[];
   readonly settings: LocalAdjustSettings;
 }
 
 export interface PhotoEditSettings {
-  readonly version: 2;
+  readonly version: 3;
   readonly crop: CropSettings;
   readonly adjustments: AdjustmentSettings;
   readonly curves: CurvesSettings;
@@ -272,16 +305,96 @@ export function defaultLocalAdjustSettings(): LocalAdjustSettings {
 }
 
 export function createEmptyMask(id: string, name: string, width: number, height: number): EditMask {
-  const alpha = new Uint8Array(Math.max(1, width) * Math.max(1, height));
+  const w = Math.max(1, width);
+  const h = Math.max(1, height);
+  const alpha = new Uint8Array(w * h);
   return {
     id,
     name,
     invert: false,
     amount: 100,
-    width: Math.max(1, width),
-    height: Math.max(1, height),
+    width: w,
+    height: h,
     alphaBase64: uint8ToBase64(alpha),
+    components: [],
     settings: defaultLocalAdjustSettings(),
+  };
+}
+
+export function createBrushComponent(
+  id: string,
+  name: string,
+  mode: MaskCombineMode,
+  width: number,
+  height: number,
+  alphaBase64?: string
+): MaskComponent {
+  const w = Math.max(1, width);
+  const h = Math.max(1, height);
+  return {
+    id,
+    name,
+    kind: 'brush',
+    mode,
+    invert: false,
+    width: w,
+    height: h,
+    alphaBase64: alphaBase64 ?? uint8ToBase64(new Uint8Array(w * h)),
+  };
+}
+
+export function createLinearComponent(
+  id: string,
+  name: string,
+  mode: MaskCombineMode,
+  linear: MaskLinearGeometry
+): MaskComponent {
+  return {
+    id,
+    name,
+    kind: 'linear',
+    mode,
+    invert: false,
+    linear,
+  };
+}
+
+export function createRadialComponent(
+  id: string,
+  name: string,
+  mode: MaskCombineMode,
+  radial: MaskRadialGeometry
+): MaskComponent {
+  return {
+    id,
+    name,
+    kind: 'radial',
+    mode,
+    invert: false,
+    radial,
+  };
+}
+
+export function createAiMaskComponent(
+  id: string,
+  name: string,
+  kind: AiMaskKind,
+  mode: MaskCombineMode,
+  width: number,
+  height: number,
+  alphaBase64: string
+): MaskComponent {
+  const w = Math.max(1, width);
+  const h = Math.max(1, height);
+  return {
+    id,
+    name,
+    kind,
+    mode,
+    invert: false,
+    width: w,
+    height: h,
+    alphaBase64,
   };
 }
 
@@ -303,7 +416,7 @@ export function base64ToUint8(base64: string): Uint8Array {
 
 export function createDefaultSettings(seed: number = Math.random() * 1000): PhotoEditSettings {
   return {
-    version: 2,
+    version: 3,
     crop: defaultCropSettings(),
     adjustments: defaultAdjustmentSettings(),
     curves: defaultCurvesSettings(),
@@ -448,9 +561,124 @@ export function clampLocalAdjustSettings(local: LocalAdjustSettings): LocalAdjus
   };
 }
 
+function clampLinearGeometry(linear: MaskLinearGeometry): MaskLinearGeometry {
+  return {
+    originX: Number.isFinite(linear.originX) ? linear.originX : 0,
+    originY: Number.isFinite(linear.originY) ? linear.originY : 0,
+    dirX: Number.isFinite(linear.dirX) ? linear.dirX : 0,
+    dirY: Number.isFinite(linear.dirY) ? linear.dirY : 1,
+    feather: clamp(linear.feather, [0, 500]),
+  };
+}
+
+function clampRadialGeometry(radial: MaskRadialGeometry): MaskRadialGeometry {
+  return {
+    cx: Number.isFinite(radial.cx) ? radial.cx : 0,
+    cy: Number.isFinite(radial.cy) ? radial.cy : 0,
+    radius: Math.max(0.5, Number.isFinite(radial.radius) ? radial.radius : 0.5),
+    feather: clamp(radial.feather, [0, 100]),
+  };
+}
+
+function clampMaskComponent(component: MaskComponent, maskWidth: number, maskHeight: number): MaskComponent {
+  const kind: MaskComponentKind =
+    component.kind === 'linear' ||
+    component.kind === 'radial' ||
+    component.kind === 'brush' ||
+    component.kind === 'subject' ||
+    component.kind === 'background' ||
+    component.kind === 'sky'
+      ? component.kind
+      : 'brush';
+  const mode: MaskCombineMode =
+    component.mode === 'subtract' || component.mode === 'intersect' || component.mode === 'add'
+      ? component.mode
+      : 'add';
+  const base: MaskComponent = {
+    id: typeof component.id === 'string' && component.id ? component.id : `comp_${Math.random().toString(36).slice(2, 8)}`,
+    name: (typeof component.name === 'string' ? component.name : '').trim() || 'Component',
+    kind,
+    mode,
+    invert: Boolean(component.invert),
+  };
+
+  if (kind === 'linear') {
+    const linear = component.linear ?? {
+      originX: maskWidth * 0.5,
+      originY: maskHeight * 0.5,
+      dirX: 0,
+      dirY: maskHeight * 0.25,
+      feather: 50,
+    };
+    return { ...base, linear: clampLinearGeometry(linear) };
+  }
+
+  if (kind === 'radial') {
+    const radial = component.radial ?? {
+      cx: maskWidth * 0.5,
+      cy: maskHeight * 0.5,
+      radius: Math.min(maskWidth, maskHeight) * 0.25,
+      feather: 50,
+    };
+    return { ...base, radial: clampRadialGeometry(radial) };
+  }
+
+  const width = Math.max(1, Math.round(component.width ?? maskWidth));
+  const height = Math.max(1, Math.round(component.height ?? maskHeight));
+  return {
+    ...base,
+    width,
+    height,
+    alphaBase64:
+      typeof component.alphaBase64 === 'string'
+        ? component.alphaBase64
+        : uint8ToBase64(new Uint8Array(width * height)),
+  };
+}
+
+function migrateMaskComponents(
+  mask: EditMask | (Omit<EditMask, 'components'> & { components?: readonly MaskComponent[] }),
+  width: number,
+  height: number
+): readonly MaskComponent[] {
+  if (Array.isArray(mask.components)) {
+    return mask.components.map((component, index) => {
+      const clamped = clampMaskComponent(component, width, height);
+      if (index === 0 && clamped.mode !== 'add') {
+        return { ...clamped, mode: 'add' as const };
+      }
+      return clamped;
+    });
+  }
+
+  const alphaBase64 =
+    typeof mask.alphaBase64 === 'string' ? mask.alphaBase64 : uint8ToBase64(new Uint8Array(width * height));
+  const alpha = (() => {
+    try {
+      return base64ToUint8(alphaBase64);
+    } catch {
+      return new Uint8Array(width * height);
+    }
+  })();
+  const hasPaint = alpha.some((value) => value > 0);
+  if (!hasPaint) return [];
+
+  return [
+    createBrushComponent(
+      `${mask.id}_brush`,
+      'Brush 1',
+      'add',
+      width,
+      height,
+      alphaBase64
+    ),
+  ];
+}
+
 function clampMask(mask: EditMask): EditMask {
   const width = Math.max(1, Math.round(mask.width));
   const height = Math.max(1, Math.round(mask.height));
+  const components = migrateMaskComponents(mask, width, height);
   return {
     id: mask.id,
     name: mask.name.trim() || 'Mask',
@@ -459,6 +687,7 @@ function clampMask(mask: EditMask): EditMask {
     width,
     height,
     alphaBase64: typeof mask.alphaBase64 === 'string' ? mask.alphaBase64 : uint8ToBase64(new Uint8Array(width * height)),
+    components,
     settings: clampLocalAdjustSettings(mask.settings ?? defaultLocalAdjustSettings()),
   };
 }
@@ -478,7 +707,7 @@ export function clampSettings(settings: PhotoEditSettings): PhotoEditSettings {
   effects.grainSeed = Number.isFinite(sourceEffects.grainSeed) ? sourceEffects.grainSeed : 0;
 
   return {
-    version: 2,
+    version: 3,
     crop: clampCrop(settings.crop),
     adjustments,
     curves: clampCurvesSettings(settings.curves ?? defaultCurvesSettings()),
@@ -539,7 +768,7 @@ export function extractPresetSettings(settings: PhotoEditSettings): PresetSettin
 
 export function applyPresetSettings(base: PhotoEditSettings, preset: PresetSettings): PhotoEditSettings {
   return clampSettings({
-    version: 2,
+    version: 3,
     crop: base.crop,
     adjustments: {
       exposure: preset.exposure,

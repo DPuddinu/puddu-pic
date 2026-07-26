@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import type { BrushToolState, MaskToolKind } from '@/hooks/use-photo-editor';
 import type {
   AdjustmentKey,
+  AiMaskKind,
   ColorGradingGlobalKey,
   ColorWheelRegion,
   CurveChannel,
@@ -14,6 +15,8 @@ import type {
   HslBand,
   HslChannel,
   LocalAdjustSettings,
+  MaskCombineMode,
+  MaskComponent,
 } from '@/lib/photo-editor/types';
 import { LightPanel } from './light-panel';
 import { CurvesPanel } from './curves-panel';
@@ -27,15 +30,23 @@ import { Input } from '@/components/ui/input';
 interface MasksPanelProps {
   readonly masks: readonly EditMask[];
   readonly activeMaskId: string | null;
+  readonly activeComponentId: string | null;
   readonly activeSettings: LocalAdjustSettings | null;
   readonly brush: BrushToolState;
   readonly onSelectMask: (id: string) => void;
+  readonly onSelectComponent: (id: string) => void;
   readonly onAddMask: () => void;
   readonly onDeleteMask: (id: string) => void;
   readonly onRenameMask: (id: string, name: string) => void;
+  readonly onDeleteComponent: (maskId: string, componentId: string) => void;
+  readonly onRenameComponent: (maskId: string, componentId: string, name: string) => void;
   readonly onSetInvert: (id: string, invert: boolean) => void;
   readonly onSetAmount: (id: string, amount: number, opts?: { commit?: boolean }) => void;
   readonly onBrushChange: (patch: Partial<BrushToolState>) => void;
+  readonly onCombineModeChange: (mode: MaskCombineMode) => void;
+  readonly onApplyAiMask: (kind: AiMaskKind) => void;
+  readonly aiMaskLoading: boolean;
+  readonly aiMaskError: string | null;
   readonly onSetAdjustment: (key: AdjustmentKey, value: number, opts?: { commit?: boolean }) => void;
   readonly onSetColorWheel: (region: ColorWheelRegion, hue: number, saturation: number, opts?: { commit?: boolean }) => void;
   readonly onSetColorWheelLuminance: (region: ColorWheelRegion, value: number, opts?: { commit?: boolean }) => void;
@@ -55,18 +66,44 @@ const TOOLS: {
   { id: 'radial', label: 'Radial', icon: Circle },
 ];
 
+const COMBINE_MODES: { readonly id: MaskCombineMode; readonly label: string }[] = [
+  { id: 'add', label: 'Add' },
+  { id: 'subtract', label: 'Subtract' },
+  { id: 'intersect', label: 'Intersect' },
+];
+
+const AI_SELECTS: { readonly id: AiMaskKind; readonly label: string }[] = [
+  { id: 'subject', label: 'Subject' },
+  { id: 'background', label: 'Background' },
+  { id: 'sky', label: 'Sky' },
+];
+
+function modeBadge(mode: MaskCombineMode): string {
+  if (mode === 'subtract') return '−';
+  if (mode === 'intersect') return '∩';
+  return '+';
+}
+
 export function MasksPanel({
   masks,
   activeMaskId,
+  activeComponentId,
   activeSettings,
   brush,
   onSelectMask,
+  onSelectComponent,
   onAddMask,
   onDeleteMask,
   onRenameMask,
+  onDeleteComponent,
+  onRenameComponent,
   onSetInvert,
   onSetAmount,
   onBrushChange,
+  onCombineModeChange,
+  onApplyAiMask,
+  aiMaskLoading,
+  aiMaskError,
   onSetAdjustment,
   onSetColorWheel,
   onSetColorWheelLuminance,
@@ -80,10 +117,10 @@ export function MasksPanel({
   const [draftName, setDraftName] = useState('');
   const skipRenameCommitRef = useRef(false);
 
-  function startRename(mask: EditMask) {
+  function startRename(id: string, name: string) {
     skipRenameCommitRef.current = false;
-    setEditingId(mask.id);
-    setDraftName(mask.name);
+    setEditingId(id);
+    setDraftName(name);
   }
 
   function commitRename() {
@@ -91,14 +128,79 @@ export function MasksPanel({
       skipRenameCommitRef.current = false;
       return;
     }
-    if (!editingId) return;
-    onRenameMask(editingId, draftName);
+    if (!editingId || !active) return;
+    if (editingId === active.id) {
+      onRenameMask(editingId, draftName);
+    } else {
+      onRenameComponent(active.id, editingId, draftName);
+    }
     setEditingId(null);
   }
 
   function cancelRename() {
     skipRenameCommitRef.current = true;
     setEditingId(null);
+  }
+
+  function renderRenameInput() {
+    return (
+      <div className='flex items-center gap-2 rounded-md bg-muted px-2 py-1'>
+        <Input
+          autoFocus
+          value={draftName}
+          onChange={(event) => setDraftName(event.target.value)}
+          onFocus={(event) => event.currentTarget.select()}
+          onBlur={commitRename}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              commitRename();
+            } else if (event.key === 'Escape') {
+              event.preventDefault();
+              cancelRename();
+            }
+          }}
+          className='h-7 text-xs'
+        />
+      </div>
+    );
+  }
+
+  function renderComponentRow(component: MaskComponent) {
+    if (editingId === component.id) return <li key={component.id}>{renderRenameInput()}</li>;
+
+    return (
+      <li key={component.id}>
+        <div
+          className={cn(
+            'flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs',
+            component.id === activeComponentId ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/60'
+          )}
+        >
+          <button
+            type='button'
+            onClick={() => onSelectComponent(component.id)}
+            onDoubleClick={(event) => {
+              event.preventDefault();
+              startRename(component.id, component.name);
+            }}
+            className='min-w-0 flex-1 truncate text-left'
+          >
+            <span className='mr-1.5 inline-block w-3 text-center font-semibold text-muted-foreground'>
+              {modeBadge(component.mode)}
+            </span>
+            {component.name}
+          </button>
+          <button
+            type='button'
+            className='shrink-0 text-muted-foreground hover:text-destructive'
+            onClick={() => active && onDeleteComponent(active.id, component.id)}
+          >
+            Delete
+          </button>
+        </div>
+      </li>
+    );
   }
 
   return (
@@ -117,25 +219,7 @@ export function MasksPanel({
             {masks.map((mask) => (
               <li key={mask.id}>
                 {editingId === mask.id ? (
-                  <div className='flex items-center gap-2 rounded-md bg-muted px-2 py-1'>
-                    <Input
-                      autoFocus
-                      value={draftName}
-                      onChange={(event) => setDraftName(event.target.value)}
-                      onFocus={(event) => event.currentTarget.select()}
-                      onBlur={commitRename}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter') {
-                          event.preventDefault();
-                          commitRename();
-                        } else if (event.key === 'Escape') {
-                          event.preventDefault();
-                          cancelRename();
-                        }
-                      }}
-                      className='h-7 text-xs'
-                    />
-                  </div>
+                  renderRenameInput()
                 ) : (
                   <div
                     className={cn(
@@ -148,7 +232,7 @@ export function MasksPanel({
                       onClick={() => onSelectMask(mask.id)}
                       onDoubleClick={(event) => {
                         event.preventDefault();
-                        startRename(mask);
+                        startRename(mask.id, mask.name);
                       }}
                       className='min-w-0 flex-1 truncate text-left'
                     >
@@ -171,6 +255,35 @@ export function MasksPanel({
 
       {active && (
         <>
+          <div className='space-y-2'>
+            <p className='text-xs font-semibold text-foreground'>Components</p>
+            {active.components.length === 0 ? (
+              <p className='text-xs text-muted-foreground'>Paint or place a gradient to create the first component.</p>
+            ) : (
+              <ul className='space-y-1'>{active.components.map(renderComponentRow)}</ul>
+            )}
+          </div>
+
+          <div className='space-y-2'>
+            <p className='text-xs font-semibold text-foreground'>Combine</p>
+            <div className='flex gap-1 rounded-md bg-muted p-1'>
+              {COMBINE_MODES.map((mode) => (
+                <button
+                  key={mode.id}
+                  type='button'
+                  disabled={active.components.length === 0}
+                  onClick={() => onCombineModeChange(mode.id)}
+                  className={cn(
+                    'flex flex-1 items-center justify-center rounded-sm py-1 text-[10px] font-semibold transition-colors disabled:opacity-40',
+                    brush.combineMode === mode.id ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className='space-y-7 md:space-y-3'>
             <p className='text-xs font-semibold text-foreground'>Tool</p>
             <div className='flex gap-1 rounded-md bg-muted p-1'>
@@ -242,6 +355,35 @@ export function MasksPanel({
             {brush.tool === 'radial' && (
               <p className='text-[10px] text-muted-foreground'>Drag from center to the outer edge. Feather softens the rim.</p>
             )}
+          </div>
+
+          <div className='space-y-2'>
+            <p className='text-xs font-semibold text-foreground'>Select</p>
+            <div className='flex gap-1 rounded-md bg-muted p-1'>
+              {AI_SELECTS.map((item) => (
+                <button
+                  key={item.id}
+                  type='button'
+                  disabled={aiMaskLoading || !active}
+                  onClick={() => onApplyAiMask(item.id)}
+                  className={cn(
+                    'flex flex-1 items-center justify-center rounded-sm py-1 text-[10px] font-semibold transition-colors disabled:opacity-40',
+                    'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            {aiMaskLoading && (
+              <p className='text-[10px] text-muted-foreground'>Running on-device model… first use may download it.</p>
+            )}
+            {aiMaskError && !aiMaskLoading && (
+              <p className='text-[10px] text-destructive'>{aiMaskError}</p>
+            )}
+            <p className='text-[10px] text-muted-foreground'>
+              Uses Add / Subtract / Intersect above. Subject and Background detect people.
+            </p>
           </div>
 
           <div className='h-px bg-border' />

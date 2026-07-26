@@ -75,12 +75,13 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
   const galleryId = gallery?.id || gallery?._id;
   const hasFetchedGallery = galleryLoadState === 'done';
 
-  async function loadPhotos(isFirstPage: boolean = false) {
+  async function loadPhotos(isFirstPage: boolean = false, options?: { merge?: boolean }) {
     if (!galleryId) return;
     if (!isFirstPage && isLoadingPhotosRef.current) return;
 
     isLoadingPhotosRef.current = true;
     const generation = isFirstPage ? ++loadGenerationRef.current : loadGenerationRef.current;
+    const merge = options?.merge === true;
 
     setStatus((prev) => {
       if (!isFirstPage) return 'LoadingMore';
@@ -89,10 +90,15 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     });
 
     const offset = isFirstPage ? 0 : photosLengthRef.current;
+    const limit =
+      isFirstPage && merge
+        ? Math.max(ITEMS_PER_PAGE, photosLengthRef.current + ITEMS_PER_PAGE)
+        : ITEMS_PER_PAGE;
+
     await listPhotosPaginatedAction({
       galleryId,
       clientFingerprint: fingerprint ?? undefined,
-      limit: ITEMS_PER_PAGE,
+      limit,
       offset,
       sortOrder,
       minRating: filters.minRating ?? undefined,
@@ -114,7 +120,15 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
         }));
 
         if (isFirstPage) {
-          setPhotos(mappedPhotos);
+          if (merge) {
+            setPhotos((prev) => {
+              const pageIds = new Set(mappedPhotos.map((photo) => photo.id));
+              const retained = prev.filter((photo) => !pageIds.has(photo.id));
+              return [...mappedPhotos, ...retained];
+            });
+          } else {
+            setPhotos(mappedPhotos);
+          }
         } else {
           const prev = photosRef.current;
           const existingIds = new Set(prev.map((photo) => photo.id));

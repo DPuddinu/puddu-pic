@@ -86,7 +86,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
               }}
               onCopySelection={g.handleCopySelectionForLightroom}
               onDeleteSelected={g.handleDeleteSelected}
-              onUploadComplete={() => g.loadPhotos(true)}
+              onUploadComplete={() => g.loadPhotos(true, { merge: true })}
               onDownloadAll={g.handleDownloadAll}
               onFiltersChange={g.setFilters}
               onSortChange={g.setSortOrder}

@@ -117,7 +117,19 @@ export function useMaskPaintInteraction({
   function syncLayout() {
     if (!canvas) return;
     const next = readCanvasLayout(canvas);
-    if (next) setLayout(next);
+    if (!next) return;
+    setLayout((prev) => {
+      if (
+        prev &&
+        prev.left === next.left &&
+        prev.top === next.top &&
+        prev.width === next.width &&
+        prev.height === next.height
+      ) {
+        return prev;
+      }
+      return next;
+    });
   }
 
   function hitTestLinear(

@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils';
 import type { BrushToolState, EditorMode } from '@/hooks/use-photo-editor';
 import type {
   AdjustmentKey,
+  AiMaskKind,
   ColorGradingGlobalKey,
   ColorWheelRegion,
   CurveChannel,
@@ -13,6 +14,7 @@ import type {
   HslBand,
   HslChannel,
   LocalAdjustSettings,
+  MaskCombineMode,
   PhotoEditSettings,
 } from '@/lib/photo-editor/types';
 import type { BuiltInPreset } from '@/lib/photo-editor/presets';
@@ -46,15 +48,23 @@ interface EditorSidePanelProps {
   readonly setCurvePoints: (channel: CurveChannel, points: readonly CurvePoint[], opts?: { commit?: boolean }) => void;
   readonly masks: readonly EditMask[];
   readonly activeMaskId: string | null;
+  readonly activeComponentId: string | null;
   readonly activeMaskSettings: LocalAdjustSettings | null;
   readonly brush: BrushToolState;
   readonly setActiveMaskId: (id: string) => void;
+  readonly setActiveComponentId: (id: string) => void;
   readonly addMask: () => void;
   readonly deleteMask: (id: string) => void;
   readonly renameMask: (id: string, name: string) => void;
+  readonly deleteMaskComponent: (maskId: string, componentId: string) => void;
+  readonly renameMaskComponent: (maskId: string, componentId: string, name: string) => void;
   readonly setMaskInvert: (id: string, invert: boolean) => void;
   readonly setMaskAmount: (id: string, amount: number, opts?: { commit?: boolean }) => void;
   readonly setBrush: (patch: Partial<BrushToolState>) => void;
+  readonly setCombineMode: (mode: MaskCombineMode) => void;
+  readonly applyAiMask: (kind: AiMaskKind) => void;
+  readonly aiMaskLoading: boolean;
+  readonly aiMaskError: string | null;
   readonly setMaskAdjustment: (key: AdjustmentKey, value: number, opts?: { commit?: boolean }) => void;
   readonly setMaskColorWheel: (region: ColorWheelRegion, hue: number, saturation: number, opts?: { commit?: boolean }) => void;
   readonly setMaskColorWheelLuminance: (region: ColorWheelRegion, value: number, opts?: { commit?: boolean }) => void;
@@ -85,15 +95,23 @@ export function EditorSidePanel({
   setCurvePoints,
   masks,
   activeMaskId,
+  activeComponentId,
   activeMaskSettings,
   brush,
   setActiveMaskId,
+  setActiveComponentId,
   addMask,
   deleteMask,
   renameMask,
+  deleteMaskComponent,
+  renameMaskComponent,
   setMaskInvert,
   setMaskAmount,
   setBrush,
+  setCombineMode,
+  applyAiMask,
+  aiMaskLoading,
+  aiMaskError,
   setMaskAdjustment,
   setMaskColorWheel,
   setMaskColorWheelLuminance,
@@ -185,15 +203,23 @@ export function EditorSidePanel({
         <MasksPanel
           masks={masks}
           activeMaskId={activeMaskId}
+          activeComponentId={activeComponentId}
           activeSettings={activeMaskSettings}
           brush={brush}
           onSelectMask={setActiveMaskId}
+          onSelectComponent={setActiveComponentId}
           onAddMask={addMask}
           onDeleteMask={deleteMask}
           onRenameMask={renameMask}
+          onDeleteComponent={deleteMaskComponent}
+          onRenameComponent={renameMaskComponent}
           onSetInvert={setMaskInvert}
           onSetAmount={setMaskAmount}
           onBrushChange={setBrush}
+          onCombineModeChange={setCombineMode}
+          onApplyAiMask={applyAiMask}
+          aiMaskLoading={aiMaskLoading}
+          aiMaskError={aiMaskError}
           onSetAdjustment={setMaskAdjustment}
           onSetColorWheel={setMaskColorWheel}
           onSetColorWheelLuminance={setMaskColorWheelLuminance}

@@ -58,6 +58,7 @@ export class PhotoEditorRenderer {
   private sourceIsLinear = false;
   private curvesLutTexture: WebGLTexture | null = null;
   private readonly maskTextures = new Map<string, WebGLTexture>();
+  private readonly liveMaskAlphas = new Map<string, { data: Uint8Array; width: number; height: number }>();
 
   private readonly geometryProgram: Program;
   private readonly blurProgram: Program;
@@ -146,14 +147,32 @@ export class PhotoEditorRenderer {
     return created;
   }
 
-  private ensureMaskTexture(maskId: string, alphaBase64: string, width: number, height: number): WebGLTexture {
-    const data = base64ToUint8(alphaBase64);
+  setLiveMaskAlpha(maskId: string, data: Uint8Array, width: number, height: number) {
+    this.liveMaskAlphas.set(maskId, { data, width, height });
     const existing = this.maskTextures.get(maskId);
     if (existing) {
       updateMaskTexture(this.gl, existing, data, width, height);
+      return;
+    }
+    this.maskTextures.set(maskId, createMaskTexture(this.gl, data, width, height));
+  }
+
+  clearLiveMaskAlpha(maskId?: string) {
+    if (maskId) this.liveMaskAlphas.delete(maskId);
+    else this.liveMaskAlphas.clear();
+  }
+
+  private ensureMaskTexture(maskId: string, alphaBase64: string, width: number, height: number): WebGLTexture {
+    const live = this.liveMaskAlphas.get(maskId);
+    const data = live ? live.data : base64ToUint8(alphaBase64);
+    const texWidth = live ? live.width : width;
+    const texHeight = live ? live.height : height;
+    const existing = this.maskTextures.get(maskId);
+    if (existing) {
+      updateMaskTexture(this.gl, existing, data, texWidth, texHeight);
       return existing;
     }
-    const texture = createMaskTexture(this.gl, data, width, height);
+    const texture = createMaskTexture(this.gl, data, texWidth, texHeight);
     this.maskTextures.set(maskId, texture);
     return texture;
   }
@@ -431,6 +450,7 @@ export class PhotoEditorRenderer {
     if (this.curvesLutTexture) this.gl.deleteTexture(this.curvesLutTexture);
     for (const texture of this.maskTextures.values()) this.gl.deleteTexture(texture);
     this.maskTextures.clear();
+    this.liveMaskAlphas.clear();
     for (const target of this.targets.values()) target.destroy();
     this.targets.clear();
   }

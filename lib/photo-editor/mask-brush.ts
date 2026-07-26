@@ -22,6 +22,13 @@ export interface BrushStrokeParams {
   readonly erase: boolean;
 }
 
+export type BrushStampBounds = {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+};
+
 export function paintBrushStamp(
   alpha: Uint8Array,
   width: number,
@@ -29,7 +36,7 @@ export function paintBrushStamp(
   cx: number,
   cy: number,
   params: BrushStrokeParams
-) {
+): BrushStampBounds | null {
   const radius = Math.max(0.5, params.size * 0.5);
   const feather = Math.max(0, Math.min(1, params.feather / 100));
   const flow = Math.max(0, Math.min(1, params.flow / 100));
@@ -42,6 +49,7 @@ export function paintBrushStamp(
   const maxX = Math.min(width - 1, Math.ceil(cx + radius + 1));
   const minY = Math.max(0, Math.floor(cy - radius - 1));
   const maxY = Math.min(height - 1, Math.ceil(cy + radius + 1));
+  if (minX > maxX || minY > maxY) return null;
 
   for (let y = minY; y <= maxY; y++) {
     for (let x = minX; x <= maxX; x++) {
@@ -63,6 +71,8 @@ export function paintBrushStamp(
         : Math.max(current, delta);
     }
   }
+
+  return { minX, maxX, minY, maxY };
 }
 
 export async function floatImageToJpegBlob(image: FloatImage, quality = 0.85): Promise<Blob> {
