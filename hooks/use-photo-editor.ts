@@ -34,7 +34,19 @@ import {
   type EditMask,
   type PhotoEditSettings,
 } from '@/lib/photo-editor/types';
-import { createHistory, pushHistory, redoHistory, undoHistory, type HistoryState } from '@/lib/photo-editor/history';
+import {
+  chronologicalEntries,
+  createHistoryEntry,
+  createInitialEditorHistory,
+  jumpToHistoryIndex,
+  MAX_HISTORY_PAST,
+  pushHistory,
+  redoHistory,
+  undoHistory,
+  withPresentSettings,
+  type EditorHistory,
+  type HistoryEntry,
+} from '@/lib/photo-editor/history';
 import { BUILT_IN_PRESETS, findBuiltInPreset } from '@/lib/photo-editor/presets';
 import { PhotoEditorRenderer } from '@/lib/photo-editor/gl/renderer';
 import { renderPreview, exportEditedBlob } from '@/lib/photo-editor/export';
@@ -47,6 +59,11 @@ import {
   encodeFloatImageCache,
   type FloatImage,
 } from '@/lib/photo-editor/float-image';
+import {
+  loadLocalSourceCache,
+  putLocalSourceCache,
+  savePersistedLocalSourceCache,
+} from '@/lib/photo-editor/local-source-cache';
 import { isRawFilename } from '@/lib/photo-editor/raw-formats';
 import { floatImageToJpegBlob, maskDimensionsForSource, paintBrushStamp } from '@/lib/photo-editor/mask-brush';
 import {
@@ -70,6 +87,14 @@ import {
   deletePhotoPresetAction,
   type CustomPreset,
 } from '@/actions/photo-presets';
+import {
+  createPhotoEditSnapshotAction,
+  deletePhotoEditSnapshotAction,
+  getPhotoEditAction,
+  renamePhotoEditSnapshotAction,
+  upsertPhotoEditHistoryAction,
+  type PhotoEditSnapshot,
+} from '@/actions/photo-edits';
 import { triggerDownload } from '@/lib/download';
 import { toast } from 'sonner';
 
@@ -77,6 +102,35 @@ const PREVIEW_MIN_LONG_EDGE = 1500;
 const EXPORT_MIME = 'image/jpeg';
 const EXPORT_QUALITY = 1;
 const DRAFT_SAVE_DEBOUNCE_MS = 400;
+const HISTORY_SAVE_DEBOUNCE_MS = 400;
+
+const ADJUSTMENT_LABELS: Record<AdjustmentKey, string> = {
+  exposure: 'Exposure',
+  contrast: 'Contrast',
+  highlights: 'Highlights',
+  shadows: 'Shadows',
+  whites: 'Whites',
+  blacks: 'Blacks',
+  temperature: 'Temperature',
+  saturation: 'Saturation',
+  vibrance: 'Vibrance',
+  clarity: 'Clarity',
+  texture: 'Texture',
+  dehaze: 'Dehaze',
+};
+
+const EFFECT_LABELS: Record<EffectSliderKey, string> = {
+  vignetteAmount: 'Vignette',
+  ortonAmount: 'Orton',
+  grainAmount: 'Grain',
+  grainSize: 'Grain size',
+};
+
+const AI_MASK_LABELS: Record<AiMaskKind, string> = {
+  subject: 'AI subject',
+  background: 'AI background',
+  sky: 'AI sky',
+};
 
 function previewMaxLongEdge(
   canvas: HTMLCanvasElement,
@@ -101,7 +155,7 @@ function previewMaxLongEdge(
   return Math.max(2, Math.min(cappedSafe, Math.max(PREVIEW_MIN_LONG_EDGE, withZoomHeadroom)));
 }
 
-export type EditorMode = 'adjust' | 'effects' | 'presets' | 'masks';
+export type EditorMode = 'adjust' | 'effects' | 'presets' | 'masks' | 'history';
 
 export type MaskToolKind = 'brush' | 'linear' | 'radial';
 
@@ -111,7 +165,7 @@ export interface BrushToolState {
   readonly feather: number;
   readonly flow: number;
   readonly erase: boolean;
-  readonly combineMode: MaskCombineMode;
+  readonly combineMode: MaskCombineMode | null;
 }
 
 function createComponentId(): string {
@@ -144,10 +198,11 @@ function sourceFilename(source: PhotoEditorSource): string | undefined {
 export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [history, setHistory] = useState<HistoryState<PhotoEditSettings>>(() => createHistory(createDefaultSettings()));
+  const [history, setHistory] = useState<EditorHistory>(() => createInitialEditorHistory());
   const [mode, setMode] = useState<EditorMode>('adjust');
   const [beforeAfter, setBeforeAfter] = useState(false);
   const [customPresets, setCustomPresets] = useState<CustomPreset[]>([]);
+  const [snapshots, setSnapshots] = useState<PhotoEditSnapshot[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const isSavingRef = useRef(false);
   const [activeMaskId, setActiveMaskIdState] = useState<string | null>(null);
@@ -167,7 +222,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       setTipUv(null);
       return;
     }
-    const mask = history.present.masks.find((item) => item.id === maskId);
+    const mask = history.present.settings.masks.find((item) => item.id === maskId);
     const component = mask?.components.find((item) => item.id === componentId);
     if (!mask || !component || mask.width <= 0 || mask.height <= 0) {
       setPaintOriginUv(null);
@@ -200,6 +255,15 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       });
       return;
     }
+    if (component.kind === 'subject' || component.kind === 'background' || component.kind === 'sky') {
+      setBrushState((current) => ({
+        ...current,
+        feather: component.feather ?? 0,
+      }));
+      setPaintOriginUv(null);
+      setTipUv(null);
+      return;
+    }
     if (component.kind === 'brush') {
       setBrushState((current) => (current.tool === 'brush' ? current : { ...current, tool: 'brush' }));
     }
@@ -210,6 +274,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   function setActiveComponentId(id: string | null) {
     setActiveComponentIdState(id);
     setPendingNewComponent(false);
+    setBrushState((current) => (current.combineMode === null ? current : { ...current, combineMode: null }));
     if (id) setMaskOverlayVisible(true);
     syncMaskGuides(activeMaskId, id);
   }
@@ -217,8 +282,9 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   function setActiveMaskId(id: string | null) {
     setActiveMaskIdState(id);
     setPendingNewComponent(false);
+    setBrushState((current) => (current.combineMode === null ? current : { ...current, combineMode: null }));
     if (id) setMaskOverlayVisible(true);
-    const mask = history.present.masks.find((item) => item.id === id);
+    const mask = history.present.settings.masks.find((item) => item.id === id);
     const nextComponentId = mask?.components[0]?.id ?? null;
     setActiveComponentIdState(nextComponentId);
     syncMaskGuides(id, nextComponentId);
@@ -234,7 +300,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     feather: 50,
     flow: 70,
     erase: false,
-    combineMode: 'add',
+    combineMode: null,
   });
   const brushRef = useRef(brush);
   useEffect(() => {
@@ -243,14 +309,17 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
   function updateMaskInHistory(maskId: string, updater: (mask: EditMask) => EditMask) {
     setHistory((current) => {
-      const currentMask = current.present.masks.find((item) => item.id === maskId);
+      const currentMask = current.present.settings.masks.find((item) => item.id === maskId);
       if (!currentMask) return current;
       return {
         ...current,
-        present: clampSettings({
-          ...current.present,
-          masks: current.present.masks.map((item) => (item.id === maskId ? updater(item) : item)),
-        }),
+        present: withPresentSettings(
+          current.present,
+          clampSettings({
+            ...current.present.settings,
+            masks: current.present.settings.masks.map((item) => (item.id === maskId ? updater(item) : item)),
+          })
+        ),
       };
     });
   }
@@ -277,6 +346,15 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
           radial: { ...comp.radial!, feather },
         }))
       );
+      return;
+    }
+    if (component.kind === 'subject' || component.kind === 'background' || component.kind === 'sky') {
+      updateMaskInHistory(mask.id, (item) =>
+        replaceMaskComponent(item, component.id, (comp) => ({
+          ...comp,
+          feather,
+        }))
+      );
     }
   }
 
@@ -287,17 +365,16 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     setMaskOverlayVisible(true);
     strokeMaskIdRef.current = mask.id;
     strokeComponentIdRef.current = component.id;
-    strokeStartRef.current = settings;
+    strokeStartRef.current = history.present;
     shapeGestureRef.current = 'transform';
   }
 
   function setBrush(patch: Partial<BrushToolState>) {
-    const nextTool = patch.tool ?? brush.tool;
     if (patch.combineMode !== undefined && patch.combineMode !== brush.combineMode) {
-      setPendingNewComponent(true);
+      setPendingNewComponent(patch.combineMode !== null);
     }
     setBrushState((current) => ({ ...current, ...patch }));
-    if (patch.feather !== undefined && nextTool === 'linear') {
+    if (patch.feather !== undefined) {
       const mask = settings.masks.find((item) => item.id === activeMaskId);
       const component = mask?.components.find((item) => item.id === activeComponentId);
       if (component?.kind === 'linear' && component.linear && mask) {
@@ -311,8 +388,6 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
           y: (component.linear.originY + ny * featherPx) / mask.height,
         });
       }
-      rebakeActiveShapeComponent(patch.feather);
-    } else if (patch.feather !== undefined && nextTool === 'radial') {
       rebakeActiveShapeComponent(patch.feather);
     }
   }
@@ -360,13 +435,13 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   const strokeRafRef = useRef(0);
   const strokeMaskIdRef = useRef<string | null>(null);
   const strokeComponentIdRef = useRef<string | null>(null);
-  const strokeStartRef = useRef<PhotoEditSettings | null>(null);
+  const strokeStartRef = useRef<HistoryEntry | null>(null);
   const shapeStartUvRef = useRef<{ x: number; y: number } | null>(null);
   const shapeGestureRef = useRef<'create' | 'transform'>('create');
-  const settingsRef = useRef(history.present);
-  settingsRef.current = history.present;
+  const settingsRef = useRef(history.present.settings);
+  settingsRef.current = history.present.settings;
 
-  const settings = history.present;
+  const settings = history.present.settings;
   const activeMask = settings.masks.find((mask) => mask.id === activeMaskId) ?? null;
   const activeComponent = activeMask?.components.find((component) => component.id === activeComponentId) ?? null;
 
@@ -375,7 +450,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       if (activeComponentId !== null) setActiveComponentIdState(null);
       return;
     }
-    const mask = history.present.masks.find((item) => item.id === activeMaskId);
+    const mask = history.present.settings.masks.find((item) => item.id === activeMaskId);
     if (!mask) {
       setActiveMaskIdState(null);
       setActiveComponentIdState(null);
@@ -401,10 +476,22 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       | { readonly kind: 'raw'; readonly image: FloatImage };
 
     async function loadLocal(file: File): Promise<LoadedSource> {
+      const key = `local:${file.name}:${file.size}:${file.lastModified}`;
+      const cached = await loadLocalSourceCache(key);
+      if (cached) return cached;
+
       if (isRawFilename(file.name)) {
-        return { kind: 'raw', image: await decodeRawBytesToFloat(await file.arrayBuffer()) };
+        const image = await decodeRawBytesToFloat(await file.arrayBuffer());
+        const entry = { kind: 'raw' as const, image };
+        putLocalSourceCache(key, entry);
+        void savePersistedLocalSourceCache(key, entry);
+        return entry;
       }
-      return { kind: 'raster', bitmap: await decodeRasterBitmap(file) };
+
+      const bitmap = await decodeRasterBitmap(file);
+      putLocalSourceCache(key, { kind: 'raster', bitmap });
+      void savePersistedLocalSourceCache(key, { kind: 'raster', bitmap });
+      return { kind: 'raster', bitmap: await createImageBitmap(bitmap) };
     }
 
     async function loadRemote(photoId: string, remoteFilename?: string): Promise<LoadedSource> {
@@ -517,24 +604,47 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
           if (cancelled) return;
 
-          const draft = loadEditorDraft(loadKey);
-          if (cancelled) return;
-          if (draft) {
-            setHistory(draft.history);
-            const restoredMaskId =
-              draft.activeMaskId && draft.history.present.masks.some((mask) => mask.id === draft.activeMaskId)
-                ? draft.activeMaskId
-                : (draft.history.present.masks[0]?.id ?? null);
-            const restoredMask = draft.history.present.masks.find((mask) => mask.id === restoredMaskId);
-            setActiveMaskIdState(restoredMaskId);
-            setActiveComponentIdState(restoredMask?.components[0]?.id ?? null);
-            setPendingNewComponent(false);
+          let restoredHistory = createInitialEditorHistory();
+          let restoredMaskId: string | null = null;
+          let restoredSnapshots: PhotoEditSnapshot[] = [];
+
+          if (source.kind === 'remote') {
+            const remoteEdit = await getPhotoEditAction(source.photoId).catch(() => null);
+            if (cancelled) return;
+            if (remoteEdit) {
+              restoredHistory = remoteEdit.history;
+              restoredSnapshots = [...remoteEdit.snapshots];
+              restoredMaskId = remoteEdit.history.present.settings.masks[0]?.id ?? null;
+            } else {
+              const draft = loadEditorDraft(loadKey);
+              if (draft) {
+                restoredHistory = draft.history;
+                restoredMaskId =
+                  draft.activeMaskId &&
+                  draft.history.present.settings.masks.some((mask) => mask.id === draft.activeMaskId)
+                    ? draft.activeMaskId
+                    : (draft.history.present.settings.masks[0]?.id ?? null);
+              }
+            }
           } else {
-            setHistory(createHistory(createDefaultSettings()));
-            setActiveMaskIdState(null);
-            setActiveComponentIdState(null);
-            setPendingNewComponent(false);
+            const draft = loadEditorDraft(loadKey);
+            if (draft) {
+              restoredHistory = draft.history;
+              restoredMaskId =
+                draft.activeMaskId &&
+                draft.history.present.settings.masks.some((mask) => mask.id === draft.activeMaskId)
+                  ? draft.activeMaskId
+                  : (draft.history.present.settings.masks[0]?.id ?? null);
+            }
           }
+
+          if (cancelled) return;
+          setHistory(restoredHistory);
+          setSnapshots(restoredSnapshots);
+          const restoredMask = restoredHistory.present.settings.masks.find((mask) => mask.id === restoredMaskId);
+          setActiveMaskIdState(restoredMaskId);
+          setActiveComponentIdState(restoredMask?.components[0]?.id ?? null);
+          setPendingNewComponent(false);
           setAiMaskError(null);
           setLoadState('ready');
         })
@@ -595,6 +705,21 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   }, [history, activeMaskId, loadKey, loadState]);
 
   useEffect(() => {
+    if (loadState !== 'ready' || source.kind !== 'remote') return;
+
+    const photoId = source.photoId;
+    const timeoutId = window.setTimeout(() => {
+      void upsertPhotoEditHistoryAction(photoId, history).catch(() => {
+        // ignore transient persistence failures
+      });
+    }, HISTORY_SAVE_DEBOUNCE_MS);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [history, loadState, source]);
+
+  useEffect(() => {
     if (loadState !== 'ready') return;
     const canvas = previewCanvasRef.current;
     if (!canvas) return;
@@ -647,39 +772,46 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     return () => cancelAnimationFrame(renderFrameRef.current);
   }, [settings, beforeAfter, loadState, mode, activeMaskId, maskOverlayVisible, previewLayoutTick]);
 
-  function commit(next: PhotoEditSettings) {
-    setHistory((current) => pushHistory(current, clampSettings(next)));
+  function commit(next: PhotoEditSettings, label: string) {
+    setHistory((current) => pushHistory(current, createHistoryEntry(label, next), MAX_HISTORY_PAST));
   }
 
   function updateDraft(next: PhotoEditSettings) {
-    setHistory((current) => ({ ...current, present: clampSettings(next) }));
+    setHistory((current) => ({
+      ...current,
+      present: withPresentSettings(current.present, next),
+    }));
   }
 
   function setAdjustment(key: AdjustmentKey, value: number, options?: { commit?: boolean }) {
     setHistory((current) => {
-      const next = clampSettings({
-        ...current.present,
+      const nextSettings = clampSettings({
+        ...current.present.settings,
         adjustments: {
-          ...current.present.adjustments,
+          ...current.present.settings.adjustments,
           [key]: clampAdjustment(key, value),
         },
       });
-      if (options?.commit) return pushHistory(current, next);
-      return { ...current, present: next };
+      if (options?.commit) {
+        return pushHistory(current, createHistoryEntry(ADJUSTMENT_LABELS[key], nextSettings), MAX_HISTORY_PAST);
+      }
+      return { ...current, present: withPresentSettings(current.present, nextSettings) };
     });
   }
 
   function setEffect(key: EffectSliderKey, value: number, options?: { commit?: boolean }) {
     setHistory((current) => {
-      const next = clampSettings({
-        ...current.present,
+      const nextSettings = clampSettings({
+        ...current.present.settings,
         effects: {
-          ...current.present.effects,
+          ...current.present.settings.effects,
           [key]: clampEffect(key, value),
         },
       });
-      if (options?.commit) return pushHistory(current, next);
-      return { ...current, present: next };
+      if (options?.commit) {
+        return pushHistory(current, createHistoryEntry(EFFECT_LABELS[key], nextSettings), MAX_HISTORY_PAST);
+      }
+      return { ...current, present: withPresentSettings(current.present, nextSettings) };
     });
   }
 
@@ -695,7 +827,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
         },
       },
     };
-    if (options?.commit) commit(next);
+    if (options?.commit) commit(next, 'Color grading');
     else updateDraft(next);
   }
 
@@ -710,7 +842,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
         },
       },
     };
-    if (options?.commit) commit(next);
+    if (options?.commit) commit(next, 'Color grading');
     else updateDraft(next);
   }
 
@@ -722,7 +854,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
         [key]: clampColorGradingGlobal(key, value),
       },
     };
-    if (options?.commit) commit(next);
+    if (options?.commit) commit(next, 'Color grading');
     else updateDraft(next);
   }
 
@@ -737,7 +869,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
         },
       },
     };
-    if (options?.commit) commit(next);
+    if (options?.commit) commit(next, 'HSL');
     else updateDraft(next);
   }
 
@@ -749,12 +881,13 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
         [channel]: points,
       }),
     };
-    if (options?.commit) commit(next);
+    if (options?.commit) commit(next, 'Curves');
     else updateDraft(next);
   }
 
   function updateMaskLocal(
     updater: (local: LocalAdjustSettings) => LocalAdjustSettings,
+    label: string,
     options?: { commit?: boolean }
   ) {
     if (!activeMaskId) return;
@@ -765,7 +898,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
         mask.id === activeMaskId ? { ...mask, settings: updater(mask.settings) } : mask
       ),
     };
-    if (options?.commit) commit(next);
+    if (options?.commit) commit(next, label);
     else updateDraft(next);
   }
 
@@ -776,6 +909,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
         ...local,
         adjustments: { ...local.adjustments, [key]: clampAdjustment(key, value) },
       }),
+      `Mask ${ADJUSTMENT_LABELS[key]}`,
       options
     );
   }
@@ -793,6 +927,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
           },
         },
       }),
+      'Mask color grading',
       options
     );
   }
@@ -809,6 +944,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
           },
         },
       }),
+      'Mask color grading',
       options
     );
   }
@@ -822,6 +958,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
           [key]: clampColorGradingGlobal(key, value),
         },
       }),
+      'Mask color grading',
       options
     );
   }
@@ -838,6 +975,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
           },
         },
       }),
+      'Mask HSL',
       options
     );
   }
@@ -851,6 +989,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
           [channel]: points,
         }),
       }),
+      'Mask curves',
       options
     );
   }
@@ -861,6 +1000,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
         ...local,
         ortonAmount: clampEffect('ortonAmount', value),
       }),
+      'Mask Orton',
       options
     );
   }
@@ -869,7 +1009,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     const dims = maskDimensionsForSource(sourceSizeRef.current.width, sourceSizeRef.current.height);
     const id = createId();
     const mask = createEmptyMask(id, `Mask ${settings.masks.length + 1}`, dims.width, dims.height);
-    commit({ ...settings, masks: [...settings.masks, mask] });
+    commit({ ...settings, masks: [...settings.masks, mask] }, 'Add mask');
     setActiveMaskIdState(id);
     setActiveComponentIdState(null);
     setPendingNewComponent(false);
@@ -879,7 +1019,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
   function deleteMask(maskId: string) {
     const nextMasks = settings.masks.filter((mask) => mask.id !== maskId);
-    commit({ ...settings, masks: nextMasks });
+    commit({ ...settings, masks: nextMasks }, 'Delete mask');
     if (activeMaskId === maskId) {
       const nextId = nextMasks[0]?.id ?? null;
       const nextMask = nextMasks[0];
@@ -893,20 +1033,26 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   function renameMask(maskId: string, name: string) {
     const trimmed = name.trim();
     if (!trimmed) return;
-    commit({
-      ...settings,
-      masks: settings.masks.map((mask) => (mask.id === maskId ? { ...mask, name: trimmed } : mask)),
-    });
+    commit(
+      {
+        ...settings,
+        masks: settings.masks.map((mask) => (mask.id === maskId ? { ...mask, name: trimmed } : mask)),
+      },
+      'Rename mask'
+    );
   }
 
   function deleteMaskComponent(maskId: string, componentId: string) {
     const mask = settings.masks.find((item) => item.id === maskId);
     if (!mask) return;
     const nextMask = removeMaskComponent(mask, componentId);
-    commit({
-      ...settings,
-      masks: settings.masks.map((item) => (item.id === maskId ? nextMask : item)),
-    });
+    commit(
+      {
+        ...settings,
+        masks: settings.masks.map((item) => (item.id === maskId ? nextMask : item)),
+      },
+      'Delete mask component'
+    );
     if (activeComponentId === componentId) {
       const nextComponentId = nextMask.components[0]?.id ?? null;
       setActiveComponentIdState(nextComponentId);
@@ -920,27 +1066,30 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     if (!trimmed) return;
     const mask = settings.masks.find((item) => item.id === maskId);
     if (!mask) return;
-    commit({
-      ...settings,
-      masks: settings.masks.map((item) =>
-        item.id === maskId
-          ? {
-              ...item,
-              components: item.components.map((component) =>
-                component.id === componentId ? { ...component, name: trimmed } : component
-              ),
-            }
-          : item
-      ),
-    });
+    commit(
+      {
+        ...settings,
+        masks: settings.masks.map((item) =>
+          item.id === maskId
+            ? {
+                ...item,
+                components: item.components.map((component) =>
+                  component.id === componentId ? { ...component, name: trimmed } : component
+                ),
+              }
+            : item
+        ),
+      },
+      'Rename mask component'
+    );
   }
 
-  function setCombineMode(mode: MaskCombineMode) {
+  function setCombineMode(mode: MaskCombineMode | null) {
     setBrushState((current) => ({ ...current, combineMode: mode }));
-    setPendingNewComponent(true);
+    setPendingNewComponent(mode !== null);
   }
 
-  async function applyAiMask(kind: AiMaskKind) {
+  function applyAiMask(kind: AiMaskKind) {
     if (aiMaskInFlightRef.current) return;
     if (!activeMaskId) {
       toast.error('Add or select a mask first');
@@ -953,81 +1102,107 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     }
 
     const maskId = activeMaskId;
+    const currentMask = settingsRef.current.masks.find((item) => item.id === maskId);
+    if (!currentMask) {
+      toast.error('Mask not found');
+      return;
+    }
+    const combineMode = brushRef.current.combineMode;
+    if (currentMask.components.length > 0 && combineMode === null) {
+      toast.error('Select Add, Subtract, or Intersect to create a new component');
+      return;
+    }
+
+    const width = currentMask.width;
+    const height = currentMask.height;
+    const feather = brushRef.current.feather;
+
     aiMaskInFlightRef.current = true;
     setAiMaskLoading(true);
     setAiMaskError(null);
     setMaskOverlayVisible(true);
 
-    try {
-      const currentMask = settingsRef.current.masks.find((item) => item.id === maskId);
-      if (!currentMask) {
-        throw new Error('Mask not found');
+    void (async () => {
+      try {
+        await new Promise<void>((resolve) => {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => resolve());
+          });
+        });
+
+        const imageBlob = await blobFromTexImageSource(bitmap);
+        const alpha = await segmentMask({
+          kind,
+          image: bitmap,
+          imageBlob,
+          width,
+          height,
+        });
+
+        const latestMask = settingsRef.current.masks.find((item) => item.id === maskId);
+        if (!latestMask) {
+          throw new Error('Mask not found');
+        }
+
+        const mode: MaskCombineMode = combineMode ?? 'add';
+        const componentId = createComponentId();
+        const name = nextComponentName(latestMask.components, kind);
+        const component = createAiMaskComponent(
+          componentId,
+          name,
+          kind,
+          mode,
+          latestMask.width,
+          latestMask.height,
+          uint8ToBase64(alpha),
+          feather
+        );
+        const nextMask = upsertMaskComponent(latestMask, component);
+        commit(
+          {
+            ...settingsRef.current,
+            masks: settingsRef.current.masks.map((item) => (item.id === maskId ? nextMask : item)),
+          },
+          AI_MASK_LABELS[kind]
+        );
+        setActiveComponentIdState(componentId);
+        setPendingNewComponent(false);
+        setBrushState((current) => ({ ...current, combineMode: null }));
+        syncMaskGuides(maskId, componentId);
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : 'AI mask failed';
+        setAiMaskError(message);
+        toast.error(message);
+      } finally {
+        aiMaskInFlightRef.current = false;
+        setAiMaskLoading(false);
       }
-
-      const imageBlob = await blobFromTexImageSource(bitmap);
-      const alpha = await segmentMask({
-        kind,
-        image: bitmap,
-        imageBlob,
-        width: currentMask.width,
-        height: currentMask.height,
-        feather: brushRef.current.feather,
-      });
-
-      const latestMask = settingsRef.current.masks.find((item) => item.id === maskId);
-      if (!latestMask) {
-        throw new Error('Mask not found');
-      }
-
-      const mode: MaskCombineMode =
-        latestMask.components.length === 0 ? 'add' : brushRef.current.combineMode;
-      const componentId = createComponentId();
-      const name = nextComponentName(latestMask.components, kind);
-      const component = createAiMaskComponent(
-        componentId,
-        name,
-        kind,
-        mode,
-        latestMask.width,
-        latestMask.height,
-        uint8ToBase64(alpha)
-      );
-      const nextMask = upsertMaskComponent(latestMask, component);
-      commit({
-        ...settingsRef.current,
-        masks: settingsRef.current.masks.map((item) => (item.id === maskId ? nextMask : item)),
-      });
-      setActiveComponentIdState(componentId);
-      setPendingNewComponent(false);
-      syncMaskGuides(maskId, componentId);
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'AI mask failed';
-      setAiMaskError(message);
-      toast.error(message);
-    } finally {
-      aiMaskInFlightRef.current = false;
-      setAiMaskLoading(false);
-    }
+    })();
   }
 
   function setMaskInvert(maskId: string, invert: boolean) {
-    commit({
-      ...settings,
-      masks: settings.masks.map((mask) => (mask.id === maskId ? { ...mask, invert } : mask)),
-    });
+    commit(
+      {
+        ...settings,
+        masks: settings.masks.map((mask) => (mask.id === maskId ? { ...mask, invert } : mask)),
+      },
+      'Invert mask'
+    );
   }
 
   function setMaskAmount(maskId: string, amount: number, options?: { commit?: boolean }) {
     setMaskOverlayVisible(true);
     setHistory((current) => {
-      const next = clampSettings({
-        ...current.present,
-        masks: current.present.masks.map((mask) =>
+      const nextSettings = clampSettings({
+        ...current.present.settings,
+        masks: current.present.settings.masks.map((mask) =>
           mask.id === maskId ? { ...mask, amount: Math.min(100, Math.max(0, amount)) } : mask
         ),
       });
-      if (options?.commit) return pushHistory(current, next);
-      return { ...current, present: next };
+      if (options?.commit) {
+        return pushHistory(current, createHistoryEntry('Mask amount', nextSettings), MAX_HISTORY_PAST);
+      }
+      return { ...current, present: withPresentSettings(current.present, nextSettings) };
     });
   }
 
@@ -1046,7 +1221,8 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       return { mask, component, created: false };
     }
 
-    const mode: MaskCombineMode = mask.components.length === 0 ? 'add' : brushRef.current.combineMode;
+    const mode: MaskCombineMode =
+      mask.components.length === 0 ? 'add' : (brushRef.current.combineMode ?? 'add');
     const id = createComponentId();
     const name = nextComponentName(mask.components, tool);
     let component: MaskComponent;
@@ -1083,7 +1259,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     if (tool !== 'linear' && tool !== 'radial') return;
 
     setHistory((current) => {
-      const currentMask = current.present.masks.find((item) => item.id === maskId);
+      const currentMask = current.present.settings.masks.find((item) => item.id === maskId);
       if (!currentMask) return current;
 
       const x0 = startUv.x * currentMask.width;
@@ -1124,9 +1300,9 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
       if (!nextComponent) return current;
       const nextMask = upsertMaskComponent(currentMask, nextComponent);
-      const next = clampSettings({
-        ...current.present,
-        masks: current.present.masks.map((item) => (item.id === maskId ? nextMask : item)),
+      const nextSettings = clampSettings({
+        ...current.present.settings,
+        masks: current.present.settings.masks.map((item) => (item.id === maskId ? nextMask : item)),
       });
 
       if (syncedLinearFeather !== null) {
@@ -1137,7 +1313,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
         });
       }
 
-      return { ...current, present: next };
+      return { ...current, present: withPresentSettings(current.present, nextSettings) };
     });
   }
 
@@ -1305,22 +1481,36 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     const mask = settings.masks.find((item) => item.id === activeMaskId);
     if (!mask) return;
     setMaskOverlayVisible(true);
-    strokeStartRef.current = settings;
+    strokeStartRef.current = history.present;
     shapeStartUvRef.current = { x: uvX, y: uvY };
     shapeGestureRef.current = 'create';
 
     const tool = brushRef.current.tool;
-    const forceNew = pendingNewComponent || mask.components.length === 0;
+    const combineMode = brushRef.current.combineMode;
+    const canEditExisting =
+      Boolean(activeComponentId) &&
+      mask.components.some((component) => component.id === activeComponentId && component.kind === tool);
+
+    if (mask.components.length > 0 && combineMode === null && !canEditExisting) {
+      toast.error('Select Add, Subtract, or Intersect to create a new component');
+      return;
+    }
+
+    const forceNew = mask.components.length === 0 || combineMode !== null;
     const resolved = resolveStrokeComponent(mask, tool, forceNew);
     setPendingNewComponent(false);
 
     if (resolved.created) {
+      setBrushState((current) => ({ ...current, combineMode: null }));
       setHistory((current) => ({
         ...current,
-        present: clampSettings({
-          ...current.present,
-          masks: current.present.masks.map((item) => (item.id === mask.id ? resolved.mask : item)),
-        }),
+        present: withPresentSettings(
+          current.present,
+          clampSettings({
+            ...current.present.settings,
+            masks: current.present.settings.masks.map((item) => (item.id === mask.id ? resolved.mask : item)),
+          })
+        ),
       }));
     }
 
@@ -1357,7 +1547,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     setMaskOverlayVisible(true);
     strokeMaskIdRef.current = mask.id;
     strokeComponentIdRef.current = component.id;
-    strokeStartRef.current = settings;
+    strokeStartRef.current = history.present;
     shapeStartUvRef.current = { x: originX, y: originY };
     shapeGestureRef.current = 'transform';
     clearBrushStrokeBuffers();
@@ -1403,10 +1593,11 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       const composedAlpha = uint8ToBase64(composed);
       previewRendererRef.current?.clearLiveMaskAlpha(maskId);
       setHistory((current) => {
-        const mask = current.present.masks.find((item) => item.id === maskId);
+        const mask = current.present.settings.masks.find((item) => item.id === maskId);
+        const past = [...current.past, start];
         if (!mask) {
           return {
-            past: [...current.past, start],
+            past: past.length > MAX_HISTORY_PAST ? past.slice(past.length - MAX_HISTORY_PAST) : past,
             present: current.present,
             future: [],
           };
@@ -1427,20 +1618,28 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
           ),
         };
         return {
-          past: [...current.past, start],
-          present: clampSettings({
-            ...current.present,
-            masks: current.present.masks.map((item) => (item.id === maskId ? nextMask : item)),
-          }),
+          past: past.length > MAX_HISTORY_PAST ? past.slice(past.length - MAX_HISTORY_PAST) : past,
+          present: createHistoryEntry(
+            'Brush',
+            clampSettings({
+              ...current.present.settings,
+              masks: current.present.settings.masks.map((item) => (item.id === maskId ? nextMask : item)),
+            })
+          ),
           future: [],
         };
       });
     } else if (maskId && start) {
-      setHistory((current) => ({
-        past: [...current.past, start],
-        present: current.present,
-        future: [],
-      }));
+      const tool = brushRef.current.tool;
+      const label = tool === 'linear' ? 'Linear' : tool === 'radial' ? 'Radial' : 'Mask';
+      setHistory((current) => {
+        const past = [...current.past, start];
+        return {
+          past: past.length > MAX_HISTORY_PAST ? past.slice(past.length - MAX_HISTORY_PAST) : past,
+          present: createHistoryEntry(label, current.present.settings),
+          future: [],
+        };
+      });
     }
 
     clearBrushStrokeBuffers();
@@ -1453,11 +1652,11 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   function applyBuiltInPreset(presetId: string) {
     const preset = findBuiltInPreset(presetId);
     if (!preset) return;
-    commit(applyPresetSettings(settings, preset.settings));
+    commit(applyPresetSettings(settings, preset.settings), `Preset: ${preset.name}`);
   }
 
   function applyCustomPreset(preset: CustomPreset) {
-    commit(applyPresetSettings(settings, preset.settings));
+    commit(applyPresetSettings(settings, preset.settings), `Preset: ${preset.name}`);
   }
 
   async function saveCurrentAsPreset(name: string) {
@@ -1486,20 +1685,36 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   function undo() {
     setHistory((current) => {
       const next = undoHistory(current);
-      return { ...next, present: clampSettings(next.present) };
+      return {
+        ...next,
+        present: withPresentSettings(next.present, next.present.settings),
+      };
     });
   }
 
   function redo() {
     setHistory((current) => {
       const next = redoHistory(current);
-      return { ...next, present: clampSettings(next.present) };
+      return {
+        ...next,
+        present: withPresentSettings(next.present, next.present.settings),
+      };
+    });
+  }
+
+  function jumpToHistory(index: number) {
+    setHistory((current) => {
+      const next = jumpToHistoryIndex(current, index);
+      return {
+        ...next,
+        present: withPresentSettings(next.present, next.present.settings),
+      };
     });
   }
 
   function resetAll() {
     const next = createDefaultSettings(settings.effects.grainSeed);
-    setHistory(createHistory(next));
+    setHistory(createInitialEditorHistory(next));
     setActiveMaskIdState(null);
     setActiveComponentIdState(null);
     setPendingNewComponent(false);
@@ -1508,6 +1723,57 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     clearEditorDraft(loadKey);
   }
 
+  async function createSnapshot(name: string) {
+    const trimmed = name.trim() || `Snapshot ${snapshots.length + 1}`;
+    if (source.kind === 'remote') {
+      const created = await createPhotoEditSnapshotAction(source.photoId, trimmed, settings);
+      setSnapshots((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
+      return created;
+    }
+    const local: PhotoEditSnapshot = {
+      id: `local_snap_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+      photoId: 'local',
+      name: trimmed,
+      settings: clampSettings(settings),
+      createdAt: new Date().toISOString(),
+    };
+    setSnapshots((prev) => [local, ...prev]);
+    return local;
+  }
+
+  async function renameSnapshot(id: string, name: string) {
+    const trimmed = name.trim();
+    if (!trimmed) throw new Error('Snapshot name is required');
+    if (source.kind === 'remote') {
+      const updated = await renamePhotoEditSnapshotAction(id, trimmed);
+      setSnapshots((prev) => prev.map((item) => (item.id === id ? updated : item)));
+      return updated;
+    }
+    let updated: PhotoEditSnapshot | null = null;
+    setSnapshots((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        updated = { ...item, name: trimmed };
+        return updated;
+      })
+    );
+    if (!updated) throw new Error('Snapshot not found');
+    return updated;
+  }
+
+  async function deleteSnapshot(id: string) {
+    if (source.kind === 'remote') {
+      await deletePhotoEditSnapshotAction(id);
+    }
+    setSnapshots((prev) => prev.filter((item) => item.id !== id));
+  }
+
+  function restoreSnapshot(snapshot: PhotoEditSnapshot) {
+    commit(snapshot.settings, `Snapshot: ${snapshot.name}`);
+  }
+
+  const historyEntries = chronologicalEntries(history);
+  const activeHistoryIndex = history.past.length;
   const isDirty = history.past.length > 0;
   const canUndo = history.past.length > 0;
   const canRedo = history.future.length > 0;
@@ -1624,6 +1890,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     setPaintOriginUv,
     tipUv,
     setTipUv,
+    maskOverlayVisible,
     addMask,
     deleteMask,
     renameMask,
@@ -1654,6 +1921,14 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     deletePreset,
     undo,
     redo,
+    jumpToHistory,
+    historyEntries,
+    activeHistoryIndex,
+    snapshots,
+    createSnapshot,
+    renameSnapshot,
+    deleteSnapshot,
+    restoreSnapshot,
     canUndo,
     canRedo,
     resetAll,

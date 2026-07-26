@@ -53,6 +53,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
   const [status, setStatus] = useState<'LoadingFirstPage' | 'CanLoadMore' | 'LoadingMore' | 'Exhausted'>('LoadingFirstPage');
   const [filteredTotalCount, setFilteredTotalCount] = useState(0);
   const [selectedPhotoIds, setSelectedPhotoIds] = useState<Set<string>>(new Set());
+  const [deleteSelectedOpen, setDeleteSelectedOpen] = useState(false);
   const [isEditingGalleryName, setIsEditingGalleryName] = useState(false);
   const [galleryNameInput, setGalleryNameInput] = useState(seededGallery?.name ?? '');
   const [isSavingGalleryName, setIsSavingGalleryName] = useState(false);
@@ -239,19 +240,22 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
 
   async function handleDeleteSelected() {
     if (selectedPhotoIds.size === 0) return;
-    if (confirm(`Are you sure you want to delete ${selectedPhotoIds.size} selected photos?`)) {
-      const ids = Array.from(selectedPhotoIds);
-      setPhotos((prev) => prev.filter((photo) => !selectedPhotoIds.has(photo.id)));
-      setFilteredTotalCount((prev) => Math.max(0, prev - ids.length));
-      setSelectedPhotoIds(new Set());
-      const { error } = await to(Promise.all(ids.map((id) => deletePhotoAction(id))));
-      if (error) {
-        toast.error('Could not delete photos');
-        void loadPhotos(true);
-        return;
-      }
-      toast.success(`Deleted ${ids.length} photos`);
+    setDeleteSelectedOpen(true);
+  }
+
+  async function confirmDeleteSelected() {
+    const ids = Array.from(selectedPhotoIds);
+    setDeleteSelectedOpen(false);
+    setPhotos((prev) => prev.filter((photo) => !selectedPhotoIds.has(photo.id)));
+    setFilteredTotalCount((prev) => Math.max(0, prev - ids.length));
+    setSelectedPhotoIds(new Set());
+    const { error } = await to(Promise.all(ids.map((id) => deletePhotoAction(id))));
+    if (error) {
+      toast.error('Could not delete photos');
+      void loadPhotos(true);
+      return;
     }
+    toast.success(`Deleted ${ids.length} photos`);
   }
 
   function handlePhotoRateOptimistic(photoId: string, newRating: number) {
@@ -489,6 +493,9 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     handlePhotoSelectClick,
     handlePhotoImageClick: (photoId: string) => setPhotoInUrl(photoId),
     handleDeleteSelected,
+    confirmDeleteSelected,
+    deleteSelectedOpen,
+    setDeleteSelectedOpen,
     handlePhotoRateOptimistic,
     handlePhotoRateConfirmed,
     handlePhotoColorOptimistic,

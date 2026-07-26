@@ -1,4 +1,5 @@
 import { fillLinearMask, fillRadialMask } from './mask-shapes';
+import { aiFeatherRadius, featherAlpha } from './segmentation/resample';
 import {
   base64ToUint8,
   uint8ToBase64,
@@ -11,12 +12,16 @@ function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
 
+function isAiMaskKind(kind: MaskComponent['kind']): boolean {
+  return kind === 'subject' || kind === 'background' || kind === 'sky';
+}
+
 export function rasterizeComponent(
   component: MaskComponent,
   width: number,
   height: number
 ): Uint8Array {
-  const alpha = new Uint8Array(width * height);
+  let alpha = new Uint8Array(width * height);
 
   if (component.kind === 'linear' && component.linear) {
     fillLinearMask(
@@ -57,6 +62,14 @@ export function rasterizeComponent(
       }
     } catch {
       // leave empty
+    }
+
+    if (isAiMaskKind(component.kind)) {
+      const feather = typeof component.feather === 'number' ? component.feather : 0;
+      const radius = aiFeatherRadius(feather, width, height);
+      if (radius > 0) {
+        alpha = new Uint8Array(featherAlpha(alpha, width, height, radius));
+      }
     }
   }
 

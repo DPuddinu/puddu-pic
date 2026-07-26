@@ -364,11 +364,11 @@ void main() {
   }
 
   float temperature = uTemperature / 100.0;
-  float miredShift = temperature * 0.35;
+  float miredShift = temperature * 2.8;
   color.rgb *= vec3(
-    1.0 + 0.18 * miredShift + 0.04 * miredShift * miredShift,
-    1.0 + 0.02 * miredShift,
-    1.0 - 0.22 * miredShift + 0.03 * miredShift * miredShift
+    1.0 + 0.35 * miredShift + 0.08 * miredShift * miredShift,
+    1.0 + 0.04 * miredShift,
+    1.0 - 0.42 * miredShift + 0.06 * miredShift * miredShift
   );
 
   color.rgb *= pow(2.0, uExposure);

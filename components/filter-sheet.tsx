@@ -54,7 +54,7 @@ function FilterContent({ filters, onFiltersChange }: FilterContentProps) {
         <div className='flex items-center justify-between'>
           <h3 className='text-sm font-medium'>Filter by rating</h3>
           {filters.minRating !== null && (
-            <button type='button' onClick={() => onFiltersChange({ ...filters, minRating: null })} className='text-[10px] text-muted-foreground hover:underline'>
+            <button type='button' onClick={() => onFiltersChange({ ...filters, minRating: null })} className='cursor-pointer text-[10px] text-muted-foreground hover:underline'>
               Clear
             </button>
           )}
@@ -71,7 +71,7 @@ function FilterContent({ filters, onFiltersChange }: FilterContentProps) {
         <div className='flex items-center justify-between'>
           <h3 className='text-sm font-medium'>Filter by color</h3>
           {filters.color !== null && (
-            <button type='button' onClick={() => onFiltersChange({ ...filters, color: null })} className='text-[10px] text-muted-foreground hover:underline'>
+            <button type='button' onClick={() => onFiltersChange({ ...filters, color: null })} className='cursor-pointer text-[10px] text-muted-foreground hover:underline'>
               Clear
             </button>
           )}
@@ -83,7 +83,7 @@ function FilterContent({ filters, onFiltersChange }: FilterContentProps) {
               type='button'
               onClick={() => handleColorClick(c.name)}
               className={cn(
-                'size-8 rounded-full transition-all hover:scale-110',
+                'size-8 cursor-pointer rounded-full transition-all hover:scale-110',
                 c.class,
                 filters.color === c.name ? 'ring-2 ring-offset-2 ring-primary' : 'opacity-60 hover:opacity-100'
               )}

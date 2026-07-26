@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { Circle, Paintbrush, Square } from 'lucide-react';
+import { Circle, Cloud, Image, Paintbrush, Square, User } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { BrushToolState, MaskToolKind } from '@/hooks/use-photo-editor';
 import type {
@@ -43,7 +43,7 @@ interface MasksPanelProps {
   readonly onSetInvert: (id: string, invert: boolean) => void;
   readonly onSetAmount: (id: string, amount: number, opts?: { commit?: boolean }) => void;
   readonly onBrushChange: (patch: Partial<BrushToolState>) => void;
-  readonly onCombineModeChange: (mode: MaskCombineMode) => void;
+  readonly onCombineModeChange: (mode: MaskCombineMode | null) => void;
   readonly onApplyAiMask: (kind: AiMaskKind) => void;
   readonly aiMaskLoading: boolean;
   readonly aiMaskError: string | null;
@@ -72,10 +72,14 @@ const COMBINE_MODES: { readonly id: MaskCombineMode; readonly label: string }[] 
   { id: 'intersect', label: 'Intersect' },
 ];
 
-const AI_SELECTS: { readonly id: AiMaskKind; readonly label: string }[] = [
-  { id: 'subject', label: 'Subject' },
-  { id: 'background', label: 'Background' },
-  { id: 'sky', label: 'Sky' },
+const AI_SELECTS: {
+  readonly id: AiMaskKind;
+  readonly label: string;
+  readonly icon: typeof User;
+}[] = [
+  { id: 'subject', label: 'Subject', icon: User },
+  { id: 'background', label: 'Background', icon: Image },
+  { id: 'sky', label: 'Sky', icon: Cloud },
 ];
 
 function modeBadge(mode: MaskCombineMode): string {
@@ -184,7 +188,7 @@ export function MasksPanel({
               event.preventDefault();
               startRename(component.id, component.name);
             }}
-            className='min-w-0 flex-1 truncate text-left'
+            className='min-w-0 flex-1 cursor-pointer truncate text-left'
           >
             <span className='mr-1.5 inline-block w-3 text-center font-semibold text-muted-foreground'>
               {modeBadge(component.mode)}
@@ -193,7 +197,7 @@ export function MasksPanel({
           </button>
           <button
             type='button'
-            className='shrink-0 text-muted-foreground hover:text-destructive'
+            className='shrink-0 cursor-pointer text-muted-foreground hover:text-destructive'
             onClick={() => active && onDeleteComponent(active.id, component.id)}
           >
             Delete
@@ -234,13 +238,13 @@ export function MasksPanel({
                         event.preventDefault();
                         startRename(mask.id, mask.name);
                       }}
-                      className='min-w-0 flex-1 truncate text-left'
+                      className='min-w-0 flex-1 cursor-pointer truncate text-left'
                     >
                       {mask.name}
                     </button>
                     <button
                       type='button'
-                      className='shrink-0 text-muted-foreground hover:text-destructive'
+                      className='shrink-0 cursor-pointer text-muted-foreground hover:text-destructive'
                       onClick={() => onDeleteMask(mask.id)}
                     >
                       Delete
@@ -272,9 +276,11 @@ export function MasksPanel({
                   key={mode.id}
                   type='button'
                   disabled={active.components.length === 0}
-                  onClick={() => onCombineModeChange(mode.id)}
+                  onClick={() =>
+                    onCombineModeChange(brush.combineMode === mode.id ? null : mode.id)
+                  }
                   className={cn(
-                    'flex flex-1 items-center justify-center rounded-sm py-1 text-[10px] font-semibold transition-colors disabled:opacity-40',
+                    'flex flex-1 cursor-pointer items-center justify-center rounded-sm py-1 text-[10px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40',
                     brush.combineMode === mode.id ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'
                   )}
                 >
@@ -286,25 +292,51 @@ export function MasksPanel({
 
           <div className='space-y-7 md:space-y-3'>
             <p className='text-xs font-semibold text-foreground'>Tool</p>
-            <div className='flex gap-1 rounded-md bg-muted p-1'>
-              {TOOLS.map((tool) => {
-                const Icon = tool.icon;
-                return (
-                  <button
-                    key={tool.id}
-                    type='button'
-                    onClick={() => onBrushChange({ tool: tool.id, erase: tool.id === 'brush' ? brush.erase : false })}
-                    className={cn(
-                      'flex flex-1 items-center justify-center gap-1 rounded-sm py-1 text-[10px] font-semibold transition-colors',
-                      brush.tool === tool.id ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'
-                    )}
-                  >
-                    <Icon className='size-3.5 shrink-0' aria-hidden />
-                    {tool.label}
-                  </button>
-                );
-              })}
+            <div className='space-y-1 rounded-md bg-muted p-1'>
+              <div className='flex gap-1'>
+                {TOOLS.map((tool) => {
+                  const Icon = tool.icon;
+                  return (
+                    <button
+                      key={tool.id}
+                      type='button'
+                      onClick={() => onBrushChange({ tool: tool.id, erase: tool.id === 'brush' ? brush.erase : false })}
+                      className={cn(
+                        'flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-sm py-1 text-[10px] font-semibold transition-colors',
+                        brush.tool === tool.id ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      <Icon className='size-3.5 shrink-0' aria-hidden />
+                      {tool.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className='flex gap-1'>
+                {AI_SELECTS.map((item) => {
+                  const Icon = item.icon;
+                  const needsCombine = active.components.length > 0 && brush.combineMode === null;
+                  return (
+                    <button
+                      key={item.id}
+                      type='button'
+                      disabled={!active || needsCombine}
+                      onClick={() => onApplyAiMask(item.id)}
+                      className={cn(
+                        'flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-sm py-1 text-[10px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                        'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      <Icon className='size-3.5 shrink-0' aria-hidden />
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
+            {aiMaskError && !aiMaskLoading && (
+              <p className='text-[10px] text-destructive'>{aiMaskError}</p>
+            )}
 
             {brush.tool === 'brush' && (
               <>
@@ -355,35 +387,6 @@ export function MasksPanel({
             {brush.tool === 'radial' && (
               <p className='text-[10px] text-muted-foreground'>Drag from center to the outer edge. Feather softens the rim.</p>
             )}
-          </div>
-
-          <div className='space-y-2'>
-            <p className='text-xs font-semibold text-foreground'>Select</p>
-            <div className='flex gap-1 rounded-md bg-muted p-1'>
-              {AI_SELECTS.map((item) => (
-                <button
-                  key={item.id}
-                  type='button'
-                  disabled={aiMaskLoading || !active}
-                  onClick={() => onApplyAiMask(item.id)}
-                  className={cn(
-                    'flex flex-1 items-center justify-center rounded-sm py-1 text-[10px] font-semibold transition-colors disabled:opacity-40',
-                    'text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-            {aiMaskLoading && (
-              <p className='text-[10px] text-muted-foreground'>Running on-device model… first use may download it.</p>
-            )}
-            {aiMaskError && !aiMaskLoading && (
-              <p className='text-[10px] text-destructive'>{aiMaskError}</p>
-            )}
-            <p className='text-[10px] text-muted-foreground'>
-              Uses Add / Subtract / Intersect above. Subject and Background detect people.
-            </p>
           </div>
 
           <div className='h-px bg-border' />

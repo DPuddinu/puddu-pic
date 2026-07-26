@@ -43,7 +43,7 @@ export function SortPopover({ value, onChange }: SortPopoverProps) {
                 setOpen(false);
               }}
               className={cn(
-                'flex items-center justify-between rounded-sm px-2 py-1.5 text-sm transition-colors hover:bg-accent hover:text-accent-foreground',
+                'flex cursor-pointer items-center justify-between rounded-sm px-2 py-1.5 text-sm transition-colors hover:bg-accent hover:text-accent-foreground',
                 value === option.value ? 'bg-accent/50 font-medium' : 'text-muted-foreground'
               )}
             >

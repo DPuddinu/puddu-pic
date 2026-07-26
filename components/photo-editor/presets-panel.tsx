@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Pencil, Save, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
@@ -42,6 +43,7 @@ export function PresetsPanel({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [overwritingId, setOverwritingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [presetToDelete, setPresetToDelete] = useState<CustomPreset | null>(null);
 
   const categoryPresets =
     activeCategory === 'personal' ? [] : builtInPresets.filter((preset) => preset.category === activeCategory);
@@ -74,8 +76,10 @@ export function PresetsPanel({
     });
   }
 
-  async function handleDelete(preset: CustomPreset) {
-    if (!confirm(`Delete preset "${preset.name}"?`)) return;
+  async function handleDeleteConfirm() {
+    if (!presetToDelete) return;
+    const preset = presetToDelete;
+    setPresetToDelete(null);
     setDeletingId(preset.id);
     await onDeletePreset(preset.id).finally(() => {
       setDeletingId(null);
@@ -91,7 +95,7 @@ export function PresetsPanel({
             type='button'
             onClick={() => setActiveCategory(category.id)}
             className={cn(
-              'rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors',
+              'cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors',
               activeCategory === category.id
                 ? 'bg-muted text-foreground'
                 : 'text-muted-foreground hover:text-foreground'
@@ -132,7 +136,7 @@ export function PresetsPanel({
                   <button
                     type='button'
                     onClick={() => onApplyCustom(preset)}
-                    className='flex-1 truncate text-left text-xs hover:text-primary'
+                    className='flex-1 cursor-pointer truncate text-left text-xs hover:text-primary'
                     title='Apply preset'
                   >
                     {preset.name}
@@ -144,7 +148,7 @@ export function PresetsPanel({
                         setNameDialog({ mode: 'rename', preset });
                         setNameInput(preset.name);
                       }}
-                      className='rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground'
+                      className='cursor-pointer rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground'
                       title='Rename'
                       aria-label='Rename preset'
                     >
@@ -155,7 +159,7 @@ export function PresetsPanel({
                       onClick={() => handleOverwrite(preset)}
                       disabled={overwritingId === preset.id}
                       className={cn(
-                        'rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground',
+                        'cursor-pointer rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground',
                         overwritingId === preset.id && 'opacity-50'
                       )}
                       title='Overwrite with current settings'
@@ -165,10 +169,10 @@ export function PresetsPanel({
                     </button>
                     <button
                       type='button'
-                      onClick={() => handleDelete(preset)}
+                      onClick={() => setPresetToDelete(preset)}
                       disabled={deletingId === preset.id}
                       className={cn(
-                        'rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive',
+                        'cursor-pointer rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive',
                         deletingId === preset.id && 'opacity-50'
                       )}
                       title='Delete'
@@ -189,7 +193,7 @@ export function PresetsPanel({
               key={preset.id}
               type='button'
               onClick={() => onApplyBuiltIn(preset.id)}
-              className='rounded-md border border-input px-2.5 py-1 text-xs hover:bg-muted'
+              className='cursor-pointer rounded-md border border-input px-2.5 py-1 text-xs hover:bg-muted'
             >
               {preset.name}
             </button>
@@ -221,6 +225,16 @@ export function PresetsPanel({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={presetToDelete !== null}
+        onOpenChange={(open) => !open && setPresetToDelete(null)}
+        title='Delete preset?'
+        description={`"${presetToDelete?.name ?? ''}" will be permanently deleted. This cannot be undone.`}
+        onConfirm={() => {
+          void handleDeleteConfirm();
+        }}
+      />
     </div>
   );
 }

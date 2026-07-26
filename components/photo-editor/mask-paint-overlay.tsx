@@ -7,6 +7,7 @@ import { infiniteLineThrough, linearFeatherOffsetPx } from '@/lib/photo-editor/m
 
 interface MaskPaintOverlayProps {
   readonly enabled: boolean;
+  readonly showGuides: boolean;
   readonly canvas: HTMLCanvasElement | null;
   readonly brush: BrushToolState;
   readonly paintOriginUv: { x: number; y: number } | null;
@@ -27,6 +28,7 @@ const ROTATE_CURSOR =
 
 export function MaskPaintOverlay({
   enabled,
+  showGuides,
   canvas,
   brush,
   paintOriginUv,
@@ -112,7 +114,7 @@ export function MaskPaintOverlay({
           lineSpan
         )
       : null;
-  const showLinearGuide = Boolean(layout && brush.tool === 'linear' && paintOriginUv && displayTip);
+  const showLinearGuide = Boolean(showGuides && layout && brush.tool === 'linear' && paintOriginUv && displayTip);
 
   const featherCursor = Math.abs(falloffDirX) > Math.abs(falloffDirY) ? 'ew-resize' : 'ns-resize';
   const cursorStyle =
@@ -136,7 +138,7 @@ export function MaskPaintOverlay({
       onPointerCancel={handlePointerUp}
       onPointerLeave={handlePointerLeave}
     >
-      {layout && brush.tool === 'brush' && displayTip && (
+      {showGuides && layout && brush.tool === 'brush' && displayTip && (
         <MaskBrushGuide
           tipLeft={tipLeft}
           tipTop={tipTop}
@@ -150,7 +152,7 @@ export function MaskPaintOverlay({
         <MaskLinearGuide solidLine={solidLine} midLine={midLine} featherLine={featherLine} />
       )}
 
-      {layout && brush.tool === 'radial' && paintOriginUv && displayTip && radialRadiusPx > 0.5 && (
+      {showGuides && layout && brush.tool === 'radial' && paintOriginUv && displayTip && radialRadiusPx > 0.5 && (
         <MaskRadialGuide
           originLeft={originLeft}
           originTop={originTop}

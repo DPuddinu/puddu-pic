@@ -5,6 +5,7 @@ import { Link } from 'next-view-transitions';
 import { GalleryToolbar } from '@/components/gallery-toolbar';
 import { GalleryPhotoGrid } from '@/components/gallery-photo-grid';
 import { GalleryPageSkeleton } from '@/components/gallery-page-skeleton';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { useGalleryView } from '@/hooks/use-gallery-view';
 
 interface GalleryViewProps {
@@ -19,7 +20,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
     return (
       <div className='flex flex-col items-center justify-center py-20 text-center'>
         <p className='text-muted-foreground text-lg'>Select a gallery to view photos.</p>
-        <Link href='/galleries' className='mt-4 text-primary hover:underline'>
+        <Link href='/galleries' className='mt-4 cursor-pointer text-primary hover:underline'>
           View all galleries
         </Link>
       </div>
@@ -30,7 +31,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
     return (
       <div className='flex flex-col items-center justify-center py-20 text-center'>
         <p className='text-muted-foreground text-lg'>Gallery not found.</p>
-        <Link href='/' className='mt-4 text-primary hover:underline'>
+        <Link href='/' className='mt-4 cursor-pointer text-primary hover:underline'>
           Go back to galleries
         </Link>
       </div>
@@ -120,6 +121,16 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
           onPhotoEdited={() => g.loadPhotos(true)}
         />
       )}
+
+      <ConfirmDialog
+        open={g.deleteSelectedOpen}
+        onOpenChange={g.setDeleteSelectedOpen}
+        title='Delete selected photos?'
+        description={`This will permanently delete ${g.selectedPhotoIds.size} selected ${g.selectedPhotoIds.size === 1 ? 'photo' : 'photos'}. This cannot be undone.`}
+        onConfirm={() => {
+          void g.confirmDeleteSelected();
+        }}
+      />
     </div>
   );
 }

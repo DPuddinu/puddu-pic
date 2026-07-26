@@ -71,7 +71,7 @@ function Slider({
       >
         <SliderPrimitive.Track className='relative h-1.5 w-full grow rounded-full bg-muted'>
           <SliderPrimitive.Indicator className='h-full rounded-full bg-primary' />
-          <SliderPrimitive.Thumb className='z-10 size-4 rounded-full border-2 border-background bg-foreground shadow-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50' />
+          <SliderPrimitive.Thumb className='z-10 size-4 cursor-grab rounded-full border-2 border-background bg-foreground shadow-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing disabled:pointer-events-none disabled:opacity-50' />
         </SliderPrimitive.Track>
       </SliderPrimitive.Control>
     </SliderPrimitive.Root>

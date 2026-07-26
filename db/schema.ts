@@ -38,3 +38,21 @@ export const photoPresets = sqliteTable('photo_presets', {
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
   updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
 });
+
+export const photoEdits = sqliteTable('photo_edits', {
+  photoId: text('photo_id')
+    .primaryKey()
+    .references(() => photos.id, { onDelete: 'cascade' }),
+  historyJson: text('history_json').notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
+});
+
+export const photoEditSnapshots = sqliteTable('photo_edit_snapshots', {
+  id: text('id').primaryKey().$defaultFn(() => createId()),
+  photoId: text('photo_id')
+    .notNull()
+    .references(() => photos.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  settingsJson: text('settings_json').notNull(),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
+});

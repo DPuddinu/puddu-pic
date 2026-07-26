@@ -5,6 +5,7 @@ import { Trash2, Check, Download } from 'lucide-react';
 import { useState } from 'react';
 import { StarRating } from './star-rating';
 import { usePhotoActions } from '@/hooks/use-photo-actions';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { cn, to } from '@/lib/utils';
 import { getPhotoDownloadUrlAction } from '@/actions/photos';
 import { triggerDownload } from '@/lib/download';
@@ -38,6 +39,7 @@ interface PhotoCardProps {
 
 export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, color, caption, filename, isSelected, onImageClick, onSelectClick, onRateOptimistic, onRateConfirmed, onColorOptimistic, onColorConfirmed, onDeleted }: PhotoCardProps) {
   const [loaded, setLoaded] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const { handleRate, handleColorSelect, handleDelete, isAdmin, fingerprint } = usePhotoActions(id, {
     onRateOptimistic,
     onRateConfirmed,
@@ -62,7 +64,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
       <button
         type='button'
         onClick={handleDownload}
-        className='absolute left-2 top-2 z-10 rounded-full bg-black/60 p-1.5 text-white transition-opacity hover:bg-black/80'
+        className='absolute left-2 top-2 z-10 cursor-pointer rounded-full bg-black/60 p-1.5 text-white transition-opacity hover:bg-black/80'
         title='Download photo'
         aria-label='Download photo'
       >
@@ -71,8 +73,11 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
       {isAdmin && (
         <button
           type='button'
-          onClick={handleDelete}
-          className='absolute right-2 top-2 z-10 rounded-full bg-destructive/90 p-1.5 text-destructive-foreground transition-opacity '
+          onClick={(e) => {
+            e.stopPropagation();
+            setDeleteOpen(true);
+          }}
+          className='absolute right-2 top-2 z-10 cursor-pointer rounded-full bg-destructive/90 p-1.5 text-destructive-foreground transition-opacity'
           title='Delete photo'
           aria-label='Delete photo'
         >
@@ -144,7 +149,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
                 type='button'
                 onClick={() => handleColorSelect(c.name, color)}
                 className={cn(
-                  'size-3 rounded-full transition-[transform,opacity] hover:scale-125',
+                  'size-3 cursor-pointer rounded-full transition-[transform,opacity] hover:scale-125',
                   c.class,
                   color === c.name ? 'ring-2 ring-offset-2 ring-primary scale-110' : 'opacity-40 hover:opacity-100'
                 )}
@@ -155,6 +160,17 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title='Delete photo?'
+        description='This photo will be permanently deleted. This cannot be undone.'
+        onConfirm={() => {
+          setDeleteOpen(false);
+          void handleDelete();
+        }}
+      />
     </div>
   );
 }

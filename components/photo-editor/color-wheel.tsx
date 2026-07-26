@@ -120,7 +120,7 @@ export function ColorWheel({ hue, saturation, label, size = 96, onChange, onComm
           }}
         />
       </div>
-      <button type='button' className='text-[10px] font-medium text-muted-foreground hover:text-foreground' onDoubleClick={handleDoubleClick}>
+      <button type='button' className='cursor-pointer text-[10px] font-medium text-muted-foreground hover:text-foreground' onDoubleClick={handleDoubleClick}>
         {label}
       </button>
     </div>

@@ -104,6 +104,7 @@ export interface MaskComponent {
   readonly alphaBase64?: string;
   readonly width?: number;
   readonly height?: number;
+  readonly feather?: number;
   readonly linear?: MaskLinearGeometry;
   readonly radial?: MaskRadialGeometry;
 }
@@ -382,7 +383,8 @@ export function createAiMaskComponent(
   mode: MaskCombineMode,
   width: number,
   height: number,
-  alphaBase64: string
+  alphaBase64: string,
+  feather = 0
 ): MaskComponent {
   const w = Math.max(1, width);
   const h = Math.max(1, height);
@@ -395,6 +397,7 @@ export function createAiMaskComponent(
     width: w,
     height: h,
     alphaBase64,
+    feather: clamp(feather, [0, 100]),
   };
 }
 
@@ -625,6 +628,7 @@ function clampMaskComponent(component: MaskComponent, maskWidth: number, maskHei
 
   const width = Math.max(1, Math.round(component.width ?? maskWidth));
   const height = Math.max(1, Math.round(component.height ?? maskHeight));
+  const isAi = kind === 'subject' || kind === 'background' || kind === 'sky';
   return {
     ...base,
     width,
@@ -633,6 +637,7 @@ function clampMaskComponent(component: MaskComponent, maskWidth: number, maskHei
       typeof component.alphaBase64 === 'string'
         ? component.alphaBase64
         : uint8ToBase64(new Uint8Array(width * height)),
+    ...(isAi ? { feather: clamp(typeof component.feather === 'number' ? component.feather : 0, [0, 100]) } : {}),
   };
 }
 
@@ -829,6 +834,33 @@ export function isPresetSettings(value: unknown): value is PresetSettings {
   if (!isHslSettings(record.hsl)) return false;
   if (!isCurvesSettings(record.curves)) return false;
   return true;
+}
+
+export function isPhotoEditSettings(value: unknown): value is PhotoEditSettings {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.adjustments === 'object' &&
+    record.adjustments !== null &&
+    typeof record.effects === 'object' &&
+    record.effects !== null &&
+    typeof record.crop === 'object' &&
+    record.crop !== null
+  );
+}
+
+export function serializePhotoEditSettings(settings: PhotoEditSettings): string {
+  return JSON.stringify(clampSettings(settings));
+}
+
+export function parsePhotoEditSettings(json: string): PhotoEditSettings | null {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (!isPhotoEditSettings(parsed)) return null;
+    return clampSettings(parsed);
+  } catch {
+    return null;
+  }
 }
 
 export function serializePresetSettings(settings: PresetSettings): string {

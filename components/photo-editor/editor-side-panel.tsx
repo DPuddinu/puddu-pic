@@ -18,7 +18,9 @@ import type {
   PhotoEditSettings,
 } from '@/lib/photo-editor/types';
 import type { BuiltInPreset } from '@/lib/photo-editor/presets';
+import type { HistoryEntry } from '@/lib/photo-editor/history';
 import type { CustomPreset } from '@/actions/photo-presets';
+import type { PhotoEditSnapshot } from '@/actions/photo-edits';
 import { LightPanel } from './light-panel';
 import { CurvesPanel } from './curves-panel';
 import { ColorPanel } from './color-panel';
@@ -27,12 +29,14 @@ import { HslPanel } from './hsl-panel';
 import { EffectsPanel } from './effects-panel';
 import { PresetsPanel } from './presets-panel';
 import { MasksPanel } from './masks-panel';
+import { HistoryPanel } from './history-panel';
 
 const MODE_TABS: { readonly value: EditorMode; readonly label: string }[] = [
   { value: 'adjust', label: 'Adjust' },
   { value: 'masks', label: 'Masks' },
   { value: 'effects', label: 'Effects' },
   { value: 'presets', label: 'Presets' },
+  { value: 'history', label: 'History' },
 ];
 
 interface EditorSidePanelProps {
@@ -61,7 +65,7 @@ interface EditorSidePanelProps {
   readonly setMaskInvert: (id: string, invert: boolean) => void;
   readonly setMaskAmount: (id: string, amount: number, opts?: { commit?: boolean }) => void;
   readonly setBrush: (patch: Partial<BrushToolState>) => void;
-  readonly setCombineMode: (mode: MaskCombineMode) => void;
+  readonly setCombineMode: (mode: MaskCombineMode | null) => void;
   readonly applyAiMask: (kind: AiMaskKind) => void;
   readonly aiMaskLoading: boolean;
   readonly aiMaskError: string | null;
@@ -80,6 +84,14 @@ interface EditorSidePanelProps {
   readonly renamePreset: (id: string, name: string) => Promise<unknown>;
   readonly overwritePreset: (id: string) => Promise<unknown>;
   readonly deletePreset: (id: string) => Promise<unknown>;
+  readonly historyEntries: readonly HistoryEntry[];
+  readonly activeHistoryIndex: number;
+  readonly jumpToHistory: (index: number) => void;
+  readonly snapshots: readonly PhotoEditSnapshot[];
+  readonly createSnapshot: (name: string) => Promise<unknown>;
+  readonly renameSnapshot: (id: string, name: string) => Promise<unknown>;
+  readonly deleteSnapshot: (id: string) => Promise<unknown>;
+  readonly restoreSnapshot: (snapshot: PhotoEditSnapshot) => void;
 }
 
 export function EditorSidePanel({
@@ -127,17 +139,25 @@ export function EditorSidePanel({
   renamePreset,
   overwritePreset,
   deletePreset,
+  historyEntries,
+  activeHistoryIndex,
+  jumpToHistory,
+  snapshots,
+  createSnapshot,
+  renameSnapshot,
+  deleteSnapshot,
+  restoreSnapshot,
 }: EditorSidePanelProps) {
   return (
     <>
-      <div className='mb-4 flex gap-1 rounded-md bg-muted p-1'>
+      <div className='mb-4 flex flex-wrap gap-1 rounded-md bg-muted p-1'>
         {MODE_TABS.map((tab) => (
           <button
             key={tab.value}
             type='button'
             onClick={() => setMode(tab.value)}
             className={cn(
-              'flex-1 rounded-sm py-1.5 text-xs font-medium transition-colors',
+              'min-w-0 flex-1 cursor-pointer rounded-sm px-1 py-1.5 text-[11px] font-medium transition-colors',
               mode === tab.value ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'
             )}
           >
@@ -251,6 +271,19 @@ export function EditorSidePanel({
           onRenamePreset={renamePreset}
           onOverwritePreset={overwritePreset}
           onDeletePreset={deletePreset}
+        />
+      )}
+
+      {mode === 'history' && (
+        <HistoryPanel
+          historyEntries={historyEntries}
+          activeHistoryIndex={activeHistoryIndex}
+          onJumpToHistory={jumpToHistory}
+          snapshots={snapshots}
+          onCreateSnapshot={createSnapshot}
+          onRenameSnapshot={renameSnapshot}
+          onDeleteSnapshot={deleteSnapshot}
+          onRestoreSnapshot={restoreSnapshot}
         />
       )}
     </>

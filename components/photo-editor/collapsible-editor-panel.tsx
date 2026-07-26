@@ -47,7 +47,7 @@ export function CollapsibleEditorPanel({ children }: CollapsibleEditorPanelProps
     <aside className='flex shrink-0 flex-col border-t border-border bg-background'>
       <button
         type='button'
-        className='flex w-full items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-muted-foreground'
+        className='flex w-full cursor-pointer items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-muted-foreground'
         onClick={() => setCollapsed((value) => !value)}
         aria-expanded={!collapsed}
       >

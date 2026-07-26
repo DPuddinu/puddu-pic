@@ -39,7 +39,7 @@ export function SliderRow({ label, value, min, max, step = 1, defaultValue = 0, 
       <div className='flex items-center justify-between text-xs'>
         <button
           type='button'
-          className='font-medium text-foreground/80 hover:text-foreground'
+          className='cursor-pointer font-medium text-foreground/80 hover:text-foreground'
           onDoubleClick={() => {
             emit(defaultValue);
             emitCommit(defaultValue);

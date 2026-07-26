@@ -89,6 +89,7 @@ function insertPoint(points: readonly CurvePoint[], next: CurvePoint): { points:
 export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
   const [channel, setChannel] = useState<CurveChannel>('rgb');
   const [height, setHeight] = useState(readStoredCurvesHeight);
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragIndexRef = useRef<number | null>(null);
   const pointsRef = useRef(curves[channel]);
@@ -98,8 +99,17 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
   useEffect(() => {
     pointsRef.current = points;
   }, [points]);
+  useEffect(() => {
+    setSelectedIndex(null);
+  }, [channel]);
+  useEffect(() => {
+    if (selectedIndex !== null && selectedIndex >= points.length) {
+      setSelectedIndex(null);
+    }
+  }, [points.length, selectedIndex]);
   const pathPoints = sampleCurvePath(points, 48);
   const pathD = pathPoints.map((point, i) => `${i === 0 ? 'M' : 'L'} ${point.x} ${1 - point.y}`).join(' ');
+  const stroke = CHANNEL_STROKE[channel];
 
   function updateFromEvent(event: PointerEvent | ReactPointerEvent, commit: boolean) {
     const el = svgRef.current;
@@ -126,6 +136,7 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
       onChange(channel, nextPoints);
     }
     dragIndexRef.current = index;
+    setSelectedIndex(index);
     pointsRef.current = nextPoints;
     event.currentTarget.setPointerCapture(event.pointerId);
   }
@@ -148,10 +159,13 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
     const index = nearestPointIndex(points, target, 0.08);
     if (index <= 0 || index >= points.length - 1) return;
     const nextPoints = clampCurvePoints(points.filter((_, i) => i !== index));
+    if (selectedIndex === index) setSelectedIndex(null);
+    else if (selectedIndex !== null && selectedIndex > index) setSelectedIndex(selectedIndex - 1);
     onCommit(channel, nextPoints);
   }
 
   function handleReset() {
+    setSelectedIndex(null);
     onCommit(channel, defaultCurvesSettings()[channel]);
   }
 
@@ -184,7 +198,7 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
             type='button'
             onClick={() => setChannel(value)}
             className={cn(
-              'flex-1 rounded-sm py-1 text-[10px] font-medium transition-colors',
+              'flex-1 cursor-pointer rounded-sm py-1 text-[10px] font-medium transition-colors',
               channel === value ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'
             )}
           >
@@ -205,7 +219,7 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
       </div>
 
       <div className='w-full rounded-md border border-border bg-muted/30 p-1.5'>
-        <div style={{ height }} className='w-full'>
+        <div style={{ height }} className='relative w-full'>
           <svg
             ref={svgRef}
             viewBox='0 0 1 1'
@@ -225,8 +239,34 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
             <line x1='0' y1='0.5' x2='1' y2='0.5' className='stroke-border' strokeWidth='0.005' />
             <line x1='0' y1='0.75' x2='1' y2='0.75' className='stroke-border' strokeWidth='0.005' />
             <line x1='0' y1='1' x2='1' y2='0' className='stroke-muted-foreground/30' strokeWidth='0.008' strokeDasharray='0.02 0.02' />
-            <path d={pathD} fill='none' stroke={CHANNEL_STROKE[channel]} strokeWidth='0.02' />
+            <path d={pathD} fill='none' stroke={stroke} strokeWidth='0.02' />
           </svg>
+          {points.map((point, i) => {
+            const selected = i === selectedIndex;
+            const isCurrent = stroke === 'currentColor';
+            return (
+              <span
+                key={`${point.x}-${point.y}-${i}`}
+                aria-hidden
+                className={cn(
+                  'pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2',
+                  selected ? 'size-3' : 'size-2.5 bg-background',
+                  isCurrent && 'border-current',
+                  selected && isCurrent && 'bg-current'
+                )}
+                style={{
+                  left: `${point.x * 100}%`,
+                  top: `${(1 - point.y) * 100}%`,
+                  ...(isCurrent
+                    ? null
+                    : {
+                        borderColor: stroke,
+                        backgroundColor: selected ? stroke : undefined,
+                      }),
+                }}
+              />
+            );
+          })}
         </div>
         <div
           role='separator'

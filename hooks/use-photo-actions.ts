@@ -39,12 +39,9 @@ export function usePhotoActions(photoId: string, options?: UsePhotoActionsOption
     options?.onColorConfirmed?.(result);
   };
 
-  const handleDelete = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (confirm("Are you sure you want to delete this photo?")) {
-      options?.onDeleted?.(photoId);
-      await deletePhotoAction(photoId);
-    }
+  const handleDelete = async () => {
+    options?.onDeleted?.(photoId);
+    await deletePhotoAction(photoId);
   };
 
   return {

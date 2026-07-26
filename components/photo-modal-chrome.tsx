@@ -46,7 +46,7 @@ export function PhotoModalChrome({
           type='button'
           onClick={onEdit}
           aria-label='Edit photo'
-          className='absolute top-6 right-20 z-110 p-2.5 rounded-full bg-black/50 hover:bg-black/70 text-white active:scale-90 border border-white/10'
+          className='absolute top-6 right-20 z-110 cursor-pointer rounded-full border border-white/10 bg-black/50 p-2.5 text-white active:scale-90 hover:bg-black/70'
         >
           <Pencil className='size-6' />
         </button>
@@ -55,7 +55,7 @@ export function PhotoModalChrome({
         type='button'
         onClick={onClose}
         aria-label='Close photo'
-        className='absolute top-6 right-6 z-110 p-2.5 rounded-full bg-black/50 hover:bg-black/70 text-white active:scale-90 border border-white/10'
+        className='absolute top-6 right-6 z-110 cursor-pointer rounded-full border border-white/10 bg-black/50 p-2.5 text-white active:scale-90 hover:bg-black/70'
       >
         <X className='size-6' />
       </button>
@@ -88,7 +88,7 @@ export function PhotoModalChrome({
                     type='button'
                     onClick={() => onColorSelect(c.name)}
                     className={cn(
-                      'size-3 rounded-full transition-all hover:scale-125 active:scale-95',
+                      'size-3 cursor-pointer rounded-full transition-all hover:scale-125 active:scale-95',
                       c.class,
                       currentPhoto.color === c.name ? 'ring-2 ring-offset-2 ring-white scale-110' : 'opacity-40 hover:opacity-100'
                     )}

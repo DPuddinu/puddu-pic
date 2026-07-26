@@ -43,7 +43,7 @@ export function ColorGradingPanel({
             type='button'
             onClick={() => setActiveRegion(region)}
             className={cn(
-              'flex-1 rounded-sm py-1 text-[10px] font-semibold transition-colors',
+              'flex-1 cursor-pointer rounded-sm py-1 text-[10px] font-semibold transition-colors',
               activeRegion === region ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'
             )}
           >

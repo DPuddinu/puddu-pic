@@ -1,11 +1,13 @@
 'use client';
 
 import { useEffect, useEffectEvent, useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { usePhotoEditor, type PhotoEditorSource } from '@/hooks/use-photo-editor';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useModalSlideZoom } from '@/hooks/use-modal-slide-zoom';
 import { usePhotoStore } from '@/lib/store';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { EditorToolbar } from './editor-toolbar';
 import { EditorSidePanel } from './editor-side-panel';
 import { SaveDialog } from './save-dialog';
@@ -54,6 +56,7 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
     setPaintOriginUv,
     tipUv,
     setTipUv,
+    maskOverlayVisible,
     addMask,
     deleteMask,
     renameMask,
@@ -84,6 +87,14 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
     deletePreset,
     undo,
     redo,
+    jumpToHistory,
+    historyEntries,
+    activeHistoryIndex,
+    snapshots,
+    createSnapshot,
+    renameSnapshot,
+    deleteSnapshot,
+    restoreSnapshot,
     canUndo,
     canRedo,
     resetAll,
@@ -98,6 +109,7 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
     editorSessionId,
   } = usePhotoEditor({ source, onSaved });
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+  const [discardDialogOpen, setDiscardDialogOpen] = useState(false);
   const [previewCanvas, setPreviewCanvas] = useState<HTMLCanvasElement | null>(null);
   const zoomEnabled = loadState === 'ready' && mode !== 'masks';
   const { viewportRef, contentRef } = useModalSlideZoom({
@@ -107,26 +119,28 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
     onZoomChange: ignoreZoomChange,
   });
 
-  function handleDiscard() {
-    if (isDirty && !confirm('Discard your changes to this photo?')) return;
+  function requestClose() {
+    if (isDirty) {
+      setDiscardDialogOpen(true);
+      return;
+    }
     onClose();
   }
 
   const onEscapeClose = useEffectEvent(() => {
-    if (isDirty && !confirm('Discard your changes to this photo?')) return;
-    onClose();
+    requestClose();
   });
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== 'Escape') return;
-      if (saveDialogOpen) return;
+      if (saveDialogOpen || discardDialogOpen) return;
       event.preventDefault();
       onEscapeClose();
     }
     globalThis.addEventListener('keydown', onKeyDown);
     return () => globalThis.removeEventListener('keydown', onKeyDown);
-  }, [saveDialogOpen]);
+  }, [saveDialogOpen, discardDialogOpen]);
 
   async function handleDownload() {
     await download(saveFilename);
@@ -185,6 +199,14 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
       renamePreset={renamePreset}
       overwritePreset={overwritePreset}
       deletePreset={deletePreset}
+      historyEntries={historyEntries}
+      activeHistoryIndex={activeHistoryIndex}
+      jumpToHistory={jumpToHistory}
+      snapshots={snapshots}
+      createSnapshot={createSnapshot}
+      renameSnapshot={renameSnapshot}
+      deleteSnapshot={deleteSnapshot}
+      restoreSnapshot={restoreSnapshot}
     />
   );
 
@@ -201,7 +223,7 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
         onRedo={redo}
         onReset={resetAll}
         onBeforeAfterChange={setBeforeAfter}
-        onDiscard={handleDiscard}
+        onDiscard={requestClose}
         onSaveClick={() => setSaveDialogOpen(true)}
       />
 
@@ -235,6 +257,7 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
             />
             <MaskPaintOverlay
               enabled={loadState === 'ready' && mode === 'masks' && activeMaskId !== null}
+              showGuides={maskOverlayVisible}
               canvas={previewCanvas}
               brush={brush}
               paintOriginUv={paintOriginUv}
@@ -249,6 +272,11 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
               onFeatherChange={(feather) => setBrush({ feather })}
               onEndStroke={endMaskStroke}
             />
+            {aiMaskLoading && loadState === 'ready' && (
+              <div className='pointer-events-none absolute inset-0 z-30 flex items-center justify-center'>
+                <Loader2 className='size-10 animate-spin text-white drop-shadow-md' aria-label='Running AI mask' />
+              </div>
+            )}
           </div>
         </div>
 
@@ -270,6 +298,19 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
         onOpenChange={setSaveDialogOpen}
         onDownload={handleDownload}
         onSaveToGallery={handleSaveToGallery}
+      />
+
+      <ConfirmDialog
+        open={discardDialogOpen}
+        onOpenChange={setDiscardDialogOpen}
+        title='Discard changes?'
+        description='Your edits to this photo will be lost. This cannot be undone.'
+        confirmLabel='Discard'
+        onConfirm={() => {
+          setDiscardDialogOpen(false);
+          resetAll();
+          onClose();
+        }}
       />
     </div>
   );

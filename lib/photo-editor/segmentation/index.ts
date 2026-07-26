@@ -1,6 +1,6 @@
 import type { AiMaskKind } from '../types';
 import { segmentPerson } from './person';
-import { featherAlpha, invertAlpha, resampleAlpha } from './resample';
+import { invertAlpha, resampleAlpha } from './resample';
 import { segmentSky } from './sky';
 
 export type SegmentMaskOptions = {
@@ -9,12 +9,10 @@ export type SegmentMaskOptions = {
   readonly imageBlob: Blob;
   readonly width: number;
   readonly height: number;
-  readonly feather?: number;
 };
 
 export async function segmentMask(options: SegmentMaskOptions): Promise<Uint8Array> {
   const { kind, image, imageBlob, width, height } = options;
-  const feather = Math.max(0, options.feather ?? 0);
 
   let sourceAlpha: Uint8Array;
   let sourceWidth: number;
@@ -32,9 +30,7 @@ export async function segmentMask(options: SegmentMaskOptions): Promise<Uint8Arr
     sourceHeight = person.height;
   }
 
-  const resampled = resampleAlpha(sourceAlpha, sourceWidth, sourceHeight, width, height);
-  const radius = Math.round((feather / 100) * 4);
-  return featherAlpha(resampled, width, height, radius);
+  return resampleAlpha(sourceAlpha, sourceWidth, sourceHeight, width, height);
 }
 
 export async function blobFromTexImageSource(image: TexImageSource, quality = 0.85): Promise<Blob> {

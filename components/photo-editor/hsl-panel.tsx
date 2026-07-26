@@ -45,7 +45,7 @@ export function HslPanel({ hsl, onChange, onCommit }: HslPanelProps) {
             type='button'
             onClick={() => setView(tab.value)}
             className={cn(
-              'flex-1 rounded-sm py-1 text-[10px] font-semibold transition-colors',
+              'flex-1 cursor-pointer rounded-sm py-1 text-[10px] font-semibold transition-colors',
               view === tab.value ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'
             )}
           >

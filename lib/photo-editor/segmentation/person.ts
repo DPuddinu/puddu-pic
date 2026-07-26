@@ -49,19 +49,30 @@ export type PersonMaskResult = {
 
 export async function segmentPerson(image: TexImageSource): Promise<PersonMaskResult> {
   const segmenter = await getPersonSegmenter();
-  const result = segmenter.segment(image);
-  try {
-    const masks = result.confidenceMasks;
-    if (!masks || masks.length === 0) {
-      throw new Error('Person segmentation returned no mask');
-    }
-    const personMask = masks.length > 1 ? masks[1]! : masks[0]!;
-    const width = personMask.width;
-    const height = personMask.height;
-    const floats = personMask.getAsFloat32Array();
-    const alpha = floatMaskToUint8(floats);
-    return { alpha, width, height };
-  } finally {
-    result.close();
-  }
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+  return await new Promise<PersonMaskResult>((resolve, reject) => {
+    setTimeout(() => {
+      try {
+        const result = segmenter.segment(image);
+        try {
+          const masks = result.confidenceMasks;
+          if (!masks || masks.length === 0) {
+            throw new Error('Person segmentation returned no mask');
+          }
+          const personMask = masks.length > 1 ? masks[1]! : masks[0]!;
+          const width = personMask.width;
+          const height = personMask.height;
+          const floats = personMask.getAsFloat32Array();
+          const alpha = floatMaskToUint8(floats);
+          resolve({ alpha, width, height });
+        } finally {
+          result.close();
+        }
+      } catch (error: unknown) {
+        reject(error instanceof Error ? error : new Error('Person segmentation failed'));
+      }
+    }, 0);
+  });
 }

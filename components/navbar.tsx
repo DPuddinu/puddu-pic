@@ -77,7 +77,7 @@ export function Navbar() {
     <nav className='sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur supports-backdrop-filter:bg-background/60'>
       <div suppressHydrationWarning className='container mx-auto flex h-16 min-w-0 items-center justify-between gap-2 px-4'>
         <div className='flex min-w-0 items-center gap-2'>
-          <Link href='/' className='flex shrink-0 items-center gap-2 font-bold text-xl tracking-tight'>
+          <Link href='/' className='flex shrink-0 cursor-pointer items-center gap-2 font-bold text-xl tracking-tight'>
             <Camera className='size-6 text-primary' />
             <span className='truncate'>PudduPics</span>
           </Link>
@@ -86,7 +86,7 @@ export function Navbar() {
               <span className='hidden rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary uppercase tracking-wider sm:inline'>
                 Admin
               </span>
-              <Link href='/' className='hidden text-sm font-medium transition-colors hover:text-primary sm:inline'>
+              <Link href='/' className='hidden cursor-pointer text-sm font-medium transition-colors hover:text-primary sm:inline'>
                 Galleries
               </Link>
             </div>

@@ -1,6 +1,7 @@
 'use client';
 
-import { useRef, useState, useOptimistic } from 'react';
+import { useRef, useState, useOptimistic, startTransition } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { usePhotoStore } from '@/lib/store';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,8 +10,9 @@ import { Loader2, Plus, Pencil, Trash2, Folder, Database, Check } from 'lucide-r
 import { Link } from 'next-view-transitions';
 import Image from 'next/image';
 import { to } from '@/lib/utils';
-import { listGalleriesAction, createGalleryAction, updateGalleryNameAction, deleteGalleryAction } from '@/actions/galleries';
+import { createGalleryAction, updateGalleryNameAction, deleteGalleryAction } from '@/actions/galleries';
 import { getStorageUsageAction } from '@/actions/photos';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 
 type GalleryListItem = {
   id: string;
@@ -24,6 +26,22 @@ type StorageUsage = {
   count: number;
   usedBytes: number;
   limit: number;
+};
+
+type OptimisticAction =
+  | { type: 'add'; gallery: GalleryListItem }
+  | { type: 'delete'; id: string }
+  | { type: 'update'; id: string; name: string };
+
+const galleryMotion = {
+  initial: { opacity: 0, scale: 0.92 },
+  animate: { opacity: 1, scale: 1 },
+  exit: { opacity: 0, scale: 0.92 },
+  transition: {
+    opacity: { duration: 0.2 },
+    scale: { type: 'spring' as const, bounce: 0.2, duration: 0.35 },
+    layout: { type: 'spring' as const, bounce: 0.15, duration: 0.4 },
+  },
 };
 
 function formatBytes(bytes: number) {
@@ -46,26 +64,22 @@ export function GalleriesList({
   
   const [optimisticGalleries, addOptimisticGallery] = useOptimistic(
     galleries || [],
-    (state, action: { type: 'add' | 'delete' | 'update'; gallery?: GalleryListItem; id?: string; name?: string }) => {
+    (state, action: OptimisticAction) => {
       switch (action.type) {
         case 'add':
-          return action.gallery ? [action.gallery, ...state] : state;
+          return [action.gallery, ...state];
         case 'delete':
           return state.filter(g => g.id !== action.id);
         case 'update':
-          return state.map(g => g.id === action.id ? { ...g, name: action.name ?? g.name } : g);
+          return state.map(g => g.id === action.id ? { ...g, name: action.name } : g);
         default:
           return state;
       }
     }
   );
 
-  async function fetchData() {
-    const [gData, sData] = await Promise.all([
-      listGalleriesAction(),
-      getStorageUsageAction()
-    ]);
-    setGalleries(gData);
+  async function refreshStorage() {
+    const sData = await getStorageUsageAction();
     setStorageUsage(sData);
   }
 
@@ -73,143 +87,68 @@ export function GalleriesList({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [isCreating, setIsCreating] = useState(false);
+  const [deleteGalleryId, setDeleteGalleryId] = useState<string | null>(null);
 
   if (!isAdmin) {
     return (
       <div className='flex flex-col items-center justify-center py-20 text-center'>
         <p className='text-muted-foreground text-lg'>You are not authorized to view this page.</p>
-        <Link href='/' className='mt-4 text-primary hover:underline'>Go home</Link>
+        <Link href='/' className='mt-4 cursor-pointer text-primary hover:underline'>Go home</Link>
       </div>
     );
   }
 
-  const handleCreate = async () => {
+  const handleCreate = () => {
     const newGalleryName = inputRef.current?.value;
     if (!newGalleryName?.trim()) return;
     setIsCreating(true);
 
-    const tempId = Math.random().toString();
-    addOptimisticGallery({ 
-      type: 'add', 
-      gallery: { 
-        id: tempId, 
-        name: newGalleryName, 
-        slug: '#', 
-        photoCount: 0, 
-        previewUrl: null 
-      } 
+    startTransition(async () => {
+      const { data, error } = await to(createGalleryAction(newGalleryName));
+      if (!error && data) {
+        inputRef.current!.value = '';
+        setGalleries((prev) => [
+          {
+            id: data.id,
+            name: data.name,
+            slug: data.slug,
+            photoCount: 0,
+            previewUrl: null,
+          },
+          ...(prev ?? []),
+        ]);
+      }
+      setIsCreating(false);
     });
-
-    const { error } = await to(createGalleryAction(newGalleryName));
-    if (!error) {
-      inputRef.current!.value = '';
-      fetchData();
-    }
-    setIsCreating(false);
   };
 
-  const handleUpdateName = async (id: string) => {
+  const handleUpdateName = (id: string) => {
     if (!editingName.trim()) return;
-    addOptimisticGallery({ type: 'update', id, name: editingName });
-    const { error } = await to(updateGalleryNameAction(id, editingName));
-    if (!error) {
-      setEditingId(null);
-      fetchData();
-    }
+    const name = editingName;
+    startTransition(async () => {
+      addOptimisticGallery({ type: 'update', id, name });
+      const { error } = await to(updateGalleryNameAction(id, name));
+      if (!error) {
+        setEditingId(null);
+        setGalleries((prev) =>
+          prev?.map((g) => (g.id === id ? { ...g, name } : g))
+        );
+      }
+    });
   };
 
-  const handleDelete = async (id: string) => {
-    if (confirm('Are you sure you want to delete this gallery and all its photos?')) {
+  const handleDelete = (id: string) => {
+    startTransition(async () => {
       addOptimisticGallery({ type: 'delete', id });
       const { error } = await to(deleteGalleryAction(id));
       if (!error) {
-        fetchData();
+        setGalleries((prev) => prev?.filter((g) => g.id !== id));
+        void refreshStorage();
       }
-    }
+    });
   };
 
   const usagePercent = storageUsage ? (storageUsage.usedBytes / storageUsage.limit) * 100 : 0;
-
-  let galleriesContent;
-  if (galleries === undefined) {
-    galleriesContent = [1, 2, 3].map((id) => (
-      <Card key={`skeleton-${id}`}>
-        <div className='aspect-video skeleton' />
-        <CardContent className='p-4 space-y-2'>
-          <div className='h-4 w-3/4 rounded skeleton' />
-          <div className='h-3 w-1/2 rounded skeleton' />
-        </CardContent>
-      </Card>
-    ));
-  } else if (optimisticGalleries.length === 0) {
-    galleriesContent = (
-      <div className='col-span-full py-20 text-center border-2 border-dashed rounded-xl'>
-        <Folder className='size-12 mx-auto text-muted-foreground/30 mb-4' />
-        <p className='text-muted-foreground'>No galleries created yet.</p>
-      </div>
-    );
-  } else {
-    galleriesContent = optimisticGalleries.map((gallery) => (
-      <Card key={gallery.id} className='overflow-hidden group hover:border-primary transition-colors'>
-        <Link
-          href={`/gallery/${gallery.slug}`}
-          prefetch={true}
-          onClick={() => {
-            setPendingGallery({ id: gallery.id, name: gallery.name, slug: gallery.slug });
-          }}
-        >
-          <div className='relative aspect-video bg-muted overflow-hidden'>
-            {gallery.previewUrl ? (
-              <Image
-                src={gallery.previewUrl}
-                alt={gallery.name}
-                fill
-                sizes='(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw'
-                className='object-cover group-hover:scale-105 transition-transform'
-              />
-            ) : (
-              <div className='flex items-center justify-center size-full text-muted-foreground'>
-                <Folder className='size-10' />
-              </div>
-            )}
-            <div className='absolute bottom-2 right-2 px-2 py-1 rounded bg-black/60 text-[10px] text-white backdrop-blur'>
-              {gallery.photoCount} photos
-            </div>
-          </div>
-        </Link>
-        <CardHeader className='p-4 space-y-0'>
-          {editingId === gallery.id ? (
-            <div className='flex items-center gap-2'>
-              <Input
-                value={editingName}
-                onChange={(e) => setEditingName(e.target.value)}
-                autoFocus
-              />
-              <Button size='icon-xs' onClick={() => handleUpdateName(gallery.id)}>
-                <Check className='size-4' />
-              </Button>
-            </div>
-          ) : (
-            <div className='flex items-center justify-between'>
-              <CardTitle
-                className='text-base truncate'
-              >
-                {gallery.name}
-              </CardTitle>
-              <div className='flex items-center gap-1  transition-opacity'>
-                <Button size='icon-xs' variant='ghost' onClick={() => { setEditingId(gallery.id); setEditingName(gallery.name); }}>
-                  <Pencil className='size-4' />
-                </Button>
-                <Button size='icon-xs' variant='ghost' className='text-destructive hover:bg-destructive/10' onClick={() => handleDelete(gallery.id)}>
-                  <Trash2 className='size-4' />
-                </Button>
-              </div>
-            </div>
-          )}
-        </CardHeader>
-      </Card>
-    ));
-  }
 
   return (
     <div className='flex-1 bg-zinc-50 dark:bg-black p-8'>
@@ -253,24 +192,134 @@ export function GalleriesList({
               <CardDescription>Create a new empty gallery.</CardDescription>
             </CardHeader>
             <CardContent>
-              <div className='space-y-4'>
+              <form
+                className='space-y-4'
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleCreate();
+                }}
+              >
                 <Input
                   placeholder='Gallery name...'
                   ref={inputRef}
                 />
-                <Button className='w-full' disabled={isCreating} onClick={handleCreate}>
+                <Button className='w-full' type='submit' disabled={isCreating}>
                   {isCreating ? <Loader2 className='size-4 animate-spin' /> : <Plus className='size-4 mr-2' />}
                   Create
                 </Button>
-              </div>
+              </form>
             </CardContent>
           </Card>
         </div>
 
         <div className='grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6'>
-          {galleriesContent}
+          {galleries === undefined ? (
+            [1, 2, 3].map((id) => (
+              <Card key={`skeleton-${id}`}>
+                <div className='aspect-video skeleton' />
+                <CardContent className='p-4 space-y-2'>
+                  <div className='h-4 w-3/4 rounded skeleton' />
+                  <div className='h-3 w-1/2 rounded skeleton' />
+                </CardContent>
+              </Card>
+            ))
+          ) : (
+            <>
+              <AnimatePresence mode='popLayout' initial={false}>
+                {optimisticGalleries.map((gallery) => (
+                  <motion.div
+                    key={gallery.id}
+                    layout
+                    initial={galleryMotion.initial}
+                    animate={galleryMotion.animate}
+                    exit={galleryMotion.exit}
+                    transition={galleryMotion.transition}
+                  >
+                    <Card className='overflow-hidden group hover:border-primary transition-colors'>
+                      <Link
+                        href={`/gallery/${gallery.slug}`}
+                        prefetch={true}
+                        className='cursor-pointer'
+                        onClick={() => {
+                          setPendingGallery({ id: gallery.id, name: gallery.name, slug: gallery.slug });
+                        }}
+                      >
+                        <div className='relative aspect-video bg-muted overflow-hidden'>
+                          {gallery.previewUrl ? (
+                            <Image
+                              src={gallery.previewUrl}
+                              alt={gallery.name}
+                              fill
+                              sizes='(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw'
+                              className='object-cover group-hover:scale-105 transition-transform'
+                            />
+                          ) : (
+                            <div className='flex items-center justify-center size-full text-muted-foreground'>
+                              <Folder className='size-10' />
+                            </div>
+                          )}
+                          <div className='absolute bottom-2 right-2 px-2 py-1 rounded bg-black/60 text-[10px] text-white backdrop-blur'>
+                            {gallery.photoCount} photos
+                          </div>
+                        </div>
+                      </Link>
+                      <CardHeader className='p-4 space-y-0'>
+                        {editingId === gallery.id ? (
+                          <div className='flex items-center gap-2'>
+                            <Input
+                              value={editingName}
+                              onChange={(e) => setEditingName(e.target.value)}
+                              autoFocus
+                            />
+                            <Button size='icon-xs' onClick={() => handleUpdateName(gallery.id)}>
+                              <Check className='size-4' />
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className='flex items-center justify-between'>
+                            <CardTitle className='text-base truncate'>
+                              {gallery.name}
+                            </CardTitle>
+                            <div className='flex items-center gap-1 transition-opacity'>
+                              <Button size='icon-xs' variant='ghost' onClick={() => { setEditingId(gallery.id); setEditingName(gallery.name); }}>
+                                <Pencil className='size-4' />
+                              </Button>
+                              <Button size='icon-xs' variant='ghost' className='text-destructive hover:bg-destructive/10' onClick={() => setDeleteGalleryId(gallery.id)}>
+                                <Trash2 className='size-4' />
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+                      </CardHeader>
+                    </Card>
+                  </motion.div>
+                ))}
+              </AnimatePresence>
+              {optimisticGalleries.length === 0 && (
+                <div className='col-span-full py-20 text-center border-2 border-dashed rounded-xl'>
+                  <Folder className='size-12 mx-auto text-muted-foreground/30 mb-4' />
+                  <p className='text-muted-foreground'>No galleries created yet.</p>
+                </div>
+              )}
+            </>
+          )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={deleteGalleryId !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteGalleryId(null);
+        }}
+        title='Delete gallery?'
+        description='This will permanently delete this gallery and all its photos. This cannot be undone.'
+        onConfirm={() => {
+          if (!deleteGalleryId) return;
+          const id = deleteGalleryId;
+          setDeleteGalleryId(null);
+          handleDelete(id);
+        }}
+      />
     </div>
   );
 }
