@@ -87,11 +87,11 @@ export function PresetsPanel({
   const customById = new Map(customPresets.map((preset) => [preset.id, preset]));
   const builtInById = new Map(builtInPresets.map((preset) => [preset.id, preset]));
 
-  const favoriteEntries: FavoriteEntry[] = favoritePresetIds.flatMap((id) => {
+  const favoriteEntries: FavoriteEntry[] = favoritePresetIds.flatMap((id): FavoriteEntry[] => {
     const builtIn = builtInById.get(id);
-    if (builtIn) return [{ kind: 'builtIn' as const, preset: builtIn }];
+    if (builtIn) return [{ kind: 'builtIn', preset: builtIn }];
     const custom = customById.get(id);
-    if (custom) return [{ kind: 'custom' as const, preset: custom }];
+    if (custom) return [{ kind: 'custom', preset: custom }];
     return [];
   });
 
