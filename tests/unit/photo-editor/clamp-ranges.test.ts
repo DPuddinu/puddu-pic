@@ -45,6 +45,9 @@ describe('slider range contracts', () => {
   });
 
   it('clamps color wheel and grading globals', () => {
+    expect(COLOR_WHEEL_RANGES.hue).toEqual([0, 360]);
+    expect(COLOR_WHEEL_RANGES.saturation).toEqual([0, 100]);
+    expect(COLOR_WHEEL_RANGES.luminance).toEqual([-100, 100]);
     for (const key of Object.keys(COLOR_WHEEL_RANGES) as ColorWheelKey[]) {
       const [min, max] = COLOR_WHEEL_RANGES[key];
       expect(clampColorWheel(key, min - 1)).toBe(min);

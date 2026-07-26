@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { clamp01 } from '@/lib/math';
 import { cn } from '@/lib/utils';
@@ -93,17 +93,10 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
   const resizeStartRef = useRef<{ y: number; height: number } | null>(null);
 
   const points = curves[channel];
-  useEffect(() => {
-    pointsRef.current = points;
-  }, [points]);
-  useEffect(() => {
+  if (selectedIndex !== null && selectedIndex >= points.length) {
     setSelectedIndex(null);
-  }, [channel]);
-  useEffect(() => {
-    if (selectedIndex !== null && selectedIndex >= points.length) {
-      setSelectedIndex(null);
-    }
-  }, [points.length, selectedIndex]);
+  }
+  pointsRef.current = points;
   const pathPoints = sampleCurvePath(points, 48);
   const pathD = pathPoints.map((point, i) => `${i === 0 ? 'M' : 'L'} ${point.x} ${1 - point.y}`).join(' ');
   const stroke = CHANNEL_STROKE[channel];
@@ -193,7 +186,10 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
           <button
             key={value}
             type='button'
-            onClick={() => setChannel(value)}
+            onClick={() => {
+              setChannel(value);
+              setSelectedIndex(null);
+            }}
             className={cn(
               'flex-1 cursor-pointer rounded-sm py-1 text-[10px] font-medium transition-colors',
               channel === value ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'

@@ -49,6 +49,15 @@ export function ColorGradingPanel({
         />
         <div className='w-full space-y-5 md:space-y-2'>
           <SliderRow
+            label='Hue'
+            value={wheel.hue}
+            min={0}
+            max={360}
+            defaultValue={0}
+            onChange={(v) => onWheelChange(activeRegion, v, wheel.saturation)}
+            onCommit={(v) => onWheelCommit(activeRegion, v, wheel.saturation)}
+          />
+          <SliderRow
             label='Sat'
             value={wheel.saturation}
             min={0}

@@ -1,14 +1,14 @@
 'use client';
 
-import { useEffect } from 'react';
 import { usePhotoStore } from './store';
 
 export function AdminInitializer({ isAdmin }: { isAdmin: boolean }) {
+  const storeIsAdmin = usePhotoStore((state) => state.isAdmin);
   const setIsAdmin = usePhotoStore((state) => state.setIsAdmin);
 
-  useEffect(() => {
+  if (storeIsAdmin !== isAdmin) {
     setIsAdmin(isAdmin);
-  }, [isAdmin, setIsAdmin]);
+  }
 
   return null;
 }

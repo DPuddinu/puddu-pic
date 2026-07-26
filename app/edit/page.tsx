@@ -1,7 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LocalEditPicker } from '@/components/photo-editor/local-edit-picker';
 import {
   subscribePendingLocalEditFile,
@@ -20,11 +20,16 @@ const PhotoEditor = dynamic(() => import('@/components/photo-editor/photo-editor
 export default function EditPage() {
   const [file, setFile] = useState<File | null>(() => takePendingLocalEditFile());
   const [ready, setReady] = useState(() => file !== null);
+  const pendingHandoffFileRef = useRef(file);
+
+  function adoptFile(next: File) {
+    setFile(next);
+    void saveLocalEditSession(next);
+  }
 
   useEffect(() => {
     return subscribePendingLocalEditFile((next) => {
-      setFile(next);
-      void saveLocalEditSession(next);
+      adoptFile(next);
     });
   }, []);
 
@@ -43,12 +48,12 @@ export default function EditPage() {
   }, [ready]);
 
   useEffect(() => {
-    if (file) void saveLocalEditSession(file);
-  }, [file]);
+    const pending = pendingHandoffFileRef.current;
+    if (pending) void saveLocalEditSession(pending);
+  }, []);
 
   function handleFile(next: File) {
-    setFile(next);
-    void saveLocalEditSession(next);
+    adoptFile(next);
   }
 
   async function handleClose() {

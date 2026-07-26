@@ -451,23 +451,20 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   const activeMask = settings.masks.find((mask) => mask.id === activeMaskId) ?? null;
   const activeComponent = activeMask?.components.find((component) => component.id === activeComponentId) ?? null;
 
-  useEffect(() => {
-    if (!activeMaskId) {
-      if (activeComponentId !== null) setActiveComponentIdState(null);
-      return;
-    }
-    const mask = history.present.settings.masks.find((item) => item.id === activeMaskId);
-    if (!mask) {
-      setActiveMaskIdState(null);
-      setActiveComponentIdState(null);
-      return;
-    }
-    if (activeComponentId && !mask.components.some((component) => component.id === activeComponentId)) {
-      const nextComponentId = mask.components[0]?.id ?? null;
-      setActiveComponentIdState(nextComponentId);
-      syncMaskGuides(activeMaskId, nextComponentId);
-    }
-  }, [history.present, activeMaskId, activeComponentId]);
+  if (activeMaskId !== null && !activeMask) {
+    setActiveMaskIdState(null);
+    setActiveComponentIdState(null);
+    setPaintOriginUv(null);
+    setTipUv(null);
+  } else if (activeMaskId === null && activeComponentId !== null) {
+    setActiveComponentIdState(null);
+    setPaintOriginUv(null);
+    setTipUv(null);
+  } else if (activeMask && activeComponentId !== null && !activeComponent) {
+    const nextComponentId = activeMask.components[0]?.id ?? null;
+    setActiveComponentIdState(nextComponentId);
+    syncMaskGuides(activeMaskId, nextComponentId);
+  }
 
   const originalFilename = sourceFilename(source);
   const loadKey = sourceKey(source);
@@ -1782,6 +1779,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     defaultGalleryId,
     download,
     saveToGallery,
+    displayFilename: originalFilename ?? 'Photo',
     saveFilename,
     setSaveFilename,
     outputExtension,

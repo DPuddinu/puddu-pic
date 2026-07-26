@@ -163,16 +163,27 @@ html:has(.photo-modal-open) body {
     transform: translateX(-100%);
     background: linear-gradient(
       90deg,
-      transparent,
-      color-mix(in oklch, var(--foreground) 8%, transparent),
-      transparent
+      transparent 0%,
+      color-mix(in oklch, var(--foreground) 14%, transparent) 45%,
+      color-mix(in oklch, var(--foreground) 22%, transparent) 50%,
+      color-mix(in oklch, var(--foreground) 14%, transparent) 55%,
+      transparent 100%
     );
     animation: skeleton-shimmer 1.4s ease-in-out infinite;
   }
+}
 
-  @keyframes skeleton-shimmer {
-    100% {
-      transform: translateX(100%);
-    }
+@keyframes skeleton-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton::after {
+    animation: none;
   }
 }

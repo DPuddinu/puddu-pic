@@ -106,6 +106,7 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
     saveToGallery,
     saveFilename,
     setSaveFilename,
+    displayFilename,
     editorSessionId,
   } = usePhotoEditor({ source, onSaved });
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
@@ -213,7 +214,7 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
   return (
     <div className='fixed inset-0 z-200 flex flex-col bg-background'>
       <EditorToolbar
-        filename={saveFilename}
+        filename={displayFilename}
         canUndo={canUndo}
         canRedo={canRedo}
         beforeAfter={beforeAfter}
