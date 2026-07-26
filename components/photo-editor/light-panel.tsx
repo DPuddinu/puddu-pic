@@ -11,7 +11,7 @@ interface LightPanelProps {
 
 export function LightPanel({ adjustments, onChange, onCommit }: LightPanelProps) {
   return (
-    <div className='space-y-4'>
+    <div className='space-y-7 md:space-y-4'>
       <SliderRow
         label='Exposure'
         value={adjustments.exposure}

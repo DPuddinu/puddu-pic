@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { Circle, Paintbrush, Square } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { BrushToolState, MaskToolKind } from '@/hooks/use-photo-editor';
 import type {
@@ -44,10 +45,14 @@ interface MasksPanelProps {
   readonly onSetOrtonAmount: (value: number, opts?: { commit?: boolean }) => void;
 }
 
-const TOOLS: { readonly id: MaskToolKind; readonly label: string }[] = [
-  { id: 'brush', label: 'Brush' },
-  { id: 'linear', label: 'Linear' },
-  { id: 'radial', label: 'Radial' },
+const TOOLS: {
+  readonly id: MaskToolKind;
+  readonly label: string;
+  readonly icon: typeof Paintbrush;
+}[] = [
+  { id: 'brush', label: 'Brush', icon: Paintbrush },
+  { id: 'linear', label: 'Linear', icon: Square },
+  { id: 'radial', label: 'Radial', icon: Circle },
 ];
 
 export function MasksPanel({
@@ -132,38 +137,31 @@ export function MasksPanel({
                     />
                   </div>
                 ) : (
-                  <button
-                    type='button'
-                    onClick={() => onSelectMask(mask.id)}
-                    onDoubleClick={(event) => {
-                      event.preventDefault();
-                      startRename(mask);
-                    }}
+                  <div
                     className={cn(
-                      'flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs',
+                      'flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs',
                       mask.id === activeMaskId ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/60'
                     )}
                   >
-                    <span>{mask.name}</span>
-                    <span
-                      role='button'
-                      tabIndex={0}
-                      className='text-muted-foreground hover:text-destructive'
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onDeleteMask(mask.id);
+                    <button
+                      type='button'
+                      onClick={() => onSelectMask(mask.id)}
+                      onDoubleClick={(event) => {
+                        event.preventDefault();
+                        startRename(mask);
                       }}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          onDeleteMask(mask.id);
-                        }
-                      }}
+                      className='min-w-0 flex-1 truncate text-left'
+                    >
+                      {mask.name}
+                    </button>
+                    <button
+                      type='button'
+                      className='shrink-0 text-muted-foreground hover:text-destructive'
+                      onClick={() => onDeleteMask(mask.id)}
                     >
                       Delete
-                    </span>
-                  </button>
+                    </button>
+                  </div>
                 )}
               </li>
             ))}
@@ -173,22 +171,26 @@ export function MasksPanel({
 
       {active && (
         <>
-          <div className='space-y-3'>
+          <div className='space-y-7 md:space-y-3'>
             <p className='text-xs font-semibold text-foreground'>Tool</p>
             <div className='flex gap-1 rounded-md bg-muted p-1'>
-              {TOOLS.map((tool) => (
-                <button
-                  key={tool.id}
-                  type='button'
-                  onClick={() => onBrushChange({ tool: tool.id, erase: tool.id === 'brush' ? brush.erase : false })}
-                  className={cn(
-                    'flex-1 rounded-sm py-1 text-[10px] font-semibold transition-colors',
-                    brush.tool === tool.id ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  {tool.label}
-                </button>
-              ))}
+              {TOOLS.map((tool) => {
+                const Icon = tool.icon;
+                return (
+                  <button
+                    key={tool.id}
+                    type='button'
+                    onClick={() => onBrushChange({ tool: tool.id, erase: tool.id === 'brush' ? brush.erase : false })}
+                    className={cn(
+                      'flex flex-1 items-center justify-center gap-1 rounded-sm py-1 text-[10px] font-semibold transition-colors',
+                      brush.tool === tool.id ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    <Icon className='size-3.5 shrink-0' aria-hidden />
+                    {tool.label}
+                  </button>
+                );
+              })}
             </div>
 
             {brush.tool === 'brush' && (

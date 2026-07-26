@@ -76,18 +76,19 @@ function forceOpaqueAlpha(image: FloatImage): FloatImage {
 }
 
 async function decodeBitmapViaImageElement(blob: Blob): Promise<ImageBitmap> {
-  const url = URL.createObjectURL(blob);
-  try {
-    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const element = new Image();
-      element.onload = () => resolve(element);
-      element.onerror = () => reject(new Error('Failed to decode image'));
-      element.src = url;
-    });
-    return await createImageBitmap(image);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Failed to decode image'));
+    reader.readAsDataURL(blob);
+  });
+  const element = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('Failed to decode image'));
+    image.src = dataUrl;
+  });
+  return createImageBitmap(element);
 }
 
 export async function decodeRasterBitmap(blob: Blob): Promise<ImageBitmap> {

@@ -107,11 +107,14 @@ vec3 applyToneRegionControls(vec3 color) {
   shadowMask *= shadowMask;
   float highlightMask = smoothstep(MIDDLE_GRAY * 0.9, MIDDLE_GRAY * 3.8, luma);
   float blacksMask = 1.0 - smoothstep(0.0, MIDDLE_GRAY * 0.55, luma);
-  float whitesMask = smoothstep(MIDDLE_GRAY * 3.2, MIDDLE_GRAY * 14.0, luma);
+  float whitesMask =
+    uSourceLinear > 0.5
+      ? smoothstep(MIDDLE_GRAY * 1.25, MIDDLE_GRAY * 5.0, luma)
+      : smoothstep(MIDDLE_GRAY * 1.8, MIDDLE_GRAY * 5.5, luma);
 
   float shadowGain = pow(2.0, shadowsAmt * shadowMask * 1.35);
   float highlightGain = pow(2.0, highlightsAmt * highlightMask * 1.05);
-  float whitesGain = pow(2.0, whitesAmt * whitesMask * 0.75);
+  float whitesGain = pow(2.0, whitesAmt * whitesMask * 0.95);
   float newLuma = luma * shadowGain * highlightGain * whitesGain;
 
   if (blacksAmt >= 0.0) {

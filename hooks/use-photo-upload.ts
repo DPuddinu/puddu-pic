@@ -176,13 +176,13 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
     };
 
     const workers = Array.from({ length: Math.min(CONCURRENCY_LIMIT, files.length) }, worker);
-    await Promise.all(workers);
-
-    setIsUploading(false);
-    setProgress(0);
-    setUploadStats({ completed: 0, total: 0 });
-    if (fileInputRef.current) fileInputRef.current.value = "";
-    if (folderInputRef.current) folderInputRef.current.value = "";
+    await Promise.all(workers).finally(() => {
+      setIsUploading(false);
+      setProgress(0);
+      setUploadStats({ completed: 0, total: 0 });
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      if (folderInputRef.current) folderInputRef.current.value = "";
+    });
   };
 
   return {

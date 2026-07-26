@@ -2,11 +2,9 @@
 
 import { useState } from 'react';
 import { useTransitionRouter } from 'next-view-transitions';
-import { adminLogin } from '@/app/admin/actions';
 import { Button } from '@/components/ui/button';
 import { usePhotoStore } from '@/lib/store';
 import { Input } from '@/components/ui/input';
-import { to } from '@/lib/utils';
 import { toast } from 'sonner';
 
 export function LoginForm() {
@@ -19,18 +17,38 @@ export function LoginForm() {
     setIsLoading(true);
 
     const formData = new FormData(event.currentTarget);
-    const { data, error } = await to(adminLogin(formData));
+    const username = String(formData.get('username') ?? '');
+    const password = String(formData.get('password') ?? '');
 
-    if (error) {
-      // toast.error is already called inside to()
-    } else if (data?.success) {
-      setIsAdmin(true);
-      router.push('/');
-      router.refresh();
-    } else {
-      toast.error(data?.error || 'Login failed');
+    const outcome = await fetch('/api/admin/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    })
+      .then(async (response) => {
+        if (!response.ok) {
+          const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+          return { ok: false as const, error: payload?.error || 'Login failed' };
+        }
+        const payload = (await response.json()) as { success?: boolean; error?: string };
+        if (!payload.success) {
+          return { ok: false as const, error: payload.error || 'Login failed' };
+        }
+        return { ok: true as const };
+      })
+      .catch(() => ({ ok: false as const, error: 'Login failed' }))
+      .finally(() => {
+        setIsLoading(false);
+      });
+
+    if (!outcome.ok) {
+      toast.error(outcome.error);
+      return;
     }
-    setIsLoading(false);
+
+    setIsAdmin(true);
+    router.push('/');
+    router.refresh();
   }
 
   return (
@@ -60,14 +78,14 @@ export function LoginForm() {
             type='password'
             required
             className='mt-1'
-            placeholder='••••••••'
+            placeholder='Enter your password'
             suppressHydrationWarning
           />
         </div>
       </div>
 
-      <Button type='submit' className='w-full' disabled={isLoading} suppressHydrationWarning>
-        {isLoading ? 'Logging in...' : 'Login'}
+      <Button type='submit' className='w-full' disabled={isLoading}>
+        {isLoading ? 'Signing in…' : 'Sign in'}
       </Button>
     </form>
   );

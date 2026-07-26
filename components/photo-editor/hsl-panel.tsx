@@ -37,7 +37,7 @@ export function HslPanel({ hsl, onChange, onCommit }: HslPanelProps) {
   const [view, setView] = useState<HslView>('hue');
 
   return (
-    <div className='space-y-3'>
+    <div className='space-y-5 md:space-y-3'>
       <div className='flex gap-1 rounded-md bg-muted p-1'>
         {VIEW_TABS.map((tab) => (
           <button
@@ -55,9 +55,9 @@ export function HslPanel({ hsl, onChange, onCommit }: HslPanelProps) {
       </div>
 
       {view === 'all' ? (
-        <div className='space-y-3'>
+        <div className='space-y-5 md:space-y-3'>
           {HSL_BANDS.map((band) => (
-            <div key={band} className='space-y-2'>
+            <div key={band} className='space-y-5 md:space-y-2'>
               <div className='flex items-center gap-2'>
                 <span className='size-2.5 rounded-full' style={{ backgroundColor: `hsl(${HSL_BAND_HUES[band]} 85% 50%)` }} />
                 <p className='text-[10px] font-semibold text-foreground'>{HSL_BAND_LABELS[band]}</p>
@@ -77,7 +77,7 @@ export function HslPanel({ hsl, onChange, onCommit }: HslPanelProps) {
           ))}
         </div>
       ) : (
-        <div className='space-y-2.5'>
+        <div className='space-y-5 md:space-y-2.5'>
           {HSL_BANDS.map((band) => (
             <div key={band} className='flex items-center gap-2'>
               <span className='size-2.5 shrink-0 rounded-full' style={{ backgroundColor: `hsl(${HSL_BAND_HUES[band]} 85% 50%)` }} />

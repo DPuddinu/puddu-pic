@@ -65,7 +65,7 @@ function Slider({
       }}
     >
       <SliderPrimitive.Control
-        className='relative flex w-full touch-none items-center py-2 select-none'
+        className='relative flex w-full touch-none items-center py-1.5 select-none'
         onDoubleClick={handleDoubleClick}
         onPointerUp={handlePointerUp}
       >

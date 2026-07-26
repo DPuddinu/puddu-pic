@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useEffectEvent, useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { usePhotoEditor, type PhotoEditorSource } from '@/hooks/use-photo-editor';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -91,6 +91,7 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
   } = usePhotoEditor({ source, onSaved });
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [previewCanvas, setPreviewCanvas] = useState<HTMLCanvasElement | null>(null);
+  const [panelCollapsed, setPanelCollapsed] = useState(false);
   const zoomEnabled = loadState === 'ready' && mode !== 'masks';
   const { viewportRef, contentRef } = useModalSlideZoom({
     photoId: editorSessionId,
@@ -123,7 +124,6 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
   async function handleDownload() {
     await download(saveFilename);
     setSaveDialogOpen(false);
-    onClose();
   }
 
   async function handleSaveToGallery(galleryId: string) {
@@ -210,7 +210,7 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
             </div>
           )}
 
-          <div ref={contentRef} className='relative flex size-full items-center justify-center origin-center p-4 will-change-transform'>
+          <div ref={contentRef} className={cn('relative flex size-full items-center justify-center origin-center p-4', zoomEnabled && 'will-change-transform')}>
             <canvas
               ref={(node) => {
                 previewCanvasRef.current = node;
@@ -238,8 +238,22 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
         </div>
 
         {isMobile ? (
-          <aside className='flex max-h-[42vh] shrink-0 flex-col border-t border-border bg-background'>
-            <div className='overflow-y-auto p-4'>{sidePanel}</div>
+          <aside
+            className={cn(
+              'flex shrink-0 flex-col border-t border-border bg-background',
+              panelCollapsed ? 'max-h-none' : 'max-h-[42vh]'
+            )}
+          >
+            <button
+              type='button'
+              className='flex w-full items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-muted-foreground'
+              onClick={() => setPanelCollapsed((collapsed) => !collapsed)}
+              aria-expanded={!panelCollapsed}
+            >
+              {/* <span className='h-1 w-8 rounded-full bg-border' /> */}
+              {panelCollapsed ? <ChevronUp className='size-3.5' /> : <ChevronDown className='size-3.5' />}
+            </button>
+            {!panelCollapsed && <div className='min-h-0 flex-1 overflow-y-auto p-4 pt-0'>{sidePanel}</div>}
           </aside>
         ) : (
           <aside className='w-80 shrink-0 overflow-y-auto border-l border-border bg-background p-4'>{sidePanel}</aside>

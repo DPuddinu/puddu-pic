@@ -21,7 +21,7 @@ export function EffectsPanel({
   onEffectCommit,
 }: EffectsPanelProps) {
   return (
-    <div className='space-y-4'>
+    <div className='space-y-7 md:space-y-4'>
       <SliderRow
         label='Clarity'
         value={adjustments.clarity}

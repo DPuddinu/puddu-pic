@@ -79,6 +79,7 @@ export function SaveDialog({
   }, [open, canSaveToGallery, defaultGalleryId]);
 
   async function handleDownload() {
+    if (isSaving) return;
     if (!filename.trim()) {
       setError('Filename is required');
       return;
@@ -92,6 +93,7 @@ export function SaveDialog({
   }
 
   async function handleSaveToGallery() {
+    if (isSaving) return;
     if (!filename.trim()) {
       setError('Filename is required');
       return;
@@ -125,10 +127,9 @@ export function SaveDialog({
           value={filename}
           onChange={(event) => onFilenameChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              if (isLocal) void handleDownload();
-              else void handleSaveToGallery();
-            }
+            if (event.key !== 'Enter' || isSaving) return;
+            if (isLocal) void handleDownload();
+            else void handleSaveToGallery();
           }}
           placeholder='filename.jpg'
         />

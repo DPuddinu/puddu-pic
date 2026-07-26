@@ -34,7 +34,7 @@ export function ModalSlide({ photo, shouldRender, priority, isActive, onZoomChan
         ref={viewportRef}
         className={cn('absolute inset-4 overflow-hidden', touchLocked ? 'touch-none' : 'touch-pan-x')}
       >
-        <div ref={contentRef} className='relative size-full origin-center will-change-transform'>
+        <div ref={contentRef} className={cn('relative size-full origin-center', touchLocked && 'will-change-transform')}>
           <Image
             src={photo.imageUrl}
             alt={photo.caption || photo.filename || 'Photo'}

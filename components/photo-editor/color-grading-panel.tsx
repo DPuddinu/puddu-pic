@@ -35,7 +35,7 @@ export function ColorGradingPanel({
   const wheel = colorGrading[activeRegion];
 
   return (
-    <div className='space-y-4'>
+    <div className='space-y-7 md:space-y-4'>
       <div className='flex gap-1 rounded-md bg-muted p-1'>
         {WHEELS.map(({ region, label }) => (
           <button
@@ -61,7 +61,7 @@ export function ColorGradingPanel({
           onChange={(hue, saturation) => onWheelChange(activeRegion, hue, saturation)}
           onCommit={(hue, saturation) => onWheelCommit(activeRegion, hue, saturation)}
         />
-        <div className='w-full space-y-2'>
+        <div className='w-full space-y-5 md:space-y-2'>
           <SliderRow
             label='Sat'
             value={wheel.saturation}

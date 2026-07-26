@@ -11,7 +11,7 @@ interface ColorPanelProps {
 
 export function ColorPanel({ adjustments, onChange, onCommit }: ColorPanelProps) {
   return (
-    <div className='space-y-4'>
+    <div className='space-y-7 md:space-y-4'>
       <SliderRow
         label='Temperature'
         value={adjustments.temperature}

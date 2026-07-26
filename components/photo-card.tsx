@@ -56,7 +56,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
 
   return (
     <div className={cn(
-      'group relative overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm transition-all hover:shadow-md',
+      'group relative overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm transition-shadow hover:shadow-md',
       isSelected && 'ring-2 ring-primary ring-offset-2'
     )}>
       <button
@@ -94,7 +94,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
             quality={90}
             onLoad={() => setLoaded(true)}
             className={cn(
-              'object-cover transition-all duration-300 group-hover:scale-105',
+              'object-cover transition-[opacity,transform] duration-300 group-hover:scale-105',
               loaded ? 'opacity-100' : 'opacity-0',
               isSelected && 'opacity-80'
             )}
@@ -111,21 +111,14 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
         )}
       </button>
 
-      <div
-        role='button'
-        tabIndex={0}
-        className='p-4 space-y-3 cursor-pointer'
-        onClick={onSelectClick}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onSelectClick?.(e);
-          }
-        }}
-        aria-label={isSelected ? 'Deselect photo' : 'Select photo'}
-        aria-pressed={isSelected}
-      >
-        <div className='space-y-1'>
+      <div className='p-4 space-y-3'>
+        <button
+          type='button'
+          className='w-full space-y-1 cursor-pointer text-left'
+          onClick={onSelectClick}
+          aria-label={isSelected ? 'Deselect photo' : 'Select photo'}
+          aria-pressed={isSelected}
+        >
           {caption && (
             <h3 className='font-medium text-sm line-clamp-1' title={caption}>
               {caption}
@@ -136,8 +129,8 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
               {filename}
             </p>
           )}
-        </div>
-        <div className='flex items-center justify-between' onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+        </button>
+        <div className='flex items-center justify-between'>
           <div className='space-y-1'>
             <StarRating rating={userRating || avgRating} onRate={handleRate} interactive={!!fingerprint} size='sm' />
             <p className='text-[10px] text-muted-foreground font-medium uppercase tracking-wider'>
@@ -152,7 +145,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
                 type='button'
                 onClick={() => handleColorSelect(c.name, color)}
                 className={cn(
-                  'size-3 rounded-full transition-all hover:scale-125',
+                  'size-3 rounded-full transition-[transform,opacity] hover:scale-125',
                   c.class,
                   color === c.name ? 'ring-2 ring-offset-2 ring-primary scale-110' : 'opacity-40 hover:opacity-100'
                 )}

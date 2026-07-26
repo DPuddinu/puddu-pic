@@ -56,7 +56,7 @@ import { triggerDownload } from '@/lib/download';
 
 const PREVIEW_MIN_LONG_EDGE = 1500;
 const EXPORT_MIME = 'image/jpeg';
-const EXPORT_QUALITY = 0.92;
+const EXPORT_QUALITY = 1;
 const DRAFT_SAVE_DEBOUNCE_MS = 400;
 
 function previewMaxLongEdge(
@@ -125,12 +125,47 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   const [beforeAfter, setBeforeAfter] = useState(false);
   const [customPresets, setCustomPresets] = useState<CustomPreset[]>([]);
   const [isSaving, setIsSaving] = useState(false);
+  const isSavingRef = useRef(false);
   const [activeMaskId, setActiveMaskIdState] = useState<string | null>(null);
   const [maskOverlayVisible, setMaskOverlayVisible] = useState(true);
+  const [paintOriginUv, setPaintOriginUv] = useState<{ x: number; y: number } | null>(null);
+  const [tipUv, setTipUv] = useState<{ x: number; y: number } | null>(null);
+  type MaskShape =
+    | { kind: 'linear'; originX: number; originY: number; dirX: number; dirY: number }
+    | { kind: 'radial'; cx: number; cy: number; radius: number };
+  const shapeByMaskRef = useRef(new Map<string, MaskShape>());
+
+  function syncMaskGuides(maskId: string | null) {
+    if (!maskId) {
+      setPaintOriginUv(null);
+      setTipUv(null);
+      return;
+    }
+    const mask = history.present.masks.find((item) => item.id === maskId);
+    const shape = shapeByMaskRef.current.get(maskId);
+    if (!mask || !shape || mask.width <= 0 || mask.height <= 0) {
+      setPaintOriginUv(null);
+      setTipUv(null);
+      return;
+    }
+    if (shape.kind === 'radial') {
+      setBrushState((current) => (current.tool === 'radial' ? current : { ...current, tool: 'radial' }));
+      setPaintOriginUv({ x: shape.cx / mask.width, y: shape.cy / mask.height });
+      setTipUv({ x: (shape.cx + shape.radius) / mask.width, y: shape.cy / mask.height });
+      return;
+    }
+    setBrushState((current) => (current.tool === 'linear' ? current : { ...current, tool: 'linear' }));
+    setPaintOriginUv({ x: shape.originX / mask.width, y: shape.originY / mask.height });
+    setTipUv({
+      x: (shape.originX + shape.dirX) / mask.width,
+      y: (shape.originY + shape.dirY) / mask.height,
+    });
+  }
 
   function setActiveMaskId(id: string | null) {
     setActiveMaskIdState(id);
     if (id) setMaskOverlayVisible(true);
+    syncMaskGuides(id);
   }
 
   function setEditorMode(next: EditorMode) {
@@ -150,9 +185,10 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   }, [brush]);
 
   function rebakeLastShape(feather: number) {
-    const shape = lastShapeRef.current;
-    if (!shape || shape.maskId !== activeMaskId) return;
-    const mask = settings.masks.find((item) => item.id === shape.maskId);
+    if (!activeMaskId) return;
+    const shape = shapeByMaskRef.current.get(activeMaskId);
+    if (!shape) return;
+    const mask = settings.masks.find((item) => item.id === activeMaskId);
     if (!mask) return;
 
     const alpha = new Uint8Array(mask.width * mask.height);
@@ -171,20 +207,20 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       fillRadialMask(alpha, mask.width, mask.height, shape.cx, shape.cy, shape.radius, feather);
     }
 
-    if (strokeMaskIdRef.current === shape.maskId) {
+    if (strokeMaskIdRef.current === activeMaskId) {
       strokeAlphaRef.current = alpha;
     }
 
     const alphaBase64 = uint8ToBase64(alpha);
     setHistory((current) => {
-      const currentMask = current.present.masks.find((item) => item.id === shape.maskId);
+      const currentMask = current.present.masks.find((item) => item.id === activeMaskId);
       if (!currentMask) return current;
       return {
         ...current,
         present: clampSettings({
           ...current.present,
           masks: current.present.masks.map((item) =>
-            item.id === shape.maskId ? { ...item, alphaBase64 } : item
+            item.id === activeMaskId ? { ...item, alphaBase64 } : item
           ),
         }),
       };
@@ -205,9 +241,9 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     const nextTool = patch.tool ?? brush.tool;
     setBrushState((current) => ({ ...current, ...patch }));
     if (patch.feather !== undefined && nextTool === 'linear') {
-      const shape = lastShapeRef.current;
+      const shape = activeMaskId ? shapeByMaskRef.current.get(activeMaskId) : undefined;
       const mask = settings.masks.find((item) => item.id === activeMaskId);
-      if (shape?.kind === 'linear' && mask && shape.maskId === mask.id) {
+      if (shape?.kind === 'linear' && mask) {
         const len = Math.hypot(shape.dirX, shape.dirY);
         const nx = len > 1e-6 ? shape.dirX / len : 0;
         const ny = len > 1e-6 ? shape.dirY / len : 1;
@@ -223,8 +259,6 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       rebakeLastShape(patch.feather);
     }
   }
-  const [paintOriginUv, setPaintOriginUv] = useState<{ x: number; y: number } | null>(null);
-  const [tipUv, setTipUv] = useState<{ x: number; y: number } | null>(null);
   const [previewLayoutTick, setPreviewLayoutTick] = useState(0);
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -236,11 +270,6 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   const strokeStartRef = useRef<PhotoEditSettings | null>(null);
   const shapeStartUvRef = useRef<{ x: number; y: number } | null>(null);
   const shapeGestureRef = useRef<'create' | 'transform'>('create');
-  const lastShapeRef = useRef<
-    | { kind: 'linear'; maskId: string; originX: number; originY: number; dirX: number; dirY: number }
-    | { kind: 'radial'; maskId: string; cx: number; cy: number; radius: number }
-    | null
-  >(null);
 
   const settings = history.present;
   const activeMask = settings.masks.find((mask) => mask.id === activeMaskId) ?? null;
@@ -330,56 +359,61 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       setLoadState('loading');
       setErrorMessage(null);
 
-      try {
-        const loaded =
-          source.kind === 'local'
-            ? await loadLocal(source.file)
-            : await loadRemote(source.photoId, source.originalFilename);
+      const loadPromise =
+        source.kind === 'local'
+          ? loadLocal(source.file)
+          : loadRemote(source.photoId, source.originalFilename);
 
-        if (cancelled) {
-          if (loaded.kind === 'raster') loaded.bitmap.close();
-          return;
-        }
-
-        sourceSizeRef.current =
-          loaded.kind === 'raster'
-            ? { width: loaded.bitmap.width, height: loaded.bitmap.height }
-            : { width: loaded.image.width, height: loaded.image.height };
-
-        previewRendererRef.current?.destroy();
-        previewRendererRef.current = null;
-
-        if (previewCanvasRef.current) {
-          const renderer = new PhotoEditorRenderer(previewCanvasRef.current);
-          if (loaded.kind === 'raster') {
-            renderer.loadImage(loaded.bitmap, loaded.bitmap.width, loaded.bitmap.height);
-            loaded.bitmap.close();
-          } else {
-            renderer.loadFloatImage(loaded.image.data, loaded.image.width, loaded.image.height);
+      await loadPromise
+        .then((loaded) => {
+          if (cancelled) {
+            if (loaded.kind === 'raster') loaded.bitmap.close();
+            return;
           }
-          previewRendererRef.current = renderer;
-        } else if (loaded.kind === 'raster') {
-          loaded.bitmap.close();
-        }
 
-        const draft = loadEditorDraft(loadKey);
-        if (draft) {
-          setHistory(draft.history);
-          setActiveMaskId(
-            draft.activeMaskId && draft.history.present.masks.some((mask) => mask.id === draft.activeMaskId)
-              ? draft.activeMaskId
-              : (draft.history.present.masks[0]?.id ?? null)
-          );
-        } else {
-          setHistory(createHistory(createDefaultSettings()));
-          setActiveMaskId(null);
-        }
-        setLoadState('ready');
-      } catch (error: unknown) {
-        if (cancelled || signal.aborted) return;
-        setErrorMessage(error instanceof Error ? error.message : 'Failed to load photo');
-        setLoadState('error');
-      }
+          sourceSizeRef.current =
+            loaded.kind === 'raster'
+              ? { width: loaded.bitmap.width, height: loaded.bitmap.height }
+              : { width: loaded.image.width, height: loaded.image.height };
+
+          previewRendererRef.current?.destroy();
+          previewRendererRef.current = null;
+
+          if (previewCanvasRef.current) {
+            const renderer = new PhotoEditorRenderer(previewCanvasRef.current);
+            if (loaded.kind === 'raster') {
+              renderer.loadImage(loaded.bitmap, loaded.bitmap.width, loaded.bitmap.height);
+              loaded.bitmap.close();
+            } else {
+              renderer.loadFloatImage(loaded.image.data, loaded.image.width, loaded.image.height);
+            }
+            previewRendererRef.current = renderer;
+          } else if (loaded.kind === 'raster') {
+            loaded.bitmap.close();
+          }
+
+          if (cancelled) return;
+
+          const draft = loadEditorDraft(loadKey);
+          if (cancelled) return;
+          if (draft) {
+            setHistory(draft.history);
+            setActiveMaskId(
+              draft.activeMaskId && draft.history.present.masks.some((mask) => mask.id === draft.activeMaskId)
+                ? draft.activeMaskId
+                : (draft.history.present.masks[0]?.id ?? null)
+            );
+          } else {
+            setHistory(createHistory(createDefaultSettings()));
+            setActiveMaskId(null);
+          }
+          setLoadState('ready');
+        })
+        .catch((error: unknown) => {
+          if (cancelled || signal.aborted) return;
+          setErrorMessage(error instanceof Error ? error.message : 'Failed to load photo');
+          setLoadState('error');
+        });
     }
 
     void load();
@@ -395,9 +429,17 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   }, [loadKey]);
 
   useEffect(() => {
+    let cancelled = false;
     listPhotoPresetsAction()
-      .then(setCustomPresets)
-      .catch(() => setCustomPresets([]));
+      .then((presets) => {
+        if (!cancelled) setCustomPresets(presets);
+      })
+      .catch(() => {
+        if (!cancelled) setCustomPresets([]);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -701,6 +743,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   }
 
   function deleteMask(maskId: string) {
+    shapeByMaskRef.current.delete(maskId);
     const nextMasks = settings.masks.filter((mask) => mask.id !== maskId);
     commit({ ...settings, masks: nextMasks });
     if (activeMaskId === maskId) setActiveMaskId(nextMasks[0]?.id ?? null);
@@ -723,7 +766,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   }
 
   function setMaskAmount(maskId: string, amount: number, options?: { commit?: boolean }) {
-    setMaskOverlayVisible(false);
+    setMaskOverlayVisible(true);
     setHistory((current) => {
       const next = clampSettings({
         ...current.present,
@@ -764,11 +807,11 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       const linearFeather = gesture === 'create' ? featherFromDrag : feather;
       if (gesture === 'create') syncedLinearFeather = linearFeather;
       fillLinearMask(alpha, mask.width, mask.height, x0, y0, dirX, dirY, linearFeather);
-      lastShapeRef.current = { kind: 'linear', maskId, originX: x0, originY: y0, dirX, dirY };
+      shapeByMaskRef.current.set(maskId, { kind: 'linear', originX: x0, originY: y0, dirX, dirY });
     } else if (tool === 'radial') {
       const radius = Math.hypot(x1 - x0, y1 - y0);
       fillRadialMask(alpha, mask.width, mask.height, x0, y0, radius, feather);
-      lastShapeRef.current = { kind: 'radial', maskId, cx: x0, cy: y0, radius };
+      shapeByMaskRef.current.set(maskId, { kind: 'radial', cx: x0, cy: y0, radius });
     } else {
       return;
     }
@@ -835,7 +878,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     shapeGestureRef.current = 'create';
 
     if (brushRef.current.tool === 'brush') {
-      lastShapeRef.current = null;
+      shapeByMaskRef.current.delete(mask.id);
       const alpha = base64ToUint8(mask.alphaBase64);
       strokeAlphaRef.current = alpha;
       applyBrushAt(uvX, uvY);
@@ -969,6 +1012,8 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   }
 
   async function download(filename: string) {
+    if (isSavingRef.current) return;
+    isSavingRef.current = true;
     setIsSaving(true);
     let objectUrl: string | null = null;
     const outcome = await exportBlob()
@@ -978,15 +1023,22 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
         triggerDownload(objectUrl, finalName);
         return { ok: true as const };
       })
-      .catch((error: unknown) => ({ ok: false as const, error }));
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
-    setIsSaving(false);
+      .catch((error: unknown) => ({ ok: false as const, error }))
+      .finally(() => {
+        if (objectUrl) {
+          const url = objectUrl;
+          window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+        }
+        isSavingRef.current = false;
+        setIsSaving(false);
+      });
     if (!outcome.ok) throw outcome.error;
   }
 
   async function saveToGallery(filename: string, galleryId: string) {
     if (!galleryId) throw new Error('Gallery is required');
-
+    if (isSavingRef.current) return;
+    isSavingRef.current = true;
     setIsSaving(true);
     const outcome = await exportBlob()
       .then(async (blob) => {
@@ -1008,8 +1060,11 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
         onSaved?.();
         return { ok: true as const };
       })
-      .catch((error: unknown) => ({ ok: false as const, error }));
-    setIsSaving(false);
+      .catch((error: unknown) => ({ ok: false as const, error }))
+      .finally(() => {
+        isSavingRef.current = false;
+        setIsSaving(false);
+      });
     if (!outcome.ok) throw outcome.error;
   }
 

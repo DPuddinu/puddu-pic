@@ -31,6 +31,7 @@ function SearchInput({
       <input
         suppressHydrationWarning
         type='search'
+        aria-label='Search photos'
         placeholder='Search photos...'
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -147,7 +148,7 @@ export function Navbar() {
         </div>
       </div>
       {isGalleryPage && isSearchOpen && (
-        <div className='border-t p-4 md:hidden animate-in slide-in-from-top-2 duration-200'>
+        <div className='border-t p-4 md:hidden'>
           <SearchInput value={searchValue} onChange={setSearchValue} />
         </div>
       )}

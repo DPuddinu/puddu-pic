@@ -276,10 +276,11 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     }
     setIsEditingGalleryName(false);
     setIsSavingGalleryName(true);
-    const { error } = await to(updateGalleryNameAction(id, nextName));
-    setIsSavingGalleryName(false);
+    const outcome = await to(updateGalleryNameAction(id, nextName)).finally(() => {
+      setIsSavingGalleryName(false);
+    });
 
-    if (error) {
+    if (outcome.error) {
       if (gallery) {
         setGallery({ ...gallery, name: previousName });
       }
