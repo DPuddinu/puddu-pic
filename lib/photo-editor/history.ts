@@ -1,3 +1,4 @@
+import { createPrefixedId } from '@/lib/math';
 import { clampSettings, createDefaultSettings, type PhotoEditSettings } from './types';
 
 export const MAX_HISTORY_PAST = 40;
@@ -17,13 +18,9 @@ export interface HistoryState<T> {
 
 export type EditorHistory = HistoryState<HistoryEntry>;
 
-function createEntryId(): string {
-  return `hist_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-}
-
 export function createHistoryEntry(label: string, settings: PhotoEditSettings): HistoryEntry {
   return {
-    id: createEntryId(),
+    id: createPrefixedId('hist'),
     label,
     settings: clampSettings(settings),
     createdAt: Date.now(),

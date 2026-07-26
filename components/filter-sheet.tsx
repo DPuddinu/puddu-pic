@@ -8,14 +8,7 @@ import { Button } from '@/components/ui/button';
 import { StarRating } from '@/components/star-rating';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/utils';
-
-const SELECTION_COLORS = [
-  { name: 'red', class: 'bg-red-500' },
-  { name: 'orange', class: 'bg-orange-500' },
-  { name: 'yellow', class: 'bg-yellow-400' },
-  { name: 'green', class: 'bg-emerald-500' },
-  { name: 'blue', class: 'bg-blue-500' },
-];
+import { SELECTION_COLORS } from '@/lib/selection-colors';
 
 export interface FilterState {
   minRating: number | null;

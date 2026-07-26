@@ -1,3 +1,4 @@
+import { clamp01 } from '@/lib/math';
 import { fillLinearMask, fillRadialMask } from './mask-shapes';
 import { aiFeatherRadius, featherAlpha } from './segmentation/resample';
 import {
@@ -7,10 +8,6 @@ import {
   type MaskComponent,
   type MaskCombineMode,
 } from './types';
-
-function clamp01(value: number): number {
-  return Math.min(1, Math.max(0, value));
-}
 
 function isAiMaskKind(kind: MaskComponent['kind']): boolean {
   return kind === 'subject' || kind === 'background' || kind === 'sky';
@@ -169,35 +166,30 @@ export function upsertMaskComponent(mask: EditMask, component: MaskComponent): E
     index === -1
       ? [...mask.components, component]
       : mask.components.map((item, i) => (i === index ? component : item));
-  const normalized =
-    components.length > 0 && components[0]!.mode !== 'add'
-      ? components.map((item, i) => (i === 0 ? { ...item, mode: 'add' as const } : item))
-      : components;
-  return withRecomposedAlpha({ ...mask, components: normalized });
+  return withRecomposedAlpha({ ...mask, components: ensureFirstComponentIsAdd(components) });
 }
 
 export function removeMaskComponent(mask: EditMask, componentId: string): EditMask {
   const components = mask.components.filter((component) => component.id !== componentId);
-  const normalized =
-    components.length > 0 && components[0]!.mode !== 'add'
-      ? components.map((item, i) => (i === 0 ? { ...item, mode: 'add' as const } : item))
-      : components;
-  return withRecomposedAlpha({ ...mask, components: normalized });
+  return withRecomposedAlpha({ ...mask, components: ensureFirstComponentIsAdd(components) });
+}
+
+const COMPONENT_KIND_LABELS: Record<MaskComponent['kind'], string> = {
+  brush: 'Brush',
+  linear: 'Linear',
+  radial: 'Radial',
+  subject: 'Subject',
+  background: 'Background',
+  sky: 'Sky',
+};
+
+function ensureFirstComponentIsAdd(components: readonly MaskComponent[]): readonly MaskComponent[] {
+  if (components.length === 0 || components[0]!.mode === 'add') return components;
+  return components.map((item, i) => (i === 0 ? { ...item, mode: 'add' as const } : item));
 }
 
 export function nextComponentName(components: readonly MaskComponent[], kind: MaskComponent['kind']): string {
-  const label =
-    kind === 'brush'
-      ? 'Brush'
-      : kind === 'linear'
-        ? 'Linear'
-        : kind === 'radial'
-          ? 'Radial'
-          : kind === 'subject'
-            ? 'Subject'
-            : kind === 'background'
-              ? 'Background'
-              : 'Sky';
+  const label = COMPONENT_KIND_LABELS[kind];
   const count = components.filter((component) => component.kind === kind).length;
   return `${label} ${count + 1}`;
 }

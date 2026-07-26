@@ -1,15 +1,12 @@
 import {
-  createHistoryEntry,
   createInitialEditorHistory,
   MAX_HISTORY_PAST,
   type EditorHistory,
-  type HistoryEntry,
 } from './history';
-import { clampSettings, isPhotoEditSettings } from './types';
+import { MAX_FUTURE, parseEditorHistory } from './history-serialize';
 
 const STORAGE_PREFIX = 'puddu-pic:editor-draft:v2:';
 const DRAFT_VERSION = 2 as const;
-const MAX_FUTURE = 20;
 
 export interface PersistedEditorDraft {
   readonly version: typeof DRAFT_VERSION;
@@ -22,60 +19,6 @@ function storageKey(sourceKey: string): string {
   return `${STORAGE_PREFIX}${sourceKey}`;
 }
 
-function normalizeEntry(value: unknown): HistoryEntry | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const record = value as Record<string, unknown>;
-  if (isPhotoEditSettings(value) && !('settings' in record && typeof record.settings === 'object')) {
-    return createHistoryEntry('Edit', clampSettings(value));
-  }
-  if (typeof record.label !== 'string' || !isPhotoEditSettings(record.settings)) return null;
-  return {
-    id: typeof record.id === 'string' ? record.id : createHistoryEntry(record.label, record.settings).id,
-    label: record.label,
-    settings: clampSettings(record.settings),
-    createdAt: typeof record.createdAt === 'number' ? record.createdAt : Date.now(),
-  };
-}
-
-function normalizeHistory(raw: unknown): EditorHistory | null {
-  if (typeof raw !== 'object' || raw === null) return null;
-  const record = raw as Record<string, unknown>;
-
-  if (isPhotoEditSettings(record.present)) {
-    const pastRaw = Array.isArray(record.past) ? record.past : [];
-    const futureRaw = Array.isArray(record.future) ? record.future : [];
-    const past = pastRaw
-      .map((item) => (isPhotoEditSettings(item) ? createHistoryEntry('Edit', item) : normalizeEntry(item)))
-      .filter((entry): entry is HistoryEntry => entry !== null)
-      .slice(-MAX_HISTORY_PAST);
-    const future = futureRaw
-      .map((item) => (isPhotoEditSettings(item) ? createHistoryEntry('Edit', item) : normalizeEntry(item)))
-      .filter((entry): entry is HistoryEntry => entry !== null)
-      .slice(0, MAX_FUTURE);
-    return {
-      past,
-      present: createHistoryEntry('Edit', record.present),
-      future,
-    };
-  }
-
-  const present = normalizeEntry(record.present);
-  if (!present) return null;
-
-  const pastRaw = Array.isArray(record.past) ? record.past : [];
-  const futureRaw = Array.isArray(record.future) ? record.future : [];
-  const past = pastRaw
-    .map(normalizeEntry)
-    .filter((entry): entry is HistoryEntry => entry !== null)
-    .slice(-MAX_HISTORY_PAST);
-  const future = futureRaw
-    .map(normalizeEntry)
-    .filter((entry): entry is HistoryEntry => entry !== null)
-    .slice(0, MAX_FUTURE);
-
-  return { past, present, future };
-}
-
 export function loadEditorDraft(sourceKey: string): PersistedEditorDraft | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -85,7 +28,7 @@ export function loadEditorDraft(sourceKey: string): PersistedEditorDraft | null 
     if (typeof parsed !== 'object' || parsed === null) return null;
     const record = parsed as Record<string, unknown>;
     if (record.version !== DRAFT_VERSION && record.version !== 1) return null;
-    const history = normalizeHistory(record.history);
+    const history = parseEditorHistory(record.history, { allowLegacySettings: true });
     if (!history) return null;
     return {
       version: DRAFT_VERSION,

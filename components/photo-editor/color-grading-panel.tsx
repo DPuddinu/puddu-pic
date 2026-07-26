@@ -1,9 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { cn } from '@/lib/utils';
 import { ColorWheel } from './color-wheel';
 import { SliderRow } from './slider-row';
+import { SegmentedControl } from './segmented-control';
 import type { ColorGradingSettings, ColorWheelRegion } from '@/lib/photo-editor/types';
 
 interface ColorGradingPanelProps {
@@ -16,10 +16,10 @@ interface ColorGradingPanelProps {
   readonly onGlobalCommit: (key: 'blending' | 'balance', value: number) => void;
 }
 
-const WHEELS: { readonly region: ColorWheelRegion; readonly label: string }[] = [
-  { region: 'shadows', label: 'Shadows' },
-  { region: 'midtones', label: 'Midtones' },
-  { region: 'highlights', label: 'Highlights' },
+const WHEELS: { readonly value: ColorWheelRegion; readonly label: string }[] = [
+  { value: 'shadows', label: 'Shadows' },
+  { value: 'midtones', label: 'Midtones' },
+  { value: 'highlights', label: 'Highlights' },
 ];
 
 export function ColorGradingPanel({
@@ -36,27 +36,13 @@ export function ColorGradingPanel({
 
   return (
     <div className='space-y-7 md:space-y-4'>
-      <div className='flex gap-1 rounded-md bg-muted p-1'>
-        {WHEELS.map(({ region, label }) => (
-          <button
-            key={region}
-            type='button'
-            onClick={() => setActiveRegion(region)}
-            className={cn(
-              'flex-1 cursor-pointer rounded-sm py-1 text-[10px] font-semibold transition-colors',
-              activeRegion === region ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl options={WHEELS} value={activeRegion} onChange={setActiveRegion} />
 
       <div className='flex flex-col items-center gap-3'>
         <ColorWheel
           hue={wheel.hue}
           saturation={wheel.saturation}
-          label={WHEELS.find((item) => item.region === activeRegion)?.label ?? ''}
+          label={WHEELS.find((item) => item.value === activeRegion)?.label ?? ''}
           size={168}
           onChange={(hue, saturation) => onWheelChange(activeRegion, hue, saturation)}
           onCommit={(hue, saturation) => onWheelCommit(activeRegion, hue, saturation)}

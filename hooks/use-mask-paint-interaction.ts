@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { BrushToolState } from '@/hooks/use-photo-editor';
+import { linearFeatherOffsetPx } from '@/lib/photo-editor/mask-paint-guides';
 
 type InteractionMode = 'create' | 'move' | 'rotate' | 'feather';
 type HoverKind = 'default' | 'move' | 'rotate' | 'feather';
@@ -39,10 +40,6 @@ function readCanvasLayout(canvas: HTMLCanvasElement): CanvasLayout | null {
     width: canvasRect.width,
     height: canvasRect.height,
   };
-}
-
-function linearFeatherOffsetPx(feather: number, width: number, height: number): number {
-  return Math.max(0, feather / 100) * Math.hypot(width, height);
 }
 
 function linearFalloffDir(

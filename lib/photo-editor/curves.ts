@@ -6,12 +6,9 @@ import {
   type CurvesSettings,
 } from './types';
 
-const LUT_SIZE = 256;
+import { clamp01 } from '@/lib/math';
 
-function clamp01(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.min(1, Math.max(0, value));
-}
+const LUT_SIZE = 256;
 
 function monotoneTangents(xs: readonly number[], ys: readonly number[]): number[] {
   const n = xs.length;

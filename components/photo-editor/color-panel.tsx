@@ -1,7 +1,7 @@
 'use client';
 
 import { SliderRow } from './slider-row';
-import type { AdjustmentSettings, AdjustmentKey } from '@/lib/photo-editor/types';
+import { ADJUSTMENT_RANGES, type AdjustmentSettings, type AdjustmentKey } from '@/lib/photo-editor/types';
 
 interface ColorPanelProps {
   readonly adjustments: AdjustmentSettings;
@@ -9,33 +9,29 @@ interface ColorPanelProps {
   readonly onCommit: (key: AdjustmentKey, value: number) => void;
 }
 
+const COLOR_KEYS: readonly { key: AdjustmentKey; label: string }[] = [
+  { key: 'temperature', label: 'Temperature' },
+  { key: 'saturation', label: 'Saturation' },
+  { key: 'vibrance', label: 'Vibrance' },
+];
+
 export function ColorPanel({ adjustments, onChange, onCommit }: ColorPanelProps) {
   return (
     <div className='space-y-7 md:space-y-4'>
-      <SliderRow
-        label='Temperature'
-        value={adjustments.temperature}
-        min={-100}
-        max={100}
-        onChange={(v) => onChange('temperature', v)}
-        onCommit={(v) => onCommit('temperature', v)}
-      />
-      <SliderRow
-        label='Saturation'
-        value={adjustments.saturation}
-        min={-100}
-        max={100}
-        onChange={(v) => onChange('saturation', v)}
-        onCommit={(v) => onCommit('saturation', v)}
-      />
-      <SliderRow
-        label='Vibrance'
-        value={adjustments.vibrance}
-        min={-100}
-        max={100}
-        onChange={(v) => onChange('vibrance', v)}
-        onCommit={(v) => onCommit('vibrance', v)}
-      />
+      {COLOR_KEYS.map(({ key, label }) => {
+        const [min, max] = ADJUSTMENT_RANGES[key];
+        return (
+          <SliderRow
+            key={key}
+            label={label}
+            value={adjustments[key]}
+            min={min}
+            max={max}
+            onChange={(v) => onChange(key, v)}
+            onCommit={(v) => onCommit(key, v)}
+          />
+        );
+      })}
     </div>
   );
 }

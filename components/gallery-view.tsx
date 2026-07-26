@@ -7,6 +7,7 @@ import { GalleryPhotoGrid } from '@/components/gallery-photo-grid';
 import { GalleryPageSkeleton } from '@/components/gallery-page-skeleton';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { useGalleryView } from '@/hooks/use-gallery-view';
+import { galleryDownloadLabel } from '@/lib/utils';
 
 interface GalleryViewProps {
   readonly gallerySlug?: string;
@@ -57,13 +58,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
               selectedCount={g.selectedPhotoIds.size}
               selectedFilenamesCsv={g.selectedFilenamesCsv}
               downloadDisabled={g.isDownloadingAll || g.isPhotosLoading || g.filteredTotalCount === 0}
-              downloadLabel={
-                g.isDownloadingAll
-                  ? 'Preparing…'
-                  : g.isPhotosLoading
-                    ? 'Download'
-                    : `Download (${g.filteredTotalCount})`
-              }
+              downloadLabel={galleryDownloadLabel(g.isDownloadingAll, g.isPhotosLoading, g.filteredTotalCount)}
               filters={g.filters}
               sortOrder={g.sortOrder}
               onGalleryNameInputChange={g.setGalleryNameInput}

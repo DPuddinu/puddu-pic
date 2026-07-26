@@ -1,9 +1,8 @@
-function clamp01(value: number): number {
-  return Math.min(1, Math.max(0, value));
-}
+import { clamp01 } from '@/lib/math';
+import { linearFeatherOffsetPx } from '@/lib/photo-editor/mask-paint-guides';
 
 export function linearFeatherPx(feather: number, width: number, height: number): number {
-  return Math.max(0, feather / 100) * Math.hypot(width, height);
+  return linearFeatherOffsetPx(feather, width, height);
 }
 
 function effectiveMaskCoverage(alpha: number, invert: boolean): number {

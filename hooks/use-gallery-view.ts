@@ -5,27 +5,24 @@ import { useSearchParams, usePathname, useRouter } from 'next/navigation';
 import { useTransitionRouter } from 'next-view-transitions';
 import { useIntersection } from '@mantine/hooks';
 import { usePhotoStore } from '@/lib/store';
-import { to } from '@/lib/utils';
+import { getErrorMessage, to } from '@/lib/utils';
 import { toast } from 'sonner';
 import { getGalleryBySlugAction, updateGalleryNameAction } from '@/actions/galleries';
 import { listPhotosPaginatedAction, deletePhotoAction } from '@/actions/photos';
 import { getNextOptimisticRatingState } from '@/lib/rating';
 import { downloadGalleryZip } from '@/lib/download';
+import {
+  appendUniquePhotos,
+  mapGalleryPhotoDto,
+  mergeFirstPagePhotos,
+  type GalleryPhoto,
+} from '@/lib/gallery-photos';
 import type { SortOrder } from '@/components/sort-popover';
 import type { FilterState } from '@/components/filter-sheet';
 
-const ITEMS_PER_PAGE = 12;
+export type { GalleryPhoto };
 
-export type GalleryPhoto = {
-  id: string;
-  imageUrl: string;
-  avgRating: number;
-  userRating: number;
-  totalRatings: number;
-  color?: string;
-  caption?: string;
-  filename?: string;
-};
+const ITEMS_PER_PAGE = 12;
 
 function resolveSeedGallery(
   gallerySlug: string | undefined,
@@ -129,33 +126,17 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
       .then(({ page, hasMore, totalCount }) => {
         if (generation !== loadGenerationRef.current) return;
 
-        const mappedPhotos = page.map((p) => ({
-          id: p.id,
-          imageUrl: p.url ?? '',
-          avgRating: p.avgRating,
-          userRating: p.userRating,
-          totalRatings: p.totalRatings,
-          color: p.color ?? undefined,
-          caption: p.caption ?? undefined,
-          filename: p.filename ?? undefined,
-        }));
+        const mappedPhotos = page.map(mapGalleryPhotoDto);
 
         if (isFirstPage) {
           setFilteredTotalCount(totalCount);
           if (merge) {
-            setPhotos((prev) => {
-              const pageIds = new Set(mappedPhotos.map((photo) => photo.id));
-              const retained = prev.filter((photo) => !pageIds.has(photo.id));
-              return [...mappedPhotos, ...retained];
-            });
+            setPhotos((prev) => mergeFirstPagePhotos(prev, mappedPhotos));
           } else {
             setPhotos(mappedPhotos);
           }
         } else {
-          const prev = photosRef.current;
-          const existingIds = new Set(prev.map((photo) => photo.id));
-          const unique = mappedPhotos.filter((photo) => !existingIds.has(photo.id));
-          setPhotos([...prev, ...unique]);
+          setPhotos(appendUniquePhotos(photosRef.current, mappedPhotos));
         }
         setStatus(hasMore ? 'CanLoadMore' : 'Exhausted');
       })
@@ -457,7 +438,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
         toast.success(`Downloading ${filteredTotalCount} photo${filteredTotalCount === 1 ? '' : 's'} as ZIP`);
       })
       .catch((error: unknown) => {
-        toast.error(error instanceof Error ? error.message : 'Download failed');
+        toast.error(getErrorMessage(error, 'Download failed'));
       })
       .finally(() => {
         setIsDownloadingAll(false);

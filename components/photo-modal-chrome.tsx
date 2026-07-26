@@ -4,15 +4,8 @@ import { X, ChevronLeft, ChevronRight, Pencil } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { StarRating } from './star-rating';
 import { cn } from '@/lib/utils';
+import { SELECTION_COLORS } from '@/lib/selection-colors';
 import type { PhotoModalPhoto } from './photo-modal';
-
-const SELECTION_COLORS = [
-  { name: 'red', class: 'bg-red-500' },
-  { name: 'orange', class: 'bg-orange-500' },
-  { name: 'yellow', class: 'bg-yellow-400' },
-  { name: 'green', class: 'bg-emerald-500' },
-  { name: 'blue', class: 'bg-blue-500' },
-];
 
 interface PhotoModalChromeProps {
   readonly currentPhoto: PhotoModalPhoto;

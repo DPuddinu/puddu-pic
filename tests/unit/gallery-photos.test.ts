@@ -1,0 +1,32 @@
+import { describe, expect, it } from 'vitest';
+import { appendUniquePhotos, mapGalleryPhotoDto, mergeFirstPagePhotos } from '@/lib/gallery-photos';
+
+describe('gallery-photos helpers', () => {
+  it('maps DTOs and merges pages without duplicates', () => {
+    const mapped = mapGalleryPhotoDto({
+      id: 'a',
+      url: 'https://example.com/a.jpg',
+      avgRating: 4,
+      userRating: 5,
+      totalRatings: 2,
+      color: 'red',
+      caption: null,
+      filename: 'a.jpg',
+    });
+    expect(mapped.imageUrl).toBe('https://example.com/a.jpg');
+    expect(mapped.color).toBe('red');
+
+    const first = mergeFirstPagePhotos(
+      [{ ...mapped, id: 'b' }],
+      [{ ...mapped, id: 'a' }, { ...mapped, id: 'b', avgRating: 1 }]
+    );
+    expect(first.map((p) => p.id)).toEqual(['a', 'b']);
+    expect(first[1]?.avgRating).toBe(1);
+
+    const appended = appendUniquePhotos([{ ...mapped, id: 'a' }], [
+      { ...mapped, id: 'a' },
+      { ...mapped, id: 'c' },
+    ]);
+    expect(appended.map((p) => p.id)).toEqual(['a', 'c']);
+  });
+});

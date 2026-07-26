@@ -1,7 +1,14 @@
 'use client';
 
 import { SliderRow } from './slider-row';
-import type { AdjustmentSettings, AdjustmentKey, EffectSettings, EffectSliderKey } from '@/lib/photo-editor/types';
+import {
+  ADJUSTMENT_RANGES,
+  EFFECT_RANGES,
+  type AdjustmentSettings,
+  type AdjustmentKey,
+  type EffectSettings,
+  type EffectSliderKey,
+} from '@/lib/photo-editor/types';
 
 interface EffectsPanelProps {
   readonly adjustments: AdjustmentSettings;
@@ -11,6 +18,19 @@ interface EffectsPanelProps {
   readonly onEffectChange: (key: EffectSliderKey, value: number) => void;
   readonly onEffectCommit: (key: EffectSliderKey, value: number) => void;
 }
+
+const ADJUSTMENT_KEYS: readonly { key: AdjustmentKey; label: string }[] = [
+  { key: 'clarity', label: 'Clarity' },
+  { key: 'texture', label: 'Texture' },
+  { key: 'dehaze', label: 'Dehaze' },
+];
+
+const EFFECT_KEYS: readonly { key: EffectSliderKey; label: string; defaultValue?: number }[] = [
+  { key: 'vignetteAmount', label: 'Vignette' },
+  { key: 'ortonAmount', label: 'Orton Effect' },
+  { key: 'grainAmount', label: 'Grain Amount' },
+  { key: 'grainSize', label: 'Grain Size', defaultValue: 50 },
+];
 
 export function EffectsPanel({
   adjustments,
@@ -22,65 +42,51 @@ export function EffectsPanel({
 }: EffectsPanelProps) {
   return (
     <div className='space-y-7 md:space-y-4'>
-      <SliderRow
-        label='Clarity'
-        value={adjustments.clarity}
-        min={-100}
-        max={100}
-        onChange={(v) => onAdjustmentChange('clarity', v)}
-        onCommit={(v) => onAdjustmentCommit('clarity', v)}
-      />
-      <SliderRow
-        label='Texture'
-        value={adjustments.texture}
-        min={-100}
-        max={100}
-        onChange={(v) => onAdjustmentChange('texture', v)}
-        onCommit={(v) => onAdjustmentCommit('texture', v)}
-      />
-      <SliderRow
-        label='Dehaze'
-        value={adjustments.dehaze}
-        min={-100}
-        max={100}
-        onChange={(v) => onAdjustmentChange('dehaze', v)}
-        onCommit={(v) => onAdjustmentCommit('dehaze', v)}
-      />
+      {ADJUSTMENT_KEYS.map(({ key, label }) => {
+        const [min, max] = ADJUSTMENT_RANGES[key];
+        return (
+          <SliderRow
+            key={key}
+            label={label}
+            value={adjustments[key]}
+            min={min}
+            max={max}
+            onChange={(v) => onAdjustmentChange(key, v)}
+            onCommit={(v) => onAdjustmentCommit(key, v)}
+          />
+        );
+      })}
       <div className='h-px bg-border' />
-      <SliderRow
-        label='Vignette'
-        value={effects.vignetteAmount}
-        min={-100}
-        max={100}
-        onChange={(v) => onEffectChange('vignetteAmount', v)}
-        onCommit={(v) => onEffectCommit('vignetteAmount', v)}
-      />
-      <SliderRow
-        label='Orton Effect'
-        value={effects.ortonAmount}
-        min={0}
-        max={100}
-        onChange={(v) => onEffectChange('ortonAmount', v)}
-        onCommit={(v) => onEffectCommit('ortonAmount', v)}
-      />
+      {EFFECT_KEYS.slice(0, 2).map(({ key, label }) => {
+        const [min, max] = EFFECT_RANGES[key];
+        return (
+          <SliderRow
+            key={key}
+            label={label}
+            value={effects[key]}
+            min={min}
+            max={max}
+            onChange={(v) => onEffectChange(key, v)}
+            onCommit={(v) => onEffectCommit(key, v)}
+          />
+        );
+      })}
       <div className='h-px bg-border' />
-      <SliderRow
-        label='Grain Amount'
-        value={effects.grainAmount}
-        min={0}
-        max={100}
-        onChange={(v) => onEffectChange('grainAmount', v)}
-        onCommit={(v) => onEffectCommit('grainAmount', v)}
-      />
-      <SliderRow
-        label='Grain Size'
-        value={effects.grainSize}
-        min={0}
-        max={100}
-        defaultValue={50}
-        onChange={(v) => onEffectChange('grainSize', v)}
-        onCommit={(v) => onEffectCommit('grainSize', v)}
-      />
+      {EFFECT_KEYS.slice(2).map(({ key, label, defaultValue }) => {
+        const [min, max] = EFFECT_RANGES[key];
+        return (
+          <SliderRow
+            key={key}
+            label={label}
+            value={effects[key]}
+            min={min}
+            max={max}
+            defaultValue={defaultValue}
+            onChange={(v) => onEffectChange(key, v)}
+            onCommit={(v) => onEffectCommit(key, v)}
+          />
+        );
+      })}
     </div>
   );
 }

@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { createPrefixedId } from '@/lib/math';
+import { getErrorMessage } from '@/lib/utils';
 import {
   applyPresetSettings,
   base64ToUint8,
@@ -76,8 +78,28 @@ import {
   upsertMaskComponent,
   type BrushComposeLayer,
 } from '@/lib/photo-editor/mask-compose';
-import { blobFromTexImageSource, segmentMask } from '@/lib/photo-editor/segmentation';
+import { buildAiMaskSettings } from '@/lib/photo-editor/ai-mask';
 import { clearEditorDraft, loadEditorDraft, saveEditorDraft } from '@/lib/photo-editor/draft-storage';
+import { resolveActiveMaskId } from '@/lib/photo-editor/resolve-active-mask';
+import {
+  ADJUSTMENT_LABELS,
+  EFFECT_LABELS,
+  patchAdjustment,
+  patchColorGradingGlobal,
+  patchColorWheel,
+  patchColorWheelLuminance,
+  patchCurvePoints,
+  patchEffect,
+  patchHsl,
+  patchMaskAdjustment,
+  patchMaskColorGradingGlobal,
+  patchMaskColorWheel,
+  patchMaskColorWheelLuminance,
+  patchMaskCurvePoints,
+  patchMaskHsl,
+  patchMaskLocal,
+  patchMaskOrtonAmount,
+} from '@/lib/photo-editor/settings-updaters';
 import { getR2UploadUrlAction } from '@/actions/r2';
 import { sendPhotoAction } from '@/actions/photos';
 import {
@@ -103,28 +125,6 @@ const EXPORT_MIME = 'image/jpeg';
 const EXPORT_QUALITY = 1;
 const DRAFT_SAVE_DEBOUNCE_MS = 400;
 const HISTORY_SAVE_DEBOUNCE_MS = 400;
-
-const ADJUSTMENT_LABELS: Record<AdjustmentKey, string> = {
-  exposure: 'Exposure',
-  contrast: 'Contrast',
-  highlights: 'Highlights',
-  shadows: 'Shadows',
-  whites: 'Whites',
-  blacks: 'Blacks',
-  temperature: 'Temperature',
-  saturation: 'Saturation',
-  vibrance: 'Vibrance',
-  clarity: 'Clarity',
-  texture: 'Texture',
-  dehaze: 'Dehaze',
-};
-
-const EFFECT_LABELS: Record<EffectSliderKey, string> = {
-  vignetteAmount: 'Vignette',
-  ortonAmount: 'Orton',
-  grainAmount: 'Grain',
-  grainSize: 'Grain size',
-};
 
 const AI_MASK_LABELS: Record<AiMaskKind, string> = {
   subject: 'AI subject',
@@ -159,6 +159,12 @@ export type EditorMode = 'adjust' | 'effects' | 'presets' | 'masks' | 'history';
 
 export type MaskToolKind = 'brush' | 'linear' | 'radial';
 
+const MASK_TOOL_LABELS: Record<MaskToolKind, string> = {
+  brush: 'Mask',
+  linear: 'Linear',
+  radial: 'Radial',
+};
+
 export interface BrushToolState {
   readonly tool: MaskToolKind;
   readonly size: number;
@@ -169,7 +175,7 @@ export interface BrushToolState {
 }
 
 function createComponentId(): string {
-  return `comp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  return createPrefixedId('comp');
 }
 
 export type PhotoEditorSource =
@@ -182,7 +188,7 @@ export interface UsePhotoEditorArgs {
 }
 
 function createId(): string {
-  return `mask_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  return createPrefixedId('mask');
 }
 
 function sourceKey(source: PhotoEditorSource): string {
@@ -614,27 +620,19 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
             if (remoteEdit) {
               restoredHistory = remoteEdit.history;
               restoredSnapshots = [...remoteEdit.snapshots];
-              restoredMaskId = remoteEdit.history.present.settings.masks[0]?.id ?? null;
+              restoredMaskId = resolveActiveMaskId(null, remoteEdit.history);
             } else {
               const draft = loadEditorDraft(loadKey);
               if (draft) {
                 restoredHistory = draft.history;
-                restoredMaskId =
-                  draft.activeMaskId &&
-                  draft.history.present.settings.masks.some((mask) => mask.id === draft.activeMaskId)
-                    ? draft.activeMaskId
-                    : (draft.history.present.settings.masks[0]?.id ?? null);
+                restoredMaskId = resolveActiveMaskId(draft.activeMaskId, draft.history);
               }
             }
           } else {
             const draft = loadEditorDraft(loadKey);
             if (draft) {
               restoredHistory = draft.history;
-              restoredMaskId =
-                draft.activeMaskId &&
-                draft.history.present.settings.masks.some((mask) => mask.id === draft.activeMaskId)
-                  ? draft.activeMaskId
-                  : (draft.history.present.settings.masks[0]?.id ?? null);
+              restoredMaskId = resolveActiveMaskId(draft.activeMaskId, draft.history);
             }
           }
 
@@ -650,7 +648,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
         })
         .catch((error: unknown) => {
           if (cancelled || signal.aborted) return;
-          setErrorMessage(error instanceof Error ? error.message : 'Failed to load photo');
+          setErrorMessage(getErrorMessage(error, 'Failed to load photo'));
           setLoadState('error');
         });
     }
@@ -785,13 +783,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
   function setAdjustment(key: AdjustmentKey, value: number, options?: { commit?: boolean }) {
     setHistory((current) => {
-      const nextSettings = clampSettings({
-        ...current.present.settings,
-        adjustments: {
-          ...current.present.settings.adjustments,
-          [key]: clampAdjustment(key, value),
-        },
-      });
+      const nextSettings = patchAdjustment(current.present.settings, key, value);
       if (options?.commit) {
         return pushHistory(current, createHistoryEntry(ADJUSTMENT_LABELS[key], nextSettings), MAX_HISTORY_PAST);
       }
@@ -801,13 +793,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
   function setEffect(key: EffectSliderKey, value: number, options?: { commit?: boolean }) {
     setHistory((current) => {
-      const nextSettings = clampSettings({
-        ...current.present.settings,
-        effects: {
-          ...current.present.settings.effects,
-          [key]: clampEffect(key, value),
-        },
-      });
+      const nextSettings = patchEffect(current.present.settings, key, value);
       if (options?.commit) {
         return pushHistory(current, createHistoryEntry(EFFECT_LABELS[key], nextSettings), MAX_HISTORY_PAST);
       }
@@ -816,71 +802,31 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   }
 
   function setColorWheel(region: ColorWheelRegion, hue: number, saturation: number, options?: { commit?: boolean }) {
-    const next: PhotoEditSettings = {
-      ...settings,
-      colorGrading: {
-        ...settings.colorGrading,
-        [region]: {
-          ...settings.colorGrading[region],
-          hue: clampColorWheel('hue', hue),
-          saturation: clampColorWheel('saturation', saturation),
-        },
-      },
-    };
+    const next = patchColorWheel(settings, region, hue, saturation);
     if (options?.commit) commit(next, 'Color grading');
     else updateDraft(next);
   }
 
   function setColorWheelLuminance(region: ColorWheelRegion, value: number, options?: { commit?: boolean }) {
-    const next: PhotoEditSettings = {
-      ...settings,
-      colorGrading: {
-        ...settings.colorGrading,
-        [region]: {
-          ...settings.colorGrading[region],
-          luminance: clampColorWheel('luminance', value),
-        },
-      },
-    };
+    const next = patchColorWheelLuminance(settings, region, value);
     if (options?.commit) commit(next, 'Color grading');
     else updateDraft(next);
   }
 
   function setColorGradingGlobal(key: ColorGradingGlobalKey, value: number, options?: { commit?: boolean }) {
-    const next: PhotoEditSettings = {
-      ...settings,
-      colorGrading: {
-        ...settings.colorGrading,
-        [key]: clampColorGradingGlobal(key, value),
-      },
-    };
+    const next = patchColorGradingGlobal(settings, key, value);
     if (options?.commit) commit(next, 'Color grading');
     else updateDraft(next);
   }
 
   function setHsl(band: HslBand, channel: HslChannel, value: number, options?: { commit?: boolean }) {
-    const next: PhotoEditSettings = {
-      ...settings,
-      hsl: {
-        ...settings.hsl,
-        [band]: {
-          ...settings.hsl[band],
-          [channel]: clampHslChannel(channel, value),
-        },
-      },
-    };
+    const next = patchHsl(settings, band, channel, value);
     if (options?.commit) commit(next, 'HSL');
     else updateDraft(next);
   }
 
   function setCurvePoints(channel: CurveChannel, points: readonly CurvePoint[], options?: { commit?: boolean }) {
-    const next: PhotoEditSettings = {
-      ...settings,
-      curves: clampCurvesSettings({
-        ...settings.curves,
-        [channel]: points,
-      }),
-    };
+    const next = patchCurvePoints(settings, channel, points);
     if (options?.commit) commit(next, 'Curves');
     else updateDraft(next);
   }
@@ -892,117 +838,38 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   ) {
     if (!activeMaskId) return;
     setMaskOverlayVisible(false);
-    const next: PhotoEditSettings = {
-      ...settings,
-      masks: settings.masks.map((mask) =>
-        mask.id === activeMaskId ? { ...mask, settings: updater(mask.settings) } : mask
-      ),
-    };
+    const next = patchMaskLocal(settings, activeMaskId, updater);
     if (options?.commit) commit(next, label);
     else updateDraft(next);
   }
 
   function setMaskAdjustment(key: AdjustmentKey, value: number, options?: { commit?: boolean }) {
     if (key === 'clarity' || key === 'texture') return;
-    updateMaskLocal(
-      (local) => ({
-        ...local,
-        adjustments: { ...local.adjustments, [key]: clampAdjustment(key, value) },
-      }),
-      `Mask ${ADJUSTMENT_LABELS[key]}`,
-      options
-    );
+    updateMaskLocal((local) => patchMaskAdjustment(local, key, value), `Mask ${ADJUSTMENT_LABELS[key]}`, options);
   }
 
   function setMaskColorWheel(region: ColorWheelRegion, hue: number, saturation: number, options?: { commit?: boolean }) {
-    updateMaskLocal(
-      (local) => ({
-        ...local,
-        colorGrading: {
-          ...local.colorGrading,
-          [region]: {
-            ...local.colorGrading[region],
-            hue: clampColorWheel('hue', hue),
-            saturation: clampColorWheel('saturation', saturation),
-          },
-        },
-      }),
-      'Mask color grading',
-      options
-    );
+    updateMaskLocal((local) => patchMaskColorWheel(local, region, hue, saturation), 'Mask color grading', options);
   }
 
   function setMaskColorWheelLuminance(region: ColorWheelRegion, value: number, options?: { commit?: boolean }) {
-    updateMaskLocal(
-      (local) => ({
-        ...local,
-        colorGrading: {
-          ...local.colorGrading,
-          [region]: {
-            ...local.colorGrading[region],
-            luminance: clampColorWheel('luminance', value),
-          },
-        },
-      }),
-      'Mask color grading',
-      options
-    );
+    updateMaskLocal((local) => patchMaskColorWheelLuminance(local, region, value), 'Mask color grading', options);
   }
 
   function setMaskColorGradingGlobal(key: ColorGradingGlobalKey, value: number, options?: { commit?: boolean }) {
-    updateMaskLocal(
-      (local) => ({
-        ...local,
-        colorGrading: {
-          ...local.colorGrading,
-          [key]: clampColorGradingGlobal(key, value),
-        },
-      }),
-      'Mask color grading',
-      options
-    );
+    updateMaskLocal((local) => patchMaskColorGradingGlobal(local, key, value), 'Mask color grading', options);
   }
 
   function setMaskHsl(band: HslBand, channel: HslChannel, value: number, options?: { commit?: boolean }) {
-    updateMaskLocal(
-      (local) => ({
-        ...local,
-        hsl: {
-          ...local.hsl,
-          [band]: {
-            ...local.hsl[band],
-            [channel]: clampHslChannel(channel, value),
-          },
-        },
-      }),
-      'Mask HSL',
-      options
-    );
+    updateMaskLocal((local) => patchMaskHsl(local, band, channel, value), 'Mask HSL', options);
   }
 
   function setMaskCurvePoints(channel: CurveChannel, points: readonly CurvePoint[], options?: { commit?: boolean }) {
-    updateMaskLocal(
-      (local) => ({
-        ...local,
-        curves: clampCurvesSettings({
-          ...local.curves,
-          [channel]: points,
-        }),
-      }),
-      'Mask curves',
-      options
-    );
+    updateMaskLocal((local) => patchMaskCurvePoints(local, channel, points), 'Mask curves', options);
   }
 
   function setMaskOrtonAmount(value: number, options?: { commit?: boolean }) {
-    updateMaskLocal(
-      (local) => ({
-        ...local,
-        ortonAmount: clampEffect('ortonAmount', value),
-      }),
-      'Mask Orton',
-      options
-    );
+    updateMaskLocal((local) => patchMaskOrtonAmount(local, value), 'Mask Orton', options);
   }
 
   function addMask() {
@@ -1113,8 +980,6 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       return;
     }
 
-    const width = currentMask.width;
-    const height = currentMask.height;
     const feather = brushRef.current.feather;
 
     aiMaskInFlightRef.current = true;
@@ -1130,47 +995,26 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
           });
         });
 
-        const imageBlob = await blobFromTexImageSource(bitmap);
-        const alpha = await segmentMask({
-          kind,
-          image: bitmap,
-          imageBlob,
-          width,
-          height,
-        });
-
         const latestMask = settingsRef.current.masks.find((item) => item.id === maskId);
         if (!latestMask) {
           throw new Error('Mask not found');
         }
 
-        const mode: MaskCombineMode = combineMode ?? 'add';
-        const componentId = createComponentId();
-        const name = nextComponentName(latestMask.components, kind);
-        const component = createAiMaskComponent(
-          componentId,
-          name,
+        const result = await buildAiMaskSettings({
+          settings: settingsRef.current,
+          mask: latestMask,
           kind,
-          mode,
-          latestMask.width,
-          latestMask.height,
-          uint8ToBase64(alpha),
-          feather
-        );
-        const nextMask = upsertMaskComponent(latestMask, component);
-        commit(
-          {
-            ...settingsRef.current,
-            masks: settingsRef.current.masks.map((item) => (item.id === maskId ? nextMask : item)),
-          },
-          AI_MASK_LABELS[kind]
-        );
-        setActiveComponentIdState(componentId);
+          combineMode,
+          feather,
+          bitmap,
+        });
+        commit(result.settings, AI_MASK_LABELS[kind]);
+        setActiveComponentIdState(result.componentId);
         setPendingNewComponent(false);
         setBrushState((current) => ({ ...current, combineMode: null }));
-        syncMaskGuides(maskId, componentId);
+        syncMaskGuides(maskId, result.componentId);
       } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : 'AI mask failed';
+        const message = getErrorMessage(error, 'AI mask failed');
         setAiMaskError(message);
         toast.error(message);
       } finally {
@@ -1631,7 +1475,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       });
     } else if (maskId && start) {
       const tool = brushRef.current.tool;
-      const label = tool === 'linear' ? 'Linear' : tool === 'radial' ? 'Radial' : 'Mask';
+      const label = MASK_TOOL_LABELS[tool] ?? 'Mask';
       setHistory((current) => {
         const past = [...current.past, start];
         return {

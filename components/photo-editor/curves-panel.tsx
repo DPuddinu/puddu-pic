@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { RotateCcw } from 'lucide-react';
+import { clamp01 } from '@/lib/math';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { CURVE_CHANNELS, CURVE_CHANNEL_LABELS, isIdentityCurve, sampleCurvePath } from '@/lib/photo-editor/curves';
@@ -24,10 +25,6 @@ const CURVES_HEIGHT_KEY = 'puddu_pic_curves_height';
 const CURVES_HEIGHT_DEFAULT = 176;
 const CURVES_HEIGHT_MIN = 120;
 const CURVES_HEIGHT_MAX = 420;
-
-function clamp01(value: number): number {
-  return Math.min(1, Math.max(0, value));
-}
 
 function clampCurvesHeight(value: number): number {
   return Math.min(CURVES_HEIGHT_MAX, Math.max(CURVES_HEIGHT_MIN, value));

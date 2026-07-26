@@ -26,6 +26,18 @@ interface MaskPaintOverlayProps {
 const ROTATE_CURSOR =
   "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-width='2.5' d='M20 12a8 8 0 1 1-2.3-5.5'/%3E%3Cpath fill='%23000' d='M20 4v6h-6'/%3E%3Cpath fill='none' stroke='%23fff' stroke-width='1.2' d='M20 12a8 8 0 1 1-2.3-5.5'/%3E%3Cpath fill='%23fff' d='M20 4v6h-6'/%3E%3C/svg%3E\") 12 12, grab";
 
+function getPaintCursor(
+  hoverKind: string | null,
+  tool: BrushToolState['tool'],
+  featherCursor: string
+): string {
+  if (hoverKind === 'rotate') return ROTATE_CURSOR;
+  if (hoverKind === 'feather') return featherCursor;
+  if (hoverKind === 'move') return 'move';
+  if (tool === 'linear') return 'crosshair';
+  return 'default';
+}
+
 export function MaskPaintOverlay({
   enabled,
   showGuides,
@@ -117,16 +129,7 @@ export function MaskPaintOverlay({
   const showLinearGuide = Boolean(showGuides && layout && brush.tool === 'linear' && paintOriginUv && displayTip);
 
   const featherCursor = Math.abs(falloffDirX) > Math.abs(falloffDirY) ? 'ew-resize' : 'ns-resize';
-  const cursorStyle =
-    hoverKind === 'rotate'
-      ? ROTATE_CURSOR
-      : hoverKind === 'feather'
-        ? featherCursor
-        : hoverKind === 'move'
-          ? 'move'
-          : brush.tool === 'linear'
-            ? 'crosshair'
-            : 'default';
+  const cursorStyle = getPaintCursor(hoverKind, brush.tool, featherCursor);
 
   return (
     <div

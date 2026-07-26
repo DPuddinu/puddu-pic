@@ -1,7 +1,7 @@
 'use client';
 
 import { SliderRow } from './slider-row';
-import type { AdjustmentSettings, AdjustmentKey } from '@/lib/photo-editor/types';
+import { ADJUSTMENT_RANGES, type AdjustmentSettings, type AdjustmentKey } from '@/lib/photo-editor/types';
 
 interface LightPanelProps {
   readonly adjustments: AdjustmentSettings;
@@ -9,58 +9,33 @@ interface LightPanelProps {
   readonly onCommit: (key: AdjustmentKey, value: number) => void;
 }
 
+const LIGHT_KEYS: readonly { key: AdjustmentKey; label: string; step?: number }[] = [
+  { key: 'exposure', label: 'Exposure', step: 0.05 },
+  { key: 'contrast', label: 'Contrast' },
+  { key: 'highlights', label: 'Highlights' },
+  { key: 'shadows', label: 'Shadows' },
+  { key: 'whites', label: 'Whites' },
+  { key: 'blacks', label: 'Blacks' },
+];
+
 export function LightPanel({ adjustments, onChange, onCommit }: LightPanelProps) {
   return (
     <div className='space-y-7 md:space-y-4'>
-      <SliderRow
-        label='Exposure'
-        value={adjustments.exposure}
-        min={-3}
-        max={3}
-        step={0.05}
-        onChange={(v) => onChange('exposure', v)}
-        onCommit={(v) => onCommit('exposure', v)}
-      />
-      <SliderRow
-        label='Contrast'
-        value={adjustments.contrast}
-        min={-100}
-        max={100}
-        onChange={(v) => onChange('contrast', v)}
-        onCommit={(v) => onCommit('contrast', v)}
-      />
-      <SliderRow
-        label='Highlights'
-        value={adjustments.highlights}
-        min={-100}
-        max={100}
-        onChange={(v) => onChange('highlights', v)}
-        onCommit={(v) => onCommit('highlights', v)}
-      />
-      <SliderRow
-        label='Shadows'
-        value={adjustments.shadows}
-        min={-100}
-        max={100}
-        onChange={(v) => onChange('shadows', v)}
-        onCommit={(v) => onCommit('shadows', v)}
-      />
-      <SliderRow
-        label='Whites'
-        value={adjustments.whites}
-        min={-100}
-        max={100}
-        onChange={(v) => onChange('whites', v)}
-        onCommit={(v) => onCommit('whites', v)}
-      />
-      <SliderRow
-        label='Blacks'
-        value={adjustments.blacks}
-        min={-100}
-        max={100}
-        onChange={(v) => onChange('blacks', v)}
-        onCommit={(v) => onCommit('blacks', v)}
-      />
+      {LIGHT_KEYS.map(({ key, label, step }) => {
+        const [min, max] = ADJUSTMENT_RANGES[key];
+        return (
+          <SliderRow
+            key={key}
+            label={label}
+            value={adjustments[key]}
+            min={min}
+            max={max}
+            step={step}
+            onChange={(v) => onChange(key, v)}
+            onCommit={(v) => onCommit(key, v)}
+          />
+        );
+      })}
     </div>
   );
 }

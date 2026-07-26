@@ -11,6 +11,12 @@ const RATING_COLORS = [
   "text-emerald-500",  // 5 stars
 ];
 
+const STAR_SIZE_CLASS = {
+  sm: 'size-4',
+  md: 'size-6',
+  lg: 'size-8',
+} as const;
+
 interface StarRatingProps {
   readonly rating: number;
   readonly onRate?: (rating: number) => void;
@@ -26,7 +32,7 @@ export function StarRating({
   className,
   size = "md" 
 }: StarRatingProps) {
-  const iconSize = size === 'sm' ? 'size-4' : size === 'lg' ? 'size-8' : 'size-6';
+  const iconSize = STAR_SIZE_CLASS[size];
   const roundedRating = Math.round(rating);
 
   return (

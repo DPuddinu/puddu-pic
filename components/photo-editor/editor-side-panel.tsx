@@ -1,6 +1,5 @@
 'use client';
 
-import { cn } from '@/lib/utils';
 import type { BrushToolState, EditorMode } from '@/hooks/use-photo-editor';
 import type {
   AdjustmentKey,
@@ -21,15 +20,12 @@ import type { BuiltInPreset } from '@/lib/photo-editor/presets';
 import type { HistoryEntry } from '@/lib/photo-editor/history';
 import type { CustomPreset } from '@/actions/photo-presets';
 import type { PhotoEditSnapshot } from '@/actions/photo-edits';
-import { LightPanel } from './light-panel';
-import { CurvesPanel } from './curves-panel';
-import { ColorPanel } from './color-panel';
-import { ColorGradingPanel } from './color-grading-panel';
-import { HslPanel } from './hsl-panel';
+import { AdjustStack } from './adjust-stack';
 import { EffectsPanel } from './effects-panel';
 import { PresetsPanel } from './presets-panel';
 import { MasksPanel } from './masks-panel';
 import { HistoryPanel } from './history-panel';
+import { SegmentedControl } from './segmented-control';
 
 const MODE_TABS: { readonly value: EditorMode; readonly label: string }[] = [
   { value: 'adjust', label: 'Adjust' },
@@ -150,73 +146,29 @@ export function EditorSidePanel({
 }: EditorSidePanelProps) {
   return (
     <>
-      <div className='mb-4 flex flex-wrap gap-1 rounded-md bg-muted p-1'>
-        {MODE_TABS.map((tab) => (
-          <button
-            key={tab.value}
-            type='button'
-            onClick={() => setMode(tab.value)}
-            className={cn(
-              'min-w-0 flex-1 cursor-pointer rounded-sm px-1 py-1.5 text-[11px] font-medium transition-colors',
-              mode === tab.value ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        className='mb-4 flex-wrap'
+        buttonClassName='min-w-0 px-1 py-1.5 text-[11px] font-medium'
+        options={MODE_TABS}
+        value={mode}
+        onChange={setMode}
+      />
 
       {mode === 'adjust' && (
-        <div className='space-y-5'>
-          <div className='space-y-3'>
-            <p className='text-xs font-semibold text-foreground'>Light</p>
-            <LightPanel
-              adjustments={settings.adjustments}
-              onChange={(key, value) => setAdjustment(key, value)}
-              onCommit={(key, value) => setAdjustment(key, value, { commit: true })}
-            />
-          </div>
-          <div className='h-px bg-border' />
-          <div className='space-y-3'>
-            <p className='text-xs font-semibold text-foreground'>Curves</p>
-            <CurvesPanel
-              curves={settings.curves}
-              onChange={(channel, points) => setCurvePoints(channel, points)}
-              onCommit={(channel, points) => setCurvePoints(channel, points, { commit: true })}
-            />
-          </div>
-          <div className='h-px bg-border' />
-          <div className='space-y-3'>
-            <p className='text-xs font-semibold text-foreground'>Color</p>
-            <ColorPanel
-              adjustments={settings.adjustments}
-              onChange={(key, value) => setAdjustment(key, value)}
-              onCommit={(key, value) => setAdjustment(key, value, { commit: true })}
-            />
-          </div>
-          <div className='h-px bg-border' />
-          <div className='space-y-3'>
-            <p className='text-xs font-semibold text-foreground'>Color Grading</p>
-            <ColorGradingPanel
-              colorGrading={settings.colorGrading}
-              onWheelChange={(region, hue, saturation) => setColorWheel(region, hue, saturation)}
-              onWheelCommit={(region, hue, saturation) => setColorWheel(region, hue, saturation, { commit: true })}
-              onLuminanceChange={(region, value) => setColorWheelLuminance(region, value)}
-              onLuminanceCommit={(region, value) => setColorWheelLuminance(region, value, { commit: true })}
-              onGlobalChange={(key, value) => setColorGradingGlobal(key, value)}
-              onGlobalCommit={(key, value) => setColorGradingGlobal(key, value, { commit: true })}
-            />
-          </div>
-          <div className='h-px bg-border' />
-          <div className='space-y-3'>
-            <p className='text-xs font-semibold text-foreground'>HSL</p>
-            <HslPanel
-              hsl={settings.hsl}
-              onChange={(band, channel, value) => setHsl(band, channel, value)}
-              onCommit={(band, channel, value) => setHsl(band, channel, value, { commit: true })}
-            />
-          </div>
-        </div>
+        <AdjustStack
+          adjustments={settings.adjustments}
+          curves={settings.curves}
+          colorGrading={settings.colorGrading}
+          hsl={settings.hsl}
+          callbacks={{
+            onAdjustment: setAdjustment,
+            onCurves: setCurvePoints,
+            onColorWheel: setColorWheel,
+            onColorWheelLuminance: setColorWheelLuminance,
+            onColorGradingGlobal: setColorGradingGlobal,
+            onHsl: setHsl,
+          }}
+        />
       )}
 
       {mode === 'masks' && (

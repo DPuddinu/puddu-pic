@@ -9,6 +9,7 @@ import {
   sanitizeZipBasename,
   uniqueDownloadFilename,
 } from '@/lib/gallery-download';
+import { parseOptionalNumber } from '@/lib/utils';
 
 function archiverToWebStream(
   fill: (archive: ZipArchive) => Promise<void>
@@ -54,12 +55,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'galleryId is required' }, { status: 400 });
   }
 
-  const minRatingParam =
-    typeof body.minRating === 'number'
-      ? body.minRating
-      : typeof body.minRating === 'string'
-        ? Number(body.minRating)
-        : undefined;
+  const minRatingParam = parseOptionalNumber(body.minRating);
   const minRating = minRatingParam !== undefined && Number.isFinite(minRatingParam) ? minRatingParam : undefined;
   const color = typeof body.color === 'string' ? body.color : undefined;
   const searchTerm = typeof body.searchTerm === 'string' ? body.searchTerm : undefined;

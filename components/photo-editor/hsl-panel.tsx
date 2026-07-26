@@ -1,8 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { cn } from '@/lib/utils';
 import { SliderRow } from './slider-row';
+import { SegmentedControl } from './segmented-control';
 import {
   HSL_BANDS,
   HSL_BAND_HUES,
@@ -38,21 +38,7 @@ export function HslPanel({ hsl, onChange, onCommit }: HslPanelProps) {
 
   return (
     <div className='space-y-5 md:space-y-3'>
-      <div className='flex gap-1 rounded-md bg-muted p-1'>
-        {VIEW_TABS.map((tab) => (
-          <button
-            key={tab.value}
-            type='button'
-            onClick={() => setView(tab.value)}
-            className={cn(
-              'flex-1 cursor-pointer rounded-sm py-1 text-[10px] font-semibold transition-colors',
-              view === tab.value ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl options={VIEW_TABS} value={view} onChange={setView} />
 
       {view === 'all' ? (
         <div className='space-y-5 md:space-y-3'>

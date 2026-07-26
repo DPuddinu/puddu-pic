@@ -7,16 +7,9 @@ import { StarRating } from './star-rating';
 import { usePhotoActions } from '@/hooks/use-photo-actions';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { cn, to } from '@/lib/utils';
+import { SELECTION_COLORS } from '@/lib/selection-colors';
 import { getPhotoDownloadUrlAction } from '@/actions/photos';
 import { triggerDownload } from '@/lib/download';
-
-const SELECTION_COLORS = [
-  { name: 'red', class: 'bg-red-500' },
-  { name: 'orange', class: 'bg-orange-500' },
-  { name: 'yellow', class: 'bg-yellow-400' },
-  { name: 'green', class: 'bg-emerald-500' },
-  { name: 'blue', class: 'bg-blue-500' },
-];
 
 interface PhotoCardProps {
   readonly id: string;

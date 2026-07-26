@@ -18,11 +18,8 @@ import type {
   MaskCombineMode,
   MaskComponent,
 } from '@/lib/photo-editor/types';
-import { LightPanel } from './light-panel';
-import { CurvesPanel } from './curves-panel';
-import { ColorPanel } from './color-panel';
-import { ColorGradingPanel } from './color-grading-panel';
-import { HslPanel } from './hsl-panel';
+import { ADJUSTMENT_RANGES, EFFECT_RANGES } from '@/lib/photo-editor/types';
+import { AdjustStack } from './adjust-stack';
 import { SliderRow } from './slider-row';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -415,72 +412,39 @@ export function MasksPanel({
           {activeSettings && (
             <>
               <div className='h-px bg-border' />
-              <div className='space-y-3'>
-                <p className='text-xs font-semibold text-foreground'>Local Light</p>
-                <LightPanel
-                  adjustments={activeSettings.adjustments}
-                  onChange={(key, value) => onSetAdjustment(key, value)}
-                  onCommit={(key, value) => onSetAdjustment(key, value, { commit: true })}
-                />
-              </div>
-              <div className='h-px bg-border' />
-              <div className='space-y-3'>
-                <p className='text-xs font-semibold text-foreground'>Local Curves</p>
-                <CurvesPanel
-                  curves={activeSettings.curves}
-                  onChange={(channel, points) => onSetCurvePoints(channel, points)}
-                  onCommit={(channel, points) => onSetCurvePoints(channel, points, { commit: true })}
-                />
-              </div>
-              <div className='h-px bg-border' />
-              <div className='space-y-3'>
-                <p className='text-xs font-semibold text-foreground'>Local Color</p>
-                <ColorPanel
-                  adjustments={activeSettings.adjustments}
-                  onChange={(key, value) => onSetAdjustment(key, value)}
-                  onCommit={(key, value) => onSetAdjustment(key, value, { commit: true })}
-                />
-              </div>
+              <AdjustStack
+                titlePrefix='Local '
+                adjustments={activeSettings.adjustments}
+                curves={activeSettings.curves}
+                colorGrading={activeSettings.colorGrading}
+                hsl={activeSettings.hsl}
+                callbacks={{
+                  onAdjustment: onSetAdjustment,
+                  onCurves: onSetCurvePoints,
+                  onColorWheel: onSetColorWheel,
+                  onColorWheelLuminance: onSetColorWheelLuminance,
+                  onColorGradingGlobal: onSetColorGradingGlobal,
+                  onHsl: onSetHsl,
+                }}
+              />
               <div className='h-px bg-border' />
               <div className='space-y-3'>
                 <p className='text-xs font-semibold text-foreground'>Local Effects</p>
                 <SliderRow
                   label='Dehaze'
                   value={activeSettings.adjustments.dehaze}
-                  min={-100}
-                  max={100}
+                  min={ADJUSTMENT_RANGES.dehaze[0]}
+                  max={ADJUSTMENT_RANGES.dehaze[1]}
                   onChange={(v) => onSetAdjustment('dehaze', v)}
                   onCommit={(v) => onSetAdjustment('dehaze', v, { commit: true })}
                 />
                 <SliderRow
                   label='Orton Effect'
                   value={activeSettings.ortonAmount}
-                  min={0}
-                  max={100}
+                  min={EFFECT_RANGES.ortonAmount[0]}
+                  max={EFFECT_RANGES.ortonAmount[1]}
                   onChange={(v) => onSetOrtonAmount(v)}
                   onCommit={(v) => onSetOrtonAmount(v, { commit: true })}
-                />
-              </div>
-              <div className='h-px bg-border' />
-              <div className='space-y-3'>
-                <p className='text-xs font-semibold text-foreground'>Local Color Grading</p>
-                <ColorGradingPanel
-                  colorGrading={activeSettings.colorGrading}
-                  onWheelChange={(region, hue, saturation) => onSetColorWheel(region, hue, saturation)}
-                  onWheelCommit={(region, hue, saturation) => onSetColorWheel(region, hue, saturation, { commit: true })}
-                  onLuminanceChange={(region, value) => onSetColorWheelLuminance(region, value)}
-                  onLuminanceCommit={(region, value) => onSetColorWheelLuminance(region, value, { commit: true })}
-                  onGlobalChange={(key, value) => onSetColorGradingGlobal(key, value)}
-                  onGlobalCommit={(key, value) => onSetColorGradingGlobal(key, value, { commit: true })}
-                />
-              </div>
-              <div className='h-px bg-border' />
-              <div className='space-y-3'>
-                <p className='text-xs font-semibold text-foreground'>Local HSL</p>
-                <HslPanel
-                  hsl={activeSettings.hsl}
-                  onChange={(band, channel, value) => onSetHsl(band, channel, value)}
-                  onCommit={(band, channel, value) => onSetHsl(band, channel, value, { commit: true })}
                 />
               </div>
             </>
