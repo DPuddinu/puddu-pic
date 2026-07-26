@@ -1,5 +1,6 @@
 'use client';
 
+import { useRef } from 'react';
 import { Slider } from '@/components/ui/slider';
 
 interface SliderRowProps {
@@ -25,17 +26,47 @@ function toFiniteNumber(value: unknown, fallback: number): number {
 export function SliderRow({ label, value, min, max, step = 1, defaultValue = 0, onChange, onCommit }: SliderRowProps) {
   const safeValue = Math.min(max, Math.max(min, toFiniteNumber(value, defaultValue)));
   const displayValue = Math.round(safeValue * 10) / 10;
+  const latestRef = useRef(safeValue);
+  const dirtyRef = useRef(false);
+  const committedRef = useRef(false);
 
-  function emit(next: unknown) {
-    onChange(Math.min(max, Math.max(min, toFiniteNumber(next, defaultValue))));
+  if (!dirtyRef.current) {
+    latestRef.current = safeValue;
   }
 
-  function emitCommit(next: unknown) {
-    onCommit(Math.min(max, Math.max(min, toFiniteNumber(next, defaultValue))));
+  function clamp(next: unknown): number {
+    return Math.min(max, Math.max(min, toFiniteNumber(next, defaultValue)));
+  }
+
+  function emit(next: unknown) {
+    const nextValue = clamp(next);
+    latestRef.current = nextValue;
+    dirtyRef.current = true;
+    committedRef.current = false;
+    onChange(nextValue);
+  }
+
+  function emitCommit(next?: unknown) {
+    if (committedRef.current) return;
+    const nextValue = next === undefined ? latestRef.current : clamp(next);
+    latestRef.current = nextValue;
+    committedRef.current = true;
+    dirtyRef.current = false;
+    onCommit(nextValue);
+  }
+
+  function commitIfDirty() {
+    if (!dirtyRef.current || committedRef.current) return;
+    emitCommit();
   }
 
   return (
-    <div className='space-y-1'>
+    <div
+      className='space-y-1'
+      onPointerUp={commitIfDirty}
+      onPointerCancel={commitIfDirty}
+      onLostPointerCapture={commitIfDirty}
+    >
       <div className='flex items-center justify-between text-xs'>
         <button
           type='button'
@@ -56,7 +87,7 @@ export function SliderRow({ label, value, min, max, step = 1, defaultValue = 0, 
         max={max}
         step={step}
         onValueChange={emit}
-        onValueCommitted={emitCommit}
+        onValueCommitted={(next) => emitCommit(next)}
         onReset={() => {
           emit(defaultValue);
           emitCommit(defaultValue);

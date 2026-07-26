@@ -22,6 +22,7 @@ import {
   createLuminanceRangeComponent,
   createRadialComponent,
   extractPresetSettings,
+  serializePhotoEditSettings,
   uint8ToBase64,
   type AdjustmentKey,
   type AiMaskKind,
@@ -44,10 +45,13 @@ import {
   chronologicalEntries,
   createHistoryEntry,
   createInitialEditorHistory,
+  isPresetHistoryLabel,
   jumpToHistoryIndex,
   MAX_HISTORY_PAST,
   pushHistory,
+  pushHistoryIfChanged,
   redoHistory,
+  replacePresentHistory,
   undoHistory,
   withPresentSettings,
   type EditorHistory,
@@ -220,6 +224,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [history, setHistory] = useState<EditorHistory>(() => createInitialEditorHistory());
+  const [draftSettings, setDraftSettings] = useState<PhotoEditSettings | null>(null);
   const [mode, setMode] = useState<EditorMode>('adjust');
   const [beforeAfter, setBeforeAfter] = useState(false);
   const [customPresets, setCustomPresets] = useState<CustomPreset[]>([]);
@@ -442,6 +447,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     setMaskOverlayVisible(true);
     strokeMaskIdRef.current = mask.id;
     strokeComponentIdRef.current = component.id;
+    setDraftSettings(null);
     strokeStartRef.current = history.present;
     shapeGestureRef.current = 'transform';
   }
@@ -516,9 +522,12 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   const shapeStartUvRef = useRef<{ x: number; y: number } | null>(null);
   const shapeGestureRef = useRef<'create' | 'transform'>('create');
   const settingsRef = useRef(history.present.settings);
-  settingsRef.current = history.present.settings;
-
-  const settings = history.present.settings;
+  const settings = draftSettings ?? history.present.settings;
+  settingsRef.current = settings;
+  const committedSettingsRef = useRef(history.present.settings);
+  committedSettingsRef.current = history.present.settings;
+  const draftSettingsRef = useRef(draftSettings);
+  draftSettingsRef.current = draftSettings;
   const activeMask = settings.masks.find((mask) => mask.id === activeMaskId) ?? null;
   const activeComponent = activeMask?.components.find((component) => component.id === activeComponentId) ?? null;
 
@@ -706,6 +715,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
           }
 
           if (cancelled) return;
+          setDraftSettings(null);
           setHistory(restoredHistory);
           setSnapshots(restoredSnapshots);
           const restoredMask = restoredHistory.present.settings.masks.find((mask) => mask.id === restoredMaskId);
@@ -845,34 +855,58 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   }, [settings, beforeAfter, loadState, mode, activeMaskId, maskOverlayVisible, previewLayoutTick]);
 
   function commit(next: PhotoEditSettings, label: string) {
-    setHistory((current) => pushHistory(current, createHistoryEntry(label, next), MAX_HISTORY_PAST));
+    draftSettingsRef.current = null;
+    setDraftSettings(null);
+    setHistory((current) => pushHistoryIfChanged(current, createHistoryEntry(label, next), MAX_HISTORY_PAST));
+  }
+
+  function commitPreset(next: PhotoEditSettings, label: string) {
+    draftSettingsRef.current = null;
+    setDraftSettings(null);
+    setHistory((current) => {
+      const entry = createHistoryEntry(label, next);
+      if (isPresetHistoryLabel(current.present.label)) {
+        return replacePresentHistory(current, entry);
+      }
+      return pushHistoryIfChanged(current, entry, MAX_HISTORY_PAST);
+    });
   }
 
   function updateDraft(next: PhotoEditSettings) {
-    setHistory((current) => ({
-      ...current,
-      present: withPresentSettings(current.present, next),
-    }));
+    draftSettingsRef.current = next;
+    setDraftSettings(next);
   }
 
   function setAdjustment(key: AdjustmentKey, value: number, options?: { commit?: boolean }) {
-    setHistory((current) => {
-      const nextSettings = patchAdjustment(current.present.settings, key, value);
-      if (options?.commit) {
-        return pushHistory(current, createHistoryEntry(ADJUSTMENT_LABELS[key], nextSettings), MAX_HISTORY_PAST);
-      }
-      return { ...current, present: withPresentSettings(current.present, nextSettings) };
-    });
+    if (options?.commit) {
+      const base = draftSettingsRef.current ?? committedSettingsRef.current;
+      const nextSettings = patchAdjustment(base, key, value);
+      draftSettingsRef.current = null;
+      setDraftSettings(null);
+      setHistory((current) =>
+        pushHistoryIfChanged(current, createHistoryEntry(ADJUSTMENT_LABELS[key], nextSettings), MAX_HISTORY_PAST)
+      );
+      return;
+    }
+    const next = patchAdjustment(draftSettingsRef.current ?? committedSettingsRef.current, key, value);
+    draftSettingsRef.current = next;
+    setDraftSettings(next);
   }
 
   function setEffect(key: EffectSliderKey, value: number, options?: { commit?: boolean }) {
-    setHistory((current) => {
-      const nextSettings = patchEffect(current.present.settings, key, value);
-      if (options?.commit) {
-        return pushHistory(current, createHistoryEntry(EFFECT_LABELS[key], nextSettings), MAX_HISTORY_PAST);
-      }
-      return { ...current, present: withPresentSettings(current.present, nextSettings) };
-    });
+    if (options?.commit) {
+      const base = draftSettingsRef.current ?? committedSettingsRef.current;
+      const nextSettings = patchEffect(base, key, value);
+      draftSettingsRef.current = null;
+      setDraftSettings(null);
+      setHistory((current) =>
+        pushHistoryIfChanged(current, createHistoryEntry(EFFECT_LABELS[key], nextSettings), MAX_HISTORY_PAST)
+      );
+      return;
+    }
+    const next = patchEffect(draftSettingsRef.current ?? committedSettingsRef.current, key, value);
+    draftSettingsRef.current = next;
+    setDraftSettings(next);
   }
 
   function setColorWheel(region: ColorWheelRegion, hue: number, saturation: number, options?: { commit?: boolean }) {
@@ -1256,10 +1290,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       commit(nextSettings, label);
       return;
     }
-    setHistory((current) => ({
-      ...current,
-      present: withPresentSettings(current.present, nextSettings),
-    }));
+    updateDraft(nextSettings);
   }
 
   function setColorRangeParams(
@@ -1314,18 +1345,30 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
   function setMaskAmount(maskId: string, amount: number, options?: { commit?: boolean }) {
     setMaskOverlayVisible(true);
-    setHistory((current) => {
+    if (options?.commit) {
+      const base = draftSettingsRef.current ?? committedSettingsRef.current;
       const nextSettings = clampSettings({
-        ...current.present.settings,
-        masks: current.present.settings.masks.map((mask) =>
+        ...base,
+        masks: base.masks.map((mask) =>
           mask.id === maskId ? { ...mask, amount: Math.min(100, Math.max(0, amount)) } : mask
         ),
       });
-      if (options?.commit) {
-        return pushHistory(current, createHistoryEntry('Mask amount', nextSettings), MAX_HISTORY_PAST);
-      }
-      return { ...current, present: withPresentSettings(current.present, nextSettings) };
+      draftSettingsRef.current = null;
+      setDraftSettings(null);
+      setHistory((current) =>
+        pushHistoryIfChanged(current, createHistoryEntry('Mask amount', nextSettings), MAX_HISTORY_PAST)
+      );
+      return;
+    }
+    const base = draftSettingsRef.current ?? committedSettingsRef.current;
+    const next = clampSettings({
+      ...base,
+      masks: base.masks.map((mask) =>
+        mask.id === maskId ? { ...mask, amount: Math.min(100, Math.max(0, amount)) } : mask
+      ),
     });
+    draftSettingsRef.current = next;
+    setDraftSettings(next);
   }
 
   function resolveStrokeComponent(
@@ -1613,6 +1656,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     const mask = settings.masks.find((item) => item.id === activeMaskId);
     if (!mask) return;
     setMaskOverlayVisible(true);
+    setDraftSettings(null);
     strokeStartRef.current = history.present;
     shapeStartUvRef.current = { x: uvX, y: uvY };
     shapeGestureRef.current = 'create';
@@ -1679,6 +1723,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     setMaskOverlayVisible(true);
     strokeMaskIdRef.current = mask.id;
     strokeComponentIdRef.current = component.id;
+    setDraftSettings(null);
     strokeStartRef.current = history.present;
     shapeStartUvRef.current = { x: originX, y: originY };
     shapeGestureRef.current = 'transform';
@@ -1785,11 +1830,11 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   function applyBuiltInPreset(presetId: string) {
     const preset = findBuiltInPreset(presetId);
     if (!preset) return;
-    commit(applyPresetSettings(settings, preset.settings), `Preset: ${preset.name}`);
+    commitPreset(applyPresetSettings(settings, preset.settings), `Preset: ${preset.name}`);
   }
 
   function applyCustomPreset(preset: CustomPreset) {
-    commit(applyPresetSettings(settings, preset.settings), `Preset: ${preset.name}`);
+    commitPreset(applyPresetSettings(settings, preset.settings), `Preset: ${preset.name}`);
   }
 
   async function saveCurrentAsPreset(name: string) {
@@ -1817,6 +1862,15 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   }
 
   function undo() {
+    const draft = draftSettingsRef.current;
+    draftSettingsRef.current = null;
+    setDraftSettings(null);
+    if (
+      draft !== null &&
+      serializePhotoEditSettings(draft) !== serializePhotoEditSettings(committedSettingsRef.current)
+    ) {
+      return;
+    }
     setHistory((current) => {
       const next = undoHistory(current);
       return {
@@ -1827,6 +1881,8 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   }
 
   function redo() {
+    draftSettingsRef.current = null;
+    setDraftSettings(null);
     setHistory((current) => {
       const next = redoHistory(current);
       return {
@@ -1837,6 +1893,8 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   }
 
   function jumpToHistory(index: number) {
+    draftSettingsRef.current = null;
+    setDraftSettings(null);
     setHistory((current) => {
       const next = jumpToHistoryIndex(current, index);
       return {
@@ -1847,6 +1905,8 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   }
 
   function resetAll() {
+    draftSettingsRef.current = null;
+    setDraftSettings(null);
     const next = createDefaultSettings(settings.effects.grainSeed);
     setHistory(createInitialEditorHistory(next));
     setActiveMaskIdState(null);
@@ -1908,9 +1968,12 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
   const historyEntries = chronologicalEntries(history);
   const activeHistoryIndex = history.past.length;
-  const isDirty = history.past.length > 0;
-  const canUndo = history.past.length > 0;
-  const canRedo = history.future.length > 0;
+  const hasOpenDraft =
+    draftSettings !== null &&
+    serializePhotoEditSettings(draftSettings) !== serializePhotoEditSettings(history.present.settings);
+  const isDirty = history.past.length > 0 || hasOpenDraft;
+  const canUndo = history.past.length > 0 || hasOpenDraft;
+  const canRedo = history.future.length > 0 && !hasOpenDraft;
 
   const outputExtension = 'jpg';
   const isLocal = source.kind === 'local';

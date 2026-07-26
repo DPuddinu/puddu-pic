@@ -8,6 +8,17 @@ const DOUBLE_TAP_DELAY_MS = 300;
 const DOUBLE_TAP_DISTANCE_PX = 30;
 const TAP_MOVE_THRESHOLD_PX = 10;
 
+interface SafariGestureEvent extends Event {
+  readonly scale: number;
+  readonly clientX: number;
+  readonly clientY: number;
+}
+
+function isSafariGestureEvent(event: Event): event is SafariGestureEvent {
+  if (!('scale' in event) || !('clientX' in event) || !('clientY' in event)) return false;
+  return typeof Reflect.get(event, 'scale') === 'number';
+}
+
 function clampZoom(scale: number) {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale));
 }
@@ -52,6 +63,11 @@ export function useModalSlideZoom({ photoId, shouldRender, isActive, onZoomChang
     x: number;
     y: number;
   } | null>(null);
+  const gestureRef = useRef<{
+    scale: number;
+    x: number;
+    y: number;
+  } | null>(null);
   const panRef = useRef<{
     startX: number;
     startY: number;
@@ -87,11 +103,12 @@ export function useModalSlideZoom({ photoId, shouldRender, isActive, onZoomChang
     onZoomChangeRef.current(zoomed);
   }
 
-  function resetZoom(notify: boolean) {
+  function resetZoomInternal(notify: boolean) {
     scaleRef.current = 1;
     xRef.current = 0;
     yRef.current = 0;
     pinchRef.current = null;
+    gestureRef.current = null;
     panRef.current = null;
     singleTouchRef.current = null;
     lastTapRef.current = null;
@@ -100,12 +117,16 @@ export function useModalSlideZoom({ photoId, shouldRender, isActive, onZoomChang
     if (notify) onZoomChangeRef.current(false);
   }
 
+  function resetZoom() {
+    resetZoomInternal(true);
+  }
+
   function toggleZoomAtPoint(clientX: number, clientY: number) {
     const viewport = viewportRef.current;
     if (!viewport) return;
 
     if (scaleRef.current > 1 + ZOOM_EPS) {
-      resetZoom(true);
+      resetZoomInternal(true);
       return;
     }
 
@@ -158,6 +179,7 @@ export function useModalSlideZoom({ photoId, shouldRender, isActive, onZoomChang
     xRef.current = 0;
     yRef.current = 0;
     pinchRef.current = null;
+    gestureRef.current = null;
     panRef.current = null;
     singleTouchRef.current = null;
     lastTapRef.current = null;
@@ -179,6 +201,22 @@ export function useModalSlideZoom({ photoId, shouldRender, isActive, onZoomChang
         xRef.current = 0;
         yRef.current = 0;
       }
+      applyTransform();
+      reportZoom();
+    };
+
+    const applyZoomAtPoint = (clientX: number, clientY: number, prevScale: number, nextScale: number, originX: number, originY: number) => {
+      const rect = viewport.getBoundingClientRect();
+      const offsetX = clientX - rect.left - rect.width / 2;
+      const offsetY = clientY - rect.top - rect.height / 2;
+      const focalX = (offsetX - originX) / prevScale;
+      const focalY = (offsetY - originY) / prevScale;
+      scaleRef.current = nextScale;
+      xRef.current = offsetX - focalX * nextScale;
+      yRef.current = offsetY - focalY * nextScale;
+      const clamped = clampPan(nextScale, xRef.current, yRef.current, rect.width, rect.height);
+      xRef.current = clamped.x;
+      yRef.current = clamped.y;
       applyTransform();
       reportZoom();
     };
@@ -235,21 +273,7 @@ export function useModalSlideZoom({ photoId, shouldRender, isActive, onZoomChang
 
         const nextScale = clampZoom(pinch.scale * (touchDistance(a, b) / pinch.distance));
         const mid = touchMidpoint(a, b);
-        const rect = viewport.getBoundingClientRect();
-        const offsetX = mid.x - rect.left - rect.width / 2;
-        const offsetY = mid.y - rect.top - rect.height / 2;
-        const focalX = (offsetX - pinch.x) / pinch.scale;
-        const focalY = (offsetY - pinch.y) / pinch.scale;
-
-        scaleRef.current = nextScale;
-        xRef.current = offsetX - focalX * nextScale;
-        yRef.current = offsetY - focalY * nextScale;
-
-        const clamped = clampPan(nextScale, xRef.current, yRef.current, rect.width, rect.height);
-        xRef.current = clamped.x;
-        yRef.current = clamped.y;
-        applyTransform();
-        reportZoom();
+        applyZoomAtPoint(mid.x, mid.y, pinch.scale, nextScale, pinch.x, pinch.y);
         return;
       }
 
@@ -318,26 +342,13 @@ export function useModalSlideZoom({ photoId, shouldRender, isActive, onZoomChang
 
       if (event.ctrlKey) {
         event.preventDefault();
-        const offsetX = event.clientX - rect.left - rect.width / 2;
-        const offsetY = event.clientY - rect.top - rect.height / 2;
         const prevScale = scaleRef.current;
         const nextScale = clampZoom(prevScale * Math.exp(-event.deltaY * 0.01));
         if (Math.abs(nextScale - prevScale) < 1e-4) {
           settlePan();
           return;
         }
-
-        const focalX = (offsetX - xRef.current) / prevScale;
-        const focalY = (offsetY - yRef.current) / prevScale;
-        scaleRef.current = nextScale;
-        xRef.current = offsetX - focalX * nextScale;
-        yRef.current = offsetY - focalY * nextScale;
-
-        const clamped = clampPan(nextScale, xRef.current, yRef.current, rect.width, rect.height);
-        xRef.current = clamped.x;
-        yRef.current = clamped.y;
-        applyTransform();
-        reportZoom();
+        applyZoomAtPoint(event.clientX, event.clientY, prevScale, nextScale, xRef.current, yRef.current);
         return;
       }
 
@@ -356,12 +367,47 @@ export function useModalSlideZoom({ photoId, shouldRender, isActive, onZoomChang
       }
     };
 
+    const onGestureStart = (event: Event) => {
+      if (!isSafariGestureEvent(event)) return;
+      event.preventDefault();
+      singleTouchRef.current = null;
+      lastTapRef.current = null;
+      pinchRef.current = null;
+      panRef.current = null;
+      gestureRef.current = {
+        scale: scaleRef.current,
+        x: xRef.current,
+        y: yRef.current,
+      };
+      setTouchLocked(true);
+      onZoomChangeRef.current(true);
+    };
+
+    const onGestureChange = (event: Event) => {
+      if (!isSafariGestureEvent(event)) return;
+      event.preventDefault();
+      const gesture = gestureRef.current;
+      if (!gesture) return;
+      const nextScale = clampZoom(gesture.scale * event.scale);
+      applyZoomAtPoint(event.clientX, event.clientY, gesture.scale, nextScale, gesture.x, gesture.y);
+    };
+
+    const onGestureEnd = (event: Event) => {
+      if (!isSafariGestureEvent(event)) return;
+      event.preventDefault();
+      gestureRef.current = null;
+      settlePan();
+    };
+
     viewport.addEventListener('touchstart', onTouchStart, { passive: true });
     viewport.addEventListener('touchmove', onTouchMove, { passive: false });
     viewport.addEventListener('touchend', onTouchEnd);
     viewport.addEventListener('touchcancel', onTouchEnd);
     viewport.addEventListener('dblclick', onDoubleClick);
     viewport.addEventListener('wheel', onWheel, { passive: false });
+    viewport.addEventListener('gesturestart', onGestureStart, { passive: false });
+    viewport.addEventListener('gesturechange', onGestureChange, { passive: false });
+    viewport.addEventListener('gestureend', onGestureEnd, { passive: false });
 
     return () => {
       viewport.removeEventListener('touchstart', onTouchStart);
@@ -370,8 +416,11 @@ export function useModalSlideZoom({ photoId, shouldRender, isActive, onZoomChang
       viewport.removeEventListener('touchcancel', onTouchEnd);
       viewport.removeEventListener('dblclick', onDoubleClick);
       viewport.removeEventListener('wheel', onWheel);
+      viewport.removeEventListener('gesturestart', onGestureStart);
+      viewport.removeEventListener('gesturechange', onGestureChange);
+      viewport.removeEventListener('gestureend', onGestureEnd);
     };
   }, [shouldRender, isActive, photoId]);
 
-  return { viewportRef, contentRef, touchLocked };
+  return { viewportRef, contentRef, touchLocked, resetZoom };
 }

@@ -1,5 +1,5 @@
 import { createPrefixedId } from '@/lib/math';
-import { clampSettings, createDefaultSettings, type PhotoEditSettings } from './types';
+import { clampSettings, createDefaultSettings, serializePhotoEditSettings, type PhotoEditSettings } from './types';
 
 export const MAX_HISTORY_PAST = 40;
 
@@ -42,6 +42,45 @@ export function pushHistory<T>(history: HistoryState<T>, next: T, maxPast: numbe
     present: next,
     future: [],
   };
+}
+
+export function pushHistoryIfChanged(
+  history: EditorHistory,
+  next: HistoryEntry,
+  maxPast: number = MAX_HISTORY_PAST
+): EditorHistory {
+  if (serializePhotoEditSettings(history.present.settings) === serializePhotoEditSettings(next.settings)) {
+    return history;
+  }
+  return pushHistory(history, next, maxPast);
+}
+
+export function replacePresentHistory<T>(history: HistoryState<T>, next: T): HistoryState<T> {
+  return {
+    past: history.past,
+    present: next,
+    future: [],
+  };
+}
+
+export function pushHistoryFromDraft(
+  history: EditorHistory,
+  draftBase: PhotoEditSettings | null,
+  next: HistoryEntry,
+  maxPast: number = MAX_HISTORY_PAST
+): EditorHistory {
+  if (!draftBase) {
+    return pushHistory(history, next, maxPast);
+  }
+  return pushHistory(
+    { ...history, present: withPresentSettings(history.present, draftBase) },
+    next,
+    maxPast
+  );
+}
+
+export function isPresetHistoryLabel(label: string): boolean {
+  return label.startsWith('Preset:');
 }
 
 export function undoHistory<T>(history: HistoryState<T>): HistoryState<T> {

@@ -116,7 +116,7 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
   const [discardDialogOpen, setDiscardDialogOpen] = useState(false);
   const [previewCanvas, setPreviewCanvas] = useState<HTMLCanvasElement | null>(null);
   const zoomEnabled = loadState === 'ready' && mode !== 'masks';
-  const { viewportRef, contentRef } = useModalSlideZoom({
+  const { viewportRef, contentRef, touchLocked, resetZoom } = useModalSlideZoom({
     photoId: editorSessionId,
     shouldRender: loadState === 'ready',
     isActive: zoomEnabled,
@@ -135,15 +135,63 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
     requestClose();
   });
 
+  const onResetZoomShortcut = useEffectEvent(() => {
+    if (!zoomEnabled || !touchLocked) return;
+    resetZoom();
+  });
+
+  const onUndoShortcut = useEffectEvent(() => {
+    undo();
+  });
+
+  const onRedoShortcut = useEffectEvent(() => {
+    redo();
+  });
+
   useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== 'Escape') return;
-      if (saveDialogOpen || discardDialogOpen) return;
-      event.preventDefault();
-      onEscapeClose();
+    function isTypingTarget(target: EventTarget | null): boolean {
+      if (!(target instanceof HTMLElement)) return false;
+      if (target.isContentEditable) return true;
+      if (target instanceof HTMLTextAreaElement) return true;
+      if (target instanceof HTMLInputElement) {
+        return !['button', 'checkbox', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(
+          target.type
+        );
+      }
+      return false;
     }
-    globalThis.addEventListener('keydown', onKeyDown);
-    return () => globalThis.removeEventListener('keydown', onKeyDown);
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        if (saveDialogOpen || discardDialogOpen) return;
+        event.preventDefault();
+        onEscapeClose();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && (event.key === '0' || event.code === 'Digit0')) {
+        if (saveDialogOpen || discardDialogOpen) return;
+        event.preventDefault();
+        onResetZoomShortcut();
+        return;
+      }
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      if (isTypingTarget(event.target)) return;
+      const isZ = event.code === 'KeyZ' || event.key.toLowerCase() === 'z';
+      const isY = event.code === 'KeyY' || event.key.toLowerCase() === 'y';
+      if (isZ && !event.shiftKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        onUndoShortcut();
+        return;
+      }
+      if ((isZ && event.shiftKey) || (isY && !event.shiftKey)) {
+        event.preventDefault();
+        event.stopPropagation();
+        onRedoShortcut();
+      }
+    }
+    globalThis.addEventListener('keydown', onKeyDown, true);
+    return () => globalThis.removeEventListener('keydown', onKeyDown, true);
   }, [saveDialogOpen, discardDialogOpen]);
 
   async function handleDownload() {
@@ -223,12 +271,14 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
         filename={displayFilename}
         canUndo={canUndo}
         canRedo={canRedo}
+        canResetZoom={zoomEnabled && touchLocked}
         beforeAfter={beforeAfter}
         isSaving={isSaving}
         saveLabel={isLocal ? 'Download' : 'Save as new'}
         onUndo={undo}
         onRedo={redo}
         onReset={resetAll}
+        onResetZoom={resetZoom}
         onBeforeAfterChange={setBeforeAfter}
         onDiscard={requestClose}
         onSaveClick={() => setSaveDialogOpen(true)}

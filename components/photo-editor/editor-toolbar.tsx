@@ -1,18 +1,20 @@
 'use client';
 
-import { Eye, Loader2, Redo2, RotateCcw, Undo2, X } from 'lucide-react';
+import { Eye, Loader2, Maximize2, Redo2, RotateCcw, Undo2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
 interface EditorToolbarProps {
   readonly filename: string;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
+  readonly canResetZoom: boolean;
   readonly beforeAfter: boolean;
   readonly isSaving: boolean;
   readonly saveLabel: string;
   readonly onUndo: () => void;
   readonly onRedo: () => void;
   readonly onReset: () => void;
+  readonly onResetZoom: () => void;
   readonly onBeforeAfterChange: (pressed: boolean) => void;
   readonly onDiscard: () => void;
   readonly onSaveClick: () => void;
@@ -22,12 +24,14 @@ export function EditorToolbar({
   filename,
   canUndo,
   canRedo,
+  canResetZoom,
   beforeAfter,
   isSaving,
   saveLabel,
   onUndo,
   onRedo,
   onReset,
+  onResetZoom,
   onBeforeAfterChange,
   onDiscard,
   onSaveClick,
@@ -42,11 +46,35 @@ export function EditorToolbar({
       </div>
 
       <div className='flex items-center gap-1'>
-        <Button variant='ghost' size='icon-sm' onClick={onUndo} disabled={!canUndo} title='Undo' aria-label='Undo'>
+        <Button
+          variant='ghost'
+          size='icon-sm'
+          onClick={onUndo}
+          disabled={!canUndo}
+          title='Undo (⌘Z / Ctrl+Z)'
+          aria-label='Undo'
+        >
           <Undo2 className='size-4' />
         </Button>
-        <Button variant='ghost' size='icon-sm' onClick={onRedo} disabled={!canRedo} title='Redo' aria-label='Redo'>
+        <Button
+          variant='ghost'
+          size='icon-sm'
+          onClick={onRedo}
+          disabled={!canRedo}
+          title='Redo (⌘⇧Z / Ctrl+Y)'
+          aria-label='Redo'
+        >
           <Redo2 className='size-4' />
+        </Button>
+        <Button
+          variant='ghost'
+          size='icon-sm'
+          onClick={onResetZoom}
+          disabled={!canResetZoom}
+          title='Reset zoom'
+          aria-label='Reset zoom'
+        >
+          <Maximize2 className='size-4' />
         </Button>
         <Button variant='ghost' size='icon-sm' onClick={onReset} title='Reset all edits' aria-label='Reset all edits'>
           <RotateCcw className='size-4' />
