@@ -31,10 +31,10 @@ function GalleriesSkeleton() {
   return (
     <div className="container mx-auto py-8 px-4">
       <div className="flex flex-col gap-8">
-        <div className="h-8 w-48 animate-pulse rounded bg-muted" />
+        <div className="h-8 w-48 rounded skeleton" />
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 6 }).map((_, i) => (
-            <div key={`gallery-skeleton-${i.toString()}`} className="aspect-video w-full animate-pulse rounded-xl bg-muted" />
+            <div key={`gallery-skeleton-${i.toString()}`} className="aspect-video w-full rounded-xl skeleton" />
           ))}
         </div>
       </div>

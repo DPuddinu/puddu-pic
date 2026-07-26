@@ -133,11 +133,11 @@ export function GalleriesList({
   let galleriesContent;
   if (galleries === undefined) {
     galleriesContent = [1, 2, 3].map((id) => (
-      <Card key={`skeleton-${id}`} className='animate-pulse'>
-        <div className='aspect-video bg-muted' />
+      <Card key={`skeleton-${id}`}>
+        <div className='aspect-video skeleton' />
         <CardContent className='p-4 space-y-2'>
-          <div className='h-4 bg-muted rounded w-3/4' />
-          <div className='h-3 bg-muted rounded w-1/2' />
+          <div className='h-4 w-3/4 rounded skeleton' />
+          <div className='h-3 w-1/2 rounded skeleton' />
         </CardContent>
       </Card>
     ));

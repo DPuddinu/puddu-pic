@@ -1,5 +1,6 @@
 'use client';
 
+import { AnimatePresence, motion } from 'motion/react';
 import { PhotoCard, PhotoCardSkeleton } from '@/components/photo-card';
 
 interface GalleryPhoto {
@@ -29,6 +30,17 @@ interface GalleryPhotoGridProps {
   readonly onColorConfirmed: (photoId: string, result: { color?: string } | null) => void;
   readonly onDeleted: (photoId: string) => void;
 }
+
+const photoMotion = {
+  initial: { opacity: 0, scale: 0.92 },
+  animate: { opacity: 1, scale: 1 },
+  exit: { opacity: 0, scale: 0.92 },
+  transition: {
+    opacity: { duration: 0.2 },
+    scale: { type: 'spring' as const, bounce: 0.2, duration: 0.35 },
+    layout: { type: 'spring' as const, bounce: 0.15, duration: 0.4 },
+  },
+};
 
 export function GalleryPhotoGrid({
   photos,
@@ -69,27 +81,37 @@ export function GalleryPhotoGrid({
   return (
     <>
       <div className='grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3'>
-        {photos.map((photo) => (
-          <PhotoCard
-            key={photo.id}
-            id={photo.id}
-            imageUrl={photo.imageUrl}
-            avgRating={photo.avgRating}
-            userRating={photo.userRating}
-            totalRatings={photo.totalRatings}
-            color={photo.color}
-            caption={photo.caption}
-            filename={photo.filename}
-            isSelected={selectedPhotoIds.has(photo.id)}
-            onImageClick={() => onImageClick(photo.id)}
-            onSelectClick={(e) => onSelectClick(e, photo.id)}
-            onRateOptimistic={(newRating) => onRateOptimistic(photo.id, newRating)}
-            onRateConfirmed={(result) => onRateConfirmed(photo.id, result)}
-            onColorOptimistic={(newColor) => onColorOptimistic(photo.id, newColor)}
-            onColorConfirmed={(result) => onColorConfirmed(photo.id, result)}
-            onDeleted={onDeleted}
-          />
-        ))}
+        <AnimatePresence mode='popLayout' initial={false}>
+          {photos.map((photo) => (
+            <motion.div
+              key={photo.id}
+              layout
+              initial={photoMotion.initial}
+              animate={photoMotion.animate}
+              exit={photoMotion.exit}
+              transition={photoMotion.transition}
+            >
+              <PhotoCard
+                id={photo.id}
+                imageUrl={photo.imageUrl}
+                avgRating={photo.avgRating}
+                userRating={photo.userRating}
+                totalRatings={photo.totalRatings}
+                color={photo.color}
+                caption={photo.caption}
+                filename={photo.filename}
+                isSelected={selectedPhotoIds.has(photo.id)}
+                onImageClick={() => onImageClick(photo.id)}
+                onSelectClick={(e) => onSelectClick(e, photo.id)}
+                onRateOptimistic={(newRating) => onRateOptimistic(photo.id, newRating)}
+                onRateConfirmed={(result) => onRateConfirmed(photo.id, result)}
+                onColorOptimistic={(newColor) => onColorOptimistic(photo.id, newColor)}
+                onColorConfirmed={(result) => onColorConfirmed(photo.id, result)}
+                onDeleted={onDeleted}
+              />
+            </motion.div>
+          ))}
+        </AnimatePresence>
       </div>
 
       <div ref={loadMoreRef} className='mt-8 flex justify-center py-4'>

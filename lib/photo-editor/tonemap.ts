@@ -40,3 +40,11 @@ export function linearRgbToDisplayBytes(r: number, g: number, b: number): [numbe
     Math.round(Math.min(255, Math.max(0, tb * 255))),
   ];
 }
+
+export function srgbFloatToDisplayBytes(r: number, g: number, b: number): [number, number, number] {
+  return [
+    Math.round(Math.min(255, Math.max(0, r * 255))),
+    Math.round(Math.min(255, Math.max(0, g * 255))),
+    Math.round(Math.min(255, Math.max(0, b * 255))),
+  ];
+}

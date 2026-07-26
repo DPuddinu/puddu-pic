@@ -6,7 +6,7 @@ import { getR2UploadUrlAction } from "@/actions/r2";
 import { sendPhotoAction } from "@/actions/photos";
 import { isRawFilename, mimeTypeForUpload, UPLOAD_ACCEPT } from "@/lib/photo-editor/raw-formats";
 import { decodeRasterBlobToFloat } from "@/lib/photo-editor/float-image";
-import { floatImageToJpegBlob } from "@/lib/photo-editor/mask-brush";
+import { srgbFloatToDisplayBytes } from "@/lib/photo-editor/tonemap";
 
 const CONCURRENCY_LIMIT = 5;
 
@@ -15,13 +15,44 @@ export { UPLOAD_ACCEPT };
 const PREVIEW_MAX_LONG_EDGE = 2560;
 const PREVIEW_JPEG_QUALITY = 0.9;
 
+async function encodeSrgbFloatToJpegBlob(image: {
+  readonly width: number;
+  readonly height: number;
+  readonly data: Float32Array;
+}, quality: number): Promise<Blob> {
+  const canvas = document.createElement("canvas");
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Could not create preview canvas");
+  const imageData = ctx.createImageData(image.width, image.height);
+  for (let i = 0, p = 0; i < image.width * image.height; i++, p += 4) {
+    const [r, g, b] = srgbFloatToDisplayBytes(image.data[p] ?? 0, image.data[p + 1] ?? 0, image.data[p + 2] ?? 0);
+    imageData.data[p] = r;
+    imageData.data[p + 1] = g;
+    imageData.data[p + 2] = b;
+    imageData.data[p + 3] = 255;
+  }
+  ctx.putImageData(imageData, 0, 0);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) reject(new Error("Failed to encode preview JPEG"));
+        else resolve(blob);
+      },
+      "image/jpeg",
+      quality
+    );
+  });
+}
+
 async function makeRasterPreviewBlob(file: File): Promise<Blob | null> {
   if (isRawFilename(file.name)) return null;
   try {
     const floatImage = await decodeRasterBlobToFloat(file);
     const longEdge = Math.max(floatImage.width, floatImage.height, 1);
     if (longEdge <= PREVIEW_MAX_LONG_EDGE) {
-      return await floatImageToJpegBlob(floatImage, PREVIEW_JPEG_QUALITY);
+      return await encodeSrgbFloatToJpegBlob(floatImage, PREVIEW_JPEG_QUALITY);
     }
     const scale = PREVIEW_MAX_LONG_EDGE / longEdge;
     const width = Math.max(1, Math.round(floatImage.width * scale));
@@ -38,9 +69,10 @@ async function makeRasterPreviewBlob(file: File): Promise<Blob | null> {
     if (!sourceCtx) return null;
     const imageData = sourceCtx.createImageData(floatImage.width, floatImage.height);
     for (let i = 0, p = 0; i < floatImage.width * floatImage.height; i++, p += 4) {
-      imageData.data[p] = Math.round(Math.min(1, Math.max(0, floatImage.data[p] ?? 0)) * 255);
-      imageData.data[p + 1] = Math.round(Math.min(1, Math.max(0, floatImage.data[p + 1] ?? 0)) * 255);
-      imageData.data[p + 2] = Math.round(Math.min(1, Math.max(0, floatImage.data[p + 2] ?? 0)) * 255);
+      const [r, g, b] = srgbFloatToDisplayBytes(floatImage.data[p] ?? 0, floatImage.data[p + 1] ?? 0, floatImage.data[p + 2] ?? 0);
+      imageData.data[p] = r;
+      imageData.data[p + 1] = g;
+      imageData.data[p + 2] = b;
       imageData.data[p + 3] = 255;
     }
     sourceCtx.putImageData(imageData, 0, 0);

@@ -91,6 +91,17 @@ vec3 filmicTonemap(vec3 x) {
   return clamp(display, 0.0, 1.0);
 }
 
+vec3 linearToDisplay(vec3 x) {
+  if (uSourceLinear > 0.5) {
+    return filmicTonemap(x);
+  }
+  return vec3(
+    linearToSrgbChannel(max(x.r, 0.0)),
+    linearToSrgbChannel(max(x.g, 0.0)),
+    linearToSrgbChannel(max(x.b, 0.0))
+  );
+}
+
 vec3 scaleLumaPreserveChroma(vec3 color, float newLuma) {
   float luma = max(dot(color, LUMA_WEIGHTS), 1e-6);
   return color * (max(newLuma, 0.0) / luma);
@@ -379,7 +390,7 @@ void main() {
   color.rgb = applyDehaze(color.rgb);
   color.rgb = max(color.rgb, 0.0);
 
-  color.rgb = filmicTonemap(color.rgb);
+  color.rgb = linearToDisplay(color.rgb);
 
   float contrastFactor = 1.0 + uContrast * 0.0045;
   color.rgb = max((color.rgb - 0.5) * contrastFactor + 0.5, 0.0);

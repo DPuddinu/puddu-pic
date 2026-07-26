@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useEffectEvent, useState } from 'react';
-import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { usePhotoEditor, type PhotoEditorSource } from '@/hooks/use-photo-editor';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -215,8 +214,8 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
           )}
         >
           {loadState === 'loading' && (
-            <div className='absolute inset-0 z-10 flex items-center justify-center'>
-              <Loader2 className='size-8 animate-spin text-white/70' />
+            <div className='absolute inset-0 z-10 flex items-center justify-center p-4'>
+              <div className='aspect-4/5 size-full max-h-full max-w-full rounded-lg skeleton' />
             </div>
           )}
 

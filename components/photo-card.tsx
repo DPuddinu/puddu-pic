@@ -85,7 +85,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
         type='button'
         aria-label='View photo'
       >
-        {!loaded && <div className='absolute inset-0 animate-pulse bg-muted' />}
+        {!loaded && <div className='absolute inset-0 skeleton' />}
         {imageUrl ? (
           <Image
             src={imageUrl}
@@ -162,20 +162,20 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
 export function PhotoCardSkeleton() {
   return (
     <div className='overflow-hidden rounded-xl border bg-card shadow-sm'>
-      <div className='aspect-4/5 w-full animate-pulse bg-muted' />
+      <div className='aspect-4/5 w-full skeleton' />
       <div className='p-4 space-y-3'>
         <div className='space-y-1'>
-          <div className='h-4 w-3/4 animate-pulse rounded bg-muted' />
-          <div className='h-3 w-1/2 animate-pulse rounded bg-muted' />
+          <div className='h-4 w-3/4 rounded skeleton' />
+          <div className='h-3 w-1/2 rounded skeleton' />
         </div>
         <div className='flex items-center justify-between'>
           <div className='space-y-2'>
-            <div className='h-4 w-24 animate-pulse rounded bg-muted' />
-            <div className='h-3 w-32 animate-pulse rounded bg-muted' />
+            <div className='h-4 w-24 rounded skeleton' />
+            <div className='h-3 w-32 rounded skeleton' />
           </div>
           <div className='flex gap-1'>
             {[1, 2, 3, 4, 5].map((i) => (
-              <div key={i} className='size-3 animate-pulse rounded-full bg-muted' />
+              <div key={i} className='size-3 rounded-full skeleton' />
             ))}
           </div>
         </div>

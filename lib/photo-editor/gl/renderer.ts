@@ -80,6 +80,8 @@ export class PhotoEditorRenderer {
     const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true });
     if (!gl) throw new Error('WebGL2 is not supported in this browser');
     this.gl = gl;
+    gl.drawingBufferColorSpace = 'srgb';
+    gl.unpackColorSpace = 'srgb';
 
     this.geometryProgram = createProgram(gl, GEOMETRY_ADJUST_FRAGMENT_SOURCE);
     if (!this.geometryProgram.hasUniform('uContrast') || !this.geometryProgram.hasUniform('uSourceLinear')) {
