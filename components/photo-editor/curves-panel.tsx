@@ -68,10 +68,8 @@ function nearestPointIndex(points: readonly CurvePoint[], target: CurvePoint, th
 function movePoint(points: readonly CurvePoint[], index: number, next: CurvePoint): readonly CurvePoint[] {
   const updated = points.map((point, i) => {
     if (i !== index) return point;
-    if (i === 0) return { x: 0, y: clamp01(next.y) };
-    if (i === points.length - 1) return { x: 1, y: clamp01(next.y) };
-    const minX = points[i - 1]!.x + 0.01;
-    const maxX = points[i + 1]!.x - 0.01;
+    const minX = i === 0 ? 0 : points[i - 1]!.x + 0.01;
+    const maxX = i === points.length - 1 ? 1 : points[i + 1]!.x - 0.01;
     return { x: clamp01(Math.min(maxX, Math.max(minX, next.x))), y: clamp01(next.y) };
   });
   return clampCurvePoints(updated);
@@ -87,7 +85,7 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
   const [channel, setChannel] = useState<CurveChannel>('rgb');
   const [height, setHeight] = useState(readStoredCurvesHeight);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
-  const svgRef = useRef<SVGSVGElement | null>(null);
+  const areaRef = useRef<HTMLDivElement | null>(null);
   const dragIndexRef = useRef<number | null>(null);
   const pointsRef = useRef(curves[channel]);
   const resizeStartRef = useRef<{ y: number; height: number } | null>(null);
@@ -102,7 +100,7 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
   const stroke = CHANNEL_STROKE[channel];
 
   function updateFromEvent(event: PointerEvent | ReactPointerEvent, commit: boolean) {
-    const el = svgRef.current;
+    const el = areaRef.current;
     const dragIndex = dragIndexRef.current;
     if (!el || dragIndex === null) return;
     const nextPoint = pointerToCurvePoint(event.clientX, event.clientY, el.getBoundingClientRect());
@@ -112,9 +110,15 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
     else onChange(channel, nextPoints);
   }
 
-  function handlePointerDown(event: ReactPointerEvent<SVGSVGElement>) {
+  function beginDrag(index: number, pointerId: number, captureTarget: Element) {
+    dragIndexRef.current = index;
+    setSelectedIndex(index);
+    captureTarget.setPointerCapture(pointerId);
+  }
+
+  function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     event.preventDefault();
-    const el = svgRef.current;
+    const el = areaRef.current;
     if (!el) return;
     const target = pointerToCurvePoint(event.clientX, event.clientY, el.getBoundingClientRect());
     let index = nearestPointIndex(points, target);
@@ -125,25 +129,32 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
       index = inserted.index;
       onChange(channel, nextPoints);
     }
-    dragIndexRef.current = index;
-    setSelectedIndex(index);
     pointsRef.current = nextPoints;
-    event.currentTarget.setPointerCapture(event.pointerId);
+    beginDrag(index, event.pointerId, event.currentTarget);
   }
 
-  function handlePointerMove(event: ReactPointerEvent<SVGSVGElement>) {
+  function handleHandlePointerDown(event: ReactPointerEvent<HTMLSpanElement>, index: number) {
+    event.preventDefault();
+    event.stopPropagation();
+    const el = areaRef.current;
+    if (!el) return;
+    pointsRef.current = points;
+    beginDrag(index, event.pointerId, el);
+  }
+
+  function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
     if (dragIndexRef.current === null) return;
     updateFromEvent(event, false);
   }
 
-  function handlePointerUp(event: ReactPointerEvent<SVGSVGElement>) {
+  function handlePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
     if (dragIndexRef.current === null) return;
     updateFromEvent(event, true);
     dragIndexRef.current = null;
   }
 
-  function handleDoubleClick(event: ReactPointerEvent<SVGSVGElement>) {
-    const el = svgRef.current;
+  function handleDoubleClick(event: ReactPointerEvent<HTMLDivElement>) {
+    const el = areaRef.current;
     if (!el) return;
     const target = pointerToCurvePoint(event.clientX, event.clientY, el.getBoundingClientRect());
     const index = nearestPointIndex(points, target, 0.08);
@@ -212,18 +223,17 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
       </div>
 
       <div className='w-full rounded-md border border-border bg-muted/30 p-1.5'>
-        <div style={{ height }} className='relative w-full'>
-          <svg
-            ref={svgRef}
-            viewBox='0 0 1 1'
-            preserveAspectRatio='none'
-            className='size-full touch-none select-none'
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-            onDoubleClick={handleDoubleClick}
-          >
+        <div
+          ref={areaRef}
+          style={{ height }}
+          className='relative z-10 w-full touch-none select-none overflow-visible'
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onDoubleClick={handleDoubleClick}
+        >
+          <svg viewBox='0 0 1 1' preserveAspectRatio='none' className='pointer-events-none size-full'>
             <rect width='1' height='1' className='fill-background' />
             <line x1='0.25' y1='0' x2='0.25' y2='1' className='stroke-border' strokeWidth='0.005' />
             <line x1='0.5' y1='0' x2='0.5' y2='1' className='stroke-border' strokeWidth='0.005' />
@@ -241,9 +251,10 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
               <span
                 key={`${point.x}-${point.y}-${i}`}
                 aria-hidden
+                onPointerDown={(event) => handleHandlePointerDown(event, i)}
                 className={cn(
-                  'pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2',
-                  selected ? 'size-3' : 'size-2.5 bg-background',
+                  'absolute z-10 -translate-x-1/2 -translate-y-1/2 cursor-grab rounded-full border-2 active:cursor-grabbing',
+                  selected ? 'size-3.5' : 'size-3 bg-background',
                   isCurrent && 'border-current',
                   selected && isCurrent && 'bg-current'
                 )}

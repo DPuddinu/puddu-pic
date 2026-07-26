@@ -12,6 +12,18 @@ describe('curves', () => {
     expect(evaluateCurve(points, 1)).toBe(1);
   });
 
+  it('holds endpoint values outside the first and last x', () => {
+    const points = [
+      { x: 0.2, y: 0.1 },
+      { x: 0.8, y: 0.9 },
+    ];
+    expect(isIdentityCurve(points)).toBe(false);
+    expect(evaluateCurve(points, 0)).toBeCloseTo(0.1, 5);
+    expect(evaluateCurve(points, 0.2)).toBeCloseTo(0.1, 5);
+    expect(evaluateCurve(points, 0.8)).toBeCloseTo(0.9, 5);
+    expect(evaluateCurve(points, 1)).toBeCloseTo(0.9, 5);
+  });
+
   it('bakes a stable LUT for an S-curve', () => {
     const settings = createDefaultSettings(42);
     const curves = {

@@ -49,7 +49,11 @@ function monotoneTangents(xs: readonly number[], ys: readonly number[]): number[
 export function evaluateCurve(points: readonly CurvePoint[], input: number): number {
   const clamped = clampCurvePoints(points);
   const x = clamp01(input);
-  if (clamped.length === 2 && clamped[0]!.y === 0 && clamped[1]!.y === 1) return x;
+  const first = clamped[0]!;
+  const last = clamped[clamped.length - 1]!;
+  if (clamped.length === 2 && first.x === 0 && first.y === 0 && last.x === 1 && last.y === 1) return x;
+  if (x <= first.x) return clamp01(first.y);
+  if (x >= last.x) return clamp01(last.y);
 
   const xs = clamped.map((p) => p.x);
   const ys = clamped.map((p) => p.y);
@@ -100,7 +104,13 @@ export function bakeCurvesLut(curves: CurvesSettings): Uint8Array {
 
 export function isIdentityCurve(points: readonly CurvePoint[]): boolean {
   const clamped = clampCurvePoints(points);
-  return clamped.length === 2 && clamped[0]!.y === 0 && clamped[1]!.y === 1;
+  return (
+    clamped.length === 2 &&
+    clamped[0]!.x === 0 &&
+    clamped[0]!.y === 0 &&
+    clamped[1]!.x === 1 &&
+    clamped[1]!.y === 1
+  );
 }
 
 export const CURVE_CHANNELS: readonly CurveChannel[] = ['rgb', 'r', 'g', 'b'];

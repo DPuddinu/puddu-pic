@@ -601,13 +601,6 @@ export function clampCurvePoints(points: readonly CurvePoint[]): readonly CurveP
     deduped.push(point);
   }
 
-  if (deduped[0]!.x > 0) deduped.unshift({ x: 0, y: deduped[0]!.y });
-  else deduped[0] = { x: 0, y: deduped[0]!.y };
-
-  const last = deduped[deduped.length - 1]!;
-  if (last.x < 1) deduped.push({ x: 1, y: last.y });
-  else deduped[deduped.length - 1] = { x: 1, y: last.y };
-
   if (deduped.length < 2) return defaultCurvePoints();
   return deduped;
 }
