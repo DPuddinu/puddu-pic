@@ -1,10 +1,10 @@
 'use client';
 
-import { PhotoCardSkeleton } from '@/components/photo-card';
 import { PhotoModal } from '@/components/photo-modal';
 import { Link } from 'next-view-transitions';
 import { GalleryToolbar } from '@/components/gallery-toolbar';
 import { GalleryPhotoGrid } from '@/components/gallery-photo-grid';
+import { GalleryPageSkeleton } from '@/components/gallery-page-skeleton';
 import { useGalleryView } from '@/hooks/use-gallery-view';
 
 interface GalleryViewProps {
@@ -37,23 +37,8 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
     );
   }
 
-  if (g.isGalleryLoading) {
-    return (
-      <div className='flex-1 bg-zinc-50 dark:bg-black'>
-        <main className='container mx-auto py-8 px-4'>
-          <div className='flex flex-col gap-8'>
-            <section className='space-y-4'>
-              <div className='h-8 w-48 animate-pulse rounded bg-muted' />
-              <div className='grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3'>
-                {Array.from({ length: 6 }).map((_, i) => (
-                  <PhotoCardSkeleton key={`skeleton-${gallerySlug}-${i}`} />
-                ))}
-              </div>
-            </section>
-          </div>
-        </main>
-      </div>
-    );
+  if (g.isGalleryLoading || !g.gallery) {
+    return <GalleryPageSkeleton galleryName={g.gallery?.name} />;
   }
 
   return (
@@ -62,16 +47,22 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
         <div className='flex flex-col gap-8'>
           <section className='space-y-4'>
             <GalleryToolbar
-              galleryName={g.gallery?.name}
-              galleryId={g.gallery?.id || g.gallery?._id}
+              galleryName={g.gallery.name}
+              galleryId={g.gallery.id || g.gallery._id}
               role={g.isAdmin ? 'admin' : 'viewer'}
               editMode={g.isEditingGalleryName ? 'editing' : 'viewing'}
               galleryNameInput={g.galleryNameInput}
               saving={g.isSavingGalleryName}
               selectedCount={g.selectedPhotoIds.size}
               selectedFilenamesCsv={g.selectedFilenamesCsv}
-              downloadDisabled={g.isDownloadingAll || g.isPhotosLoading || g.filteredPhotos.length === 0}
-              downloadLabel={g.isDownloadingAll ? 'Preparing…' : 'Download'}
+              downloadDisabled={g.isDownloadingAll || g.isPhotosLoading || g.filteredTotalCount === 0}
+              downloadLabel={
+                g.isDownloadingAll
+                  ? 'Preparing…'
+                  : g.isPhotosLoading
+                    ? 'Download'
+                    : `Download (${g.filteredTotalCount})`
+              }
               filters={g.filters}
               sortOrder={g.sortOrder}
               onGalleryNameInputChange={g.setGalleryNameInput}
@@ -98,7 +89,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
               status={g.status}
               isPhotosLoading={g.isPhotosLoading}
               searchTerm={g.searchTerm}
-              galleryId={g.gallery?.id}
+              galleryId={g.gallery.id}
               loadMoreRef={g.loadMoreRef}
               onImageClick={g.handlePhotoImageClick}
               onSelectClick={g.handlePhotoSelectClick}
@@ -118,7 +109,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
           photos={g.filteredPhotos}
           initialIndex={g.selectedPhotoIndex}
           isAdmin={g.isAdmin}
-          galleryId={g.gallery?.id || g.gallery?._id}
+          galleryId={g.gallery.id || g.gallery._id}
           onClose={() => g.setPhotoInUrl(null)}
           onIndexChange={(index) => g.setPhotoInUrl(g.filteredPhotos[index]?.id ?? null)}
           onNearEnd={g.loadMorePhotos}

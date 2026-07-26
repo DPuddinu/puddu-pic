@@ -40,7 +40,7 @@ export function GalleriesList({
   initialGalleries?: GalleryListItem[];
   initialStorageUsage?: StorageUsage;
 }) {
-  const { isAdmin } = usePhotoStore();
+  const { isAdmin, setPendingGallery } = usePhotoStore();
   const [galleries, setGalleries] = useState<GalleryListItem[] | undefined>(initialGalleries);
   const [storageUsage, setStorageUsage] = useState<StorageUsage | undefined>(initialStorageUsage);
   
@@ -151,7 +151,13 @@ export function GalleriesList({
   } else {
     galleriesContent = optimisticGalleries.map((gallery) => (
       <Card key={gallery.id} className='overflow-hidden group hover:border-primary transition-colors'>
-        <Link href={`/gallery/${gallery.slug}`} prefetch={true}>
+        <Link
+          href={`/gallery/${gallery.slug}`}
+          prefetch={true}
+          onClick={() => {
+            setPendingGallery({ id: gallery.id, name: gallery.name, slug: gallery.slug });
+          }}
+        >
           <div className='relative aspect-video bg-muted overflow-hidden'>
             {gallery.previewUrl ? (
               <Image

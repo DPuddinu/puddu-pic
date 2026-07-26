@@ -27,21 +27,34 @@ export type GalleryPhoto = {
   filename?: string;
 };
 
+function resolveSeedGallery(
+  gallerySlug: string | undefined,
+  initialGallery: { id?: string; _id?: string; name?: string } | null | undefined
+) {
+  if (initialGallery !== undefined) return initialGallery;
+  if (!gallerySlug) return undefined;
+  const pending = usePhotoStore.getState().pendingGallery;
+  if (pending?.slug !== gallerySlug) return undefined;
+  return { id: pending.id, _id: pending.id, name: pending.name };
+}
+
 export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: string; _id?: string; name?: string } | null) {
   const transitionRouter = useTransitionRouter();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  const [gallery, setGallery] = useState<{ id?: string; _id?: string; name?: string } | null | undefined>(initialGallery ?? undefined);
+  const seededGallery = resolveSeedGallery(gallerySlug, initialGallery);
+  const [gallery, setGallery] = useState<{ id?: string; _id?: string; name?: string } | null | undefined>(seededGallery);
   const [galleryLoadState, setGalleryLoadState] = useState<'idle' | 'loading' | 'done'>(
-    initialGallery !== undefined || !gallerySlug ? 'done' : 'loading'
+    seededGallery !== undefined || !gallerySlug ? 'done' : 'loading'
   );
   const [photos, setPhotos] = useState<GalleryPhoto[]>([]);
   const [status, setStatus] = useState<'LoadingFirstPage' | 'CanLoadMore' | 'LoadingMore' | 'Exhausted'>('LoadingFirstPage');
+  const [filteredTotalCount, setFilteredTotalCount] = useState(0);
   const [selectedPhotoIds, setSelectedPhotoIds] = useState<Set<string>>(new Set());
   const [isEditingGalleryName, setIsEditingGalleryName] = useState(false);
-  const [galleryNameInput, setGalleryNameInput] = useState(initialGallery?.name ?? '');
+  const [galleryNameInput, setGalleryNameInput] = useState(seededGallery?.name ?? '');
   const [isSavingGalleryName, setIsSavingGalleryName] = useState(false);
   const [isDownloadingAll, setIsDownloadingAll] = useState(false);
   const isLoadingPhotosRef = useRef(false);
@@ -51,11 +64,13 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
   const [prevGallerySlug, setPrevGallerySlug] = useState(gallerySlug);
 
   if (prevGallerySlug !== gallerySlug) {
+    const nextSeed = resolveSeedGallery(gallerySlug, initialGallery);
     setPrevGallerySlug(gallerySlug);
-    setGallery(initialGallery ?? undefined);
-    setGalleryNameInput(initialGallery?.name ?? '');
-    setGalleryLoadState(initialGallery !== undefined || !gallerySlug ? 'done' : 'loading');
+    setGallery(nextSeed);
+    setGalleryNameInput(nextSeed?.name ?? '');
+    setGalleryLoadState(nextSeed !== undefined || !gallerySlug ? 'done' : 'loading');
     setPhotos([]);
+    setFilteredTotalCount(0);
     setStatus('LoadingFirstPage');
     setSelectedPhotoIds(new Set());
   }
@@ -83,11 +98,16 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     const generation = isFirstPage ? ++loadGenerationRef.current : loadGenerationRef.current;
     const merge = options?.merge === true;
 
-    setStatus((prev) => {
-      if (!isFirstPage) return 'LoadingMore';
-      if (prev === 'LoadingFirstPage') return 'LoadingFirstPage';
-      return prev;
-    });
+    if (isFirstPage && !merge) {
+      setFilteredTotalCount(0);
+      setStatus('LoadingFirstPage');
+    } else {
+      setStatus((prev) => {
+        if (!isFirstPage) return 'LoadingMore';
+        if (prev === 'LoadingFirstPage') return 'LoadingFirstPage';
+        return prev;
+      });
+    }
 
     const offset = isFirstPage ? 0 : photosLengthRef.current;
     const limit =
@@ -105,7 +125,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
       color: filters.color ?? undefined,
       searchTerm: searchTerm || undefined,
     })
-      .then(({ page, hasMore }) => {
+      .then(({ page, hasMore, totalCount }) => {
         if (generation !== loadGenerationRef.current) return;
 
         const mappedPhotos = page.map((p) => ({
@@ -120,6 +140,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
         }));
 
         if (isFirstPage) {
+          setFilteredTotalCount(totalCount);
           if (merge) {
             setPhotos((prev) => {
               const pageIds = new Set(mappedPhotos.map((photo) => photo.id));
@@ -221,6 +242,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     if (confirm(`Are you sure you want to delete ${selectedPhotoIds.size} selected photos?`)) {
       const ids = Array.from(selectedPhotoIds);
       setPhotos((prev) => prev.filter((photo) => !selectedPhotoIds.has(photo.id)));
+      setFilteredTotalCount((prev) => Math.max(0, prev - ids.length));
       setSelectedPhotoIds(new Set());
       const { error } = await to(Promise.all(ids.map((id) => deletePhotoAction(id))));
       if (error) {
@@ -267,6 +289,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
 
   function handlePhotoDeleted(photoId: string) {
     setPhotos((prev) => prev.filter((photo) => photo.id !== photoId));
+    setFilteredTotalCount((prev) => Math.max(0, prev - 1));
     setSelectedPhotoIds((prev) => {
       if (!prev.has(photoId)) return prev;
       const next = new Set(prev);
@@ -414,7 +437,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
   async function handleDownloadAll() {
     if (!galleryId || isDownloadingAll) return;
 
-    if (filteredPhotos.length === 0) {
+    if (filteredTotalCount === 0) {
       toast.error('No photos to download');
       return;
     }
@@ -427,7 +450,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
       searchTerm: searchTerm || undefined,
     })
       .then(() => {
-        toast.success('Downloading photos as ZIP');
+        toast.success(`Downloading ${filteredTotalCount} photo${filteredTotalCount === 1 ? '' : 's'} as ZIP`);
       })
       .catch((error: unknown) => {
         toast.error(error instanceof Error ? error.message : 'Download failed');
@@ -453,6 +476,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     filters,
     isAdmin,
     filteredPhotos,
+    filteredTotalCount,
     selectedPhotoIndex,
     photoIdFromUrl,
     selectedFilenamesCsv,

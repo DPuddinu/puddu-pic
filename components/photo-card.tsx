@@ -85,6 +85,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
         type='button'
         aria-label='View photo'
       >
+        {!loaded && <div className='absolute inset-0 animate-pulse bg-muted' />}
         {imageUrl ? (
           <Image
             src={imageUrl}
@@ -99,9 +100,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
               isSelected && 'opacity-80'
             )}
           />
-        ) : (
-          <div className='absolute inset-0 flex items-center justify-center text-muted-foreground/50'>Loading...</div>
-        )}
+        ) : null}
         {isSelected && (
           <div className="absolute inset-0 flex items-center justify-center bg-primary/20">
             <div className="rounded-full bg-primary p-2 text-white">

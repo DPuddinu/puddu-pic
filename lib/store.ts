@@ -11,15 +11,23 @@ interface Photo {
   filename?: string;
 }
 
+export type PendingGallery = {
+  id: string;
+  name: string;
+  slug: string;
+};
+
 interface PhotoState {
   photos: Photo[];
   isLoading: boolean;
   fingerprint: string | null;
   isAdmin: boolean;
+  pendingGallery: PendingGallery | null;
   setPhotos: (photos: Photo[]) => void;
   setLoading: (isLoading: boolean) => void;
   setFingerprint: (id: string) => void;
   setIsAdmin: (isAdmin: boolean) => void;
+  setPendingGallery: (gallery: PendingGallery | null) => void;
 }
 
 export const usePhotoStore = create<PhotoState>((set) => ({
@@ -33,8 +41,10 @@ export const usePhotoStore = create<PhotoState>((set) => ({
       })())
     : null,
   isAdmin: false,
+  pendingGallery: null,
   setPhotos: (photos) => set({ photos }),
   setLoading: (isLoading) => set({ isLoading }),
   setFingerprint: (id) => set({ fingerprint: id }),
   setIsAdmin: (isAdmin) => set({ isAdmin }),
+  setPendingGallery: (pendingGallery) => set({ pendingGallery }),
 }));

@@ -167,12 +167,17 @@ export async function getCachedPhotosPaginated(args: {
       orderBy = [desc(photos.createdAt)];
   }
 
-  const results = await db.select()
-    .from(photos)
-    .where(whereClause)
-    .orderBy(...orderBy)
-    .limit(limit)
-    .offset(offset);
+  const [results, countRows] = await Promise.all([
+    db.select()
+      .from(photos)
+      .where(whereClause)
+      .orderBy(...orderBy)
+      .limit(limit)
+      .offset(offset),
+    db.select({ count: sql<number>`count(*)` })
+      .from(photos)
+      .where(whereClause),
+  ]);
 
   const page = await Promise.all(
     results.map(async (photo) => {
@@ -201,10 +206,12 @@ export async function getCachedPhotosPaginated(args: {
     })
   );
 
+  const totalCount = Number(countRows[0]?.count ?? 0);
   const hasMore = results.length === limit;
 
   return {
     page,
     hasMore,
+    totalCount,
   };
 }
