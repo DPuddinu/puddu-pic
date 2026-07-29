@@ -38,6 +38,7 @@ interface PhotoEditorCanvasProps {
   readonly onBeginRetouchStroke: (uvX: number, uvY: number) => void;
   readonly onRetouchStroke: (uvX: number, uvY: number) => void;
   readonly onEndRetouchStroke: () => void;
+  readonly onCancelRetouchStroke: () => void;
 }
 
 export function PhotoEditorCanvas({
@@ -71,6 +72,7 @@ export function PhotoEditorCanvas({
   onBeginRetouchStroke,
   onRetouchStroke,
   onEndRetouchStroke,
+  onCancelRetouchStroke,
 }: PhotoEditorCanvasProps) {
   return (
     <div
@@ -128,6 +130,7 @@ export function PhotoEditorCanvas({
           onBeginStroke={onBeginRetouchStroke}
           onStroke={onRetouchStroke}
           onEndStroke={onEndRetouchStroke}
+          onCancelStroke={onCancelRetouchStroke}
         />
         {aiMaskLoading && loadState === 'ready' && (
           <div className='pointer-events-none absolute inset-0 z-30 flex items-center justify-center'>

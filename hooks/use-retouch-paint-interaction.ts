@@ -41,6 +41,7 @@ export interface UseRetouchPaintInteractionArgs {
   readonly onBeginStroke: (uvX: number, uvY: number) => void;
   readonly onStroke: (uvX: number, uvY: number) => void;
   readonly onEndStroke: () => void;
+  readonly onCancelStroke: () => void;
 }
 
 export function useRetouchPaintInteraction({
@@ -53,8 +54,12 @@ export function useRetouchPaintInteraction({
   onBeginStroke,
   onStroke,
   onEndStroke,
+  onCancelStroke,
 }: UseRetouchPaintInteractionArgs) {
   const paintingRef = useRef(false);
+  const activePointersRef = useRef(new Set<number>());
+  const paintPointerIdRef = useRef<number | null>(null);
+  const multiTouchRef = useRef(false);
   const [layout, setLayout] = useState<CanvasLayout | null>(null);
 
   useEffect(() => {
@@ -77,8 +82,32 @@ export function useRetouchPaintInteraction({
   useEffect(() => {
     if (!enabled || !canvas) return;
 
+    function releasePointer(pointerId: number) {
+      try {
+        canvas!.releasePointerCapture(pointerId);
+      } catch {
+      }
+    }
+
+    function cancelActiveStroke() {
+      if (!paintingRef.current) return;
+      const paintId = paintPointerIdRef.current;
+      if (paintId !== null) releasePointer(paintId);
+      onCancelStroke();
+      paintingRef.current = false;
+      paintPointerIdRef.current = null;
+    }
+
     function onPointerDown(event: PointerEvent) {
       if (event.button !== 0) return;
+      activePointersRef.current.add(event.pointerId);
+
+      if (activePointersRef.current.size > 1 || multiTouchRef.current) {
+        cancelActiveStroke();
+        multiTouchRef.current = true;
+        return;
+      }
+
       const uv = clientToUv(canvas!, event.clientX, event.clientY);
       if (!uv) return;
       event.preventDefault();
@@ -90,10 +119,13 @@ export function useRetouchPaintInteraction({
       }
       if (!tool.sourceUv || tool.workingWidth <= 0) return;
       paintingRef.current = true;
+      paintPointerIdRef.current = event.pointerId;
       onBeginStroke(uv.x, uv.y);
     }
 
     function onPointerMove(event: PointerEvent) {
+      if (multiTouchRef.current) return;
+      if (paintPointerIdRef.current !== null && event.pointerId !== paintPointerIdRef.current) return;
       const uv = clientToUv(canvas!, event.clientX, event.clientY);
       onTipChange(uv);
       if (!paintingRef.current || !uv) return;
@@ -101,13 +133,25 @@ export function useRetouchPaintInteraction({
     }
 
     function onPointerUp(event: PointerEvent) {
-      if (!paintingRef.current) return;
-      paintingRef.current = false;
-      try {
-        canvas!.releasePointerCapture(event.pointerId);
-      } catch {
+      activePointersRef.current.delete(event.pointerId);
+      releasePointer(event.pointerId);
+
+      if (multiTouchRef.current) {
+        if (activePointersRef.current.size === 0) {
+          multiTouchRef.current = false;
+          paintPointerIdRef.current = null;
+        }
+        return;
       }
-      onEndStroke();
+
+      if (
+        paintingRef.current &&
+        (paintPointerIdRef.current === null || event.pointerId === paintPointerIdRef.current)
+      ) {
+        paintingRef.current = false;
+        paintPointerIdRef.current = null;
+        onEndStroke();
+      }
     }
 
     canvas.addEventListener('pointerdown', onPointerDown);
@@ -120,7 +164,19 @@ export function useRetouchPaintInteraction({
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerUp);
     };
-  }, [enabled, canvas, tool.sourceUv, tool.workingWidth, tool.pickSource, onTipChange, onSetSource, onBeginStroke, onStroke, onEndStroke]);
+  }, [
+    enabled,
+    canvas,
+    tool.sourceUv,
+    tool.workingWidth,
+    tool.pickSource,
+    onTipChange,
+    onSetSource,
+    onBeginStroke,
+    onStroke,
+    onEndStroke,
+    onCancelStroke,
+  ]);
 
   return { layout, tipUv };
 }

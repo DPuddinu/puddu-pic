@@ -1491,6 +1491,29 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     previewRendererRef.current?.clearLiveRetouchLayers();
   }
 
+  function cancelRetouchStroke() {
+    const start = retouchStrokeStartRef.current;
+    retouchStrokeStartRef.current = null;
+    retouchCloneOffsetRef.current = null;
+    retouchLastStampRef.current = null;
+    if (!start) {
+      previewRendererRef.current?.clearLiveRetouchLayers();
+      return;
+    }
+    if (start.settings.retouch) {
+      retouchBuffersRef.current = decodeRetouchBuffers(start.settings.retouch);
+    }
+    settingsRef.current = start.settings;
+    committedSettingsRef.current = start.settings;
+    draftSettingsRef.current = null;
+    setDraftSettings(null);
+    setHistory((current) => ({
+      ...current,
+      present: start,
+    }));
+    previewRendererRef.current?.clearLiveRetouchLayers();
+  }
+
   function addMask(): string {
     const dims = maskDimensionsForSource(sourceSizeRef.current.width, sourceSizeRef.current.height);
     const id = createId();
@@ -2688,6 +2711,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     beginRetouchStroke,
     continueRetouchStroke,
     endRetouchStroke,
+    cancelRetouchStroke,
     builtInPresets: BUILT_IN_PRESETS,
     customPresets,
     favoritePresetIds,

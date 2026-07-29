@@ -13,6 +13,7 @@ interface RetouchPaintOverlayProps {
   readonly onBeginStroke: (uvX: number, uvY: number) => void;
   readonly onStroke: (uvX: number, uvY: number) => void;
   readonly onEndStroke: () => void;
+  readonly onCancelStroke: () => void;
 }
 
 export function RetouchPaintOverlay({
@@ -25,6 +26,7 @@ export function RetouchPaintOverlay({
   onBeginStroke,
   onStroke,
   onEndStroke,
+  onCancelStroke,
 }: RetouchPaintOverlayProps) {
   const { layout } = useRetouchPaintInteraction({
     enabled,
@@ -36,6 +38,7 @@ export function RetouchPaintOverlay({
     onBeginStroke,
     onStroke,
     onEndStroke,
+    onCancelStroke,
   });
 
   if (!enabled || !layout) return null;

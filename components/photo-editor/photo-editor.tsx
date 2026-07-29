@@ -29,14 +29,15 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [discardDialogOpen, setDiscardDialogOpen] = useState(false);
   const [previewCanvas, setPreviewCanvas] = useState<HTMLCanvasElement | null>(null);
-  const zoomEnabled =
-    editor.loadState === 'ready' &&
-    !(editor.mode === 'effects' && editor.settings.retouch !== null);
+  const zoomEnabled = editor.loadState === 'ready';
+  const paintGestureActive =
+    editor.mode === 'masks' ||
+    (editor.mode === 'effects' && editor.retouchTool.workingWidth > 0);
   const { viewportRef, contentRef, touchLocked, resetZoom } = useModalSlideZoom({
     photoId: editor.editorSessionId,
     shouldRender: editor.loadState === 'ready',
     isActive: zoomEnabled,
-    gesturePolicy: editor.mode === 'masks' ? 'pinchOnly' : 'default',
+    gesturePolicy: paintGestureActive ? 'pinchOnly' : 'default',
     onZoomChange: ignoreZoomChange,
   });
 
@@ -186,6 +187,7 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
           onBeginRetouchStroke={editor.beginRetouchStroke}
           onRetouchStroke={editor.continueRetouchStroke}
           onEndRetouchStroke={editor.endRetouchStroke}
+          onCancelRetouchStroke={editor.cancelRetouchStroke}
         />
 
         {isMobile ? (
