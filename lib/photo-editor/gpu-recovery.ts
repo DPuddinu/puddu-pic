@@ -20,9 +20,11 @@ export function recoverPreviewRenderer(args: {
   readonly canvas: HTMLCanvasElement;
   readonly backup: PreviewSourceBackup;
   readonly existing: PhotoEditorRenderer | null;
+  /** Rebuild even when the context still reports as valid (soft GPU wipe). */
+  readonly force?: boolean;
 }): PhotoEditorRenderer | null {
-  const { canvas, backup, existing } = args;
-  if (existing && !existing.isContextLost()) return existing;
+  const { canvas, backup, existing, force = false } = args;
+  if (!force && existing && !existing.isContextLost()) return existing;
 
   existing?.destroy();
 
@@ -47,4 +49,21 @@ export function recoverPreviewRenderer(args: {
 
   applyPreviewSourceToRenderer(renderer, backup);
   return renderer;
+}
+
+/**
+ * After the app returns from background, always rebuild the renderer.
+ * Mobile PWAs often wipe GPU resources without flipping `isContextLost()`.
+ */
+export function restorePreviewAfterResume(args: {
+  readonly canvas: HTMLCanvasElement;
+  readonly backup: PreviewSourceBackup;
+  readonly existing: PhotoEditorRenderer | null;
+}): PhotoEditorRenderer | null {
+  return recoverPreviewRenderer({
+    canvas: args.canvas,
+    backup: args.backup,
+    existing: args.existing,
+    force: true,
+  });
 }

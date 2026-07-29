@@ -157,7 +157,7 @@ export function MaskActiveControls({
       <div className='space-y-2'>
         <p className='text-[10px] font-semibold uppercase tracking-wide text-muted-foreground'>Tools</p>
         <div className='space-y-1 rounded-lg bg-muted p-1'>
-          <div className='flex flex-wrap justify-center gap-0.5'>
+          <div className='flex gap-0.5'>
             {TOOLS.map((tool) => {
               const Icon = tool.icon;
               return (
@@ -173,7 +173,7 @@ export function MaskActiveControls({
               );
             })}
           </div>
-          <div className='flex flex-wrap justify-center gap-0.5 border-t border-border/60 pt-1'>
+          <div className='flex gap-0.5 border-t border-border/60 pt-1'>
             {AI_SELECTS.map((item) => {
               const Icon = item.icon;
               return (

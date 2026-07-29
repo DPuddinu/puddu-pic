@@ -1,3 +1,5 @@
+import { pixelsPerYieldChunk, yieldToMain } from '@/lib/photo-editor/yield-to-main';
+
 export interface FloatImage {
   readonly width: number;
   readonly height: number;
@@ -33,6 +35,26 @@ export function decodeFloatImageCache(buffer: ArrayBuffer): FloatImage | null {
   return { width, height, data: new Float32Array(data) };
 }
 
+export async function decodeFloatImageCacheAsync(buffer: ArrayBuffer): Promise<FloatImage | null> {
+  if (buffer.byteLength < 16) return null;
+  const view = new DataView(buffer);
+  if (view.getUint32(0, true) !== FLOAT_CACHE_MAGIC) return null;
+  const width = view.getUint32(4, true);
+  const height = view.getUint32(8, true);
+  const bits = view.getUint32(12, true);
+  if (bits !== 32 || width <= 0 || height <= 0) return null;
+  const expected = width * height * 4 * 4;
+  if (buffer.byteLength < 16 + expected) return null;
+  const source = new Float32Array(buffer, 16, width * height * 4);
+  const data = new Float32Array(source.length);
+  const chunk = pixelsPerYieldChunk() * 4;
+  for (let i = 0; i < source.length; i += chunk) {
+    data.set(source.subarray(i, Math.min(i + chunk, source.length)), i);
+    if (i + chunk < source.length) await yieldToMain();
+  }
+  return { width, height, data };
+}
+
 export function uint8RgbaToFloat(data: Uint8ClampedArray | Uint8Array, width: number, height: number): FloatImage {
   const out = new Float32Array(width * height * 4);
   for (let i = 0; i < data.length; i++) {
@@ -54,6 +76,30 @@ export function uint16RgbToFloat(data: Uint16Array, width: number, height: numbe
   return { width, height, data: out };
 }
 
+export async function uint16RgbToFloatAsync(
+  data: Uint16Array,
+  width: number,
+  height: number,
+  colors: number
+): Promise<FloatImage> {
+  const out = new Float32Array(width * height * 4);
+  const scale = 1 / 65535;
+  const chunk = pixelsPerYieldChunk();
+  const pixelCount = width * height;
+  for (let start = 0; start < pixelCount; start += chunk) {
+    const end = Math.min(start + chunk, pixelCount);
+    for (let i = start, p = start * 4; i < end; i++, p += 4) {
+      const src = i * colors;
+      out[p] = (data[src] ?? 0) * scale;
+      out[p + 1] = (data[src + Math.min(1, colors - 1)] ?? 0) * scale;
+      out[p + 2] = (data[src + Math.min(2, colors - 1)] ?? 0) * scale;
+      out[p + 3] = 1;
+    }
+    if (end < pixelCount) await yieldToMain();
+  }
+  return { width, height, data: out };
+}
+
 export function uint8RgbToFloat(data: Uint8Array, width: number, height: number, colors: number): FloatImage {
   const out = new Float32Array(width * height * 4);
   const scale = 1 / 255;
@@ -63,6 +109,30 @@ export function uint8RgbToFloat(data: Uint8Array, width: number, height: number,
     out[p + 1] = (data[src + Math.min(1, colors - 1)] ?? 0) * scale;
     out[p + 2] = (data[src + Math.min(2, colors - 1)] ?? 0) * scale;
     out[p + 3] = 1;
+  }
+  return { width, height, data: out };
+}
+
+export async function uint8RgbToFloatAsync(
+  data: Uint8Array,
+  width: number,
+  height: number,
+  colors: number
+): Promise<FloatImage> {
+  const out = new Float32Array(width * height * 4);
+  const scale = 1 / 255;
+  const chunk = pixelsPerYieldChunk();
+  const pixelCount = width * height;
+  for (let start = 0; start < pixelCount; start += chunk) {
+    const end = Math.min(start + chunk, pixelCount);
+    for (let i = start, p = start * 4; i < end; i++, p += 4) {
+      const src = i * colors;
+      out[p] = (data[src] ?? 0) * scale;
+      out[p + 1] = (data[src + Math.min(1, colors - 1)] ?? 0) * scale;
+      out[p + 2] = (data[src + Math.min(2, colors - 1)] ?? 0) * scale;
+      out[p + 3] = 1;
+    }
+    if (end < pixelCount) await yieldToMain();
   }
   return { width, height, data: out };
 }
@@ -142,16 +212,21 @@ export async function decodeRasterBlobToFloat(blob: Blob): Promise<FloatImage> {
   }
 }
 
-function normalizeSceneLinearExposure(image: FloatImage): FloatImage {
+async function normalizeSceneLinearExposure(image: FloatImage): Promise<FloatImage> {
   const data = image.data;
   const pixelCount = image.width * image.height;
   const sampleStep = Math.max(1, Math.floor(pixelCount / 250_000));
   const lumas: number[] = [];
+  const sampleChunk = pixelsPerYieldChunk() * sampleStep;
 
-  for (let i = 0; i < pixelCount; i += sampleStep) {
-    const p = i * 4;
-    const y = 0.2126 * (data[p] ?? 0) + 0.7152 * (data[p + 1] ?? 0) + 0.0722 * (data[p + 2] ?? 0);
-    if (y > 1e-5) lumas.push(y);
+  for (let start = 0; start < pixelCount; start += sampleChunk) {
+    const end = Math.min(start + sampleChunk, pixelCount);
+    for (let i = start; i < end; i += sampleStep) {
+      const p = i * 4;
+      const y = 0.2126 * (data[p] ?? 0) + 0.7152 * (data[p + 1] ?? 0) + 0.0722 * (data[p + 2] ?? 0);
+      if (y > 1e-5) lumas.push(y);
+    }
+    if (end < pixelCount) await yieldToMain();
   }
 
   if (lumas.length < 16) return image;
@@ -188,10 +263,15 @@ function normalizeSceneLinearExposure(image: FloatImage): FloatImage {
 
   if (Math.abs(scale - 1) < 0.02) return image;
 
-  for (let i = 0; i < data.length; i += 4) {
-    data[i] = (data[i] ?? 0) * scale;
-    data[i + 1] = (data[i + 1] ?? 0) * scale;
-    data[i + 2] = (data[i + 2] ?? 0) * scale;
+  const chunk = pixelsPerYieldChunk() * 4;
+  for (let start = 0; start < data.length; start += chunk) {
+    const end = Math.min(start + chunk, data.length);
+    for (let i = start; i < end; i += 4) {
+      data[i] = (data[i] ?? 0) * scale;
+      data[i + 1] = (data[i + 1] ?? 0) * scale;
+      data[i + 2] = (data[i + 2] ?? 0) * scale;
+    }
+    if (end < data.length) await yieldToMain();
   }
   return image;
 }
@@ -233,20 +313,16 @@ export async function decodeRawBytesToFloat(
     });
     const image = await raw.imageData();
     if (!image) throw new Error('Failed to demosaic RAW file');
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 0);
-    });
+    await yieldToMain();
     let floatImage: FloatImage;
     if (image.bits === 16 && image.data instanceof Uint16Array) {
-      floatImage = uint16RgbToFloat(image.data, image.width, image.height, image.colors);
+      floatImage = await uint16RgbToFloatAsync(image.data, image.width, image.height, image.colors);
     } else if (image.data instanceof Uint8Array) {
-      floatImage = uint8RgbToFloat(image.data, image.width, image.height, image.colors);
+      floatImage = await uint8RgbToFloatAsync(image.data, image.width, image.height, image.colors);
     } else {
       throw new Error('Unexpected RAW pixel format');
     }
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 0);
-    });
+    await yieldToMain();
     return normalizeSceneLinearExposure(floatImage);
   } finally {
     raw.dispose();

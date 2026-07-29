@@ -63,7 +63,7 @@ import { renderPreview, exportEditedBlob } from '@/lib/photo-editor/export';
 import { isWebGL2Supported } from '@/lib/photo-editor/gl/webgl-utils';
 import { defaultEditFilename, ensureExtension, mimeTypeForExtension } from '@/lib/photo-editor/filename';
 import {
-  decodeFloatImageCache,
+  decodeFloatImageCacheAsync,
   decodeRasterBitmap,
   decodeRawBytesToFloat,
   encodeFloatImageCache,
@@ -76,6 +76,7 @@ import {
 } from '@/lib/photo-editor/local-source-cache';
 import { isRawFilename } from '@/lib/photo-editor/raw-formats';
 import { floatImageToJpegBlob, maskDimensionsForSource, paintBrushStamp } from '@/lib/photo-editor/mask-brush';
+import { yieldToMain } from '@/lib/photo-editor/yield-to-main';
 import {
   nextComponentName,
   rasterizeComponent,
@@ -100,6 +101,7 @@ import { resolveActiveMaskId } from '@/lib/photo-editor/resolve-active-mask';
 import {
   applyPreviewSourceToRenderer,
   recoverPreviewRenderer,
+  restorePreviewAfterResume,
   type PreviewSourceBackup,
 } from '@/lib/photo-editor/gpu-recovery';
 import {
@@ -142,11 +144,19 @@ import {
 import { triggerDownload } from '@/lib/download';
 import { toast } from 'sonner';
 
-const PREVIEW_MIN_LONG_EDGE = 1500;
+const PREVIEW_MIN_LONG_EDGE_DESKTOP = 1500;
+const PREVIEW_MIN_LONG_EDGE_MOBILE = 720;
+const PREVIEW_RESIZE_DEBOUNCE_MS = 160;
 const EXPORT_MIME = 'image/jpeg';
 const EXPORT_QUALITY = 1;
 const DRAFT_SAVE_DEBOUNCE_MS = 400;
 const HISTORY_SAVE_DEBOUNCE_MS = 400;
+
+function isMobileLikeViewport(availW: number, availH: number): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.matchMedia('(pointer: coarse)').matches) return true;
+  return Math.min(availW, availH) < 520 || availW < 768;
+}
 
 const AI_MASK_LABELS: Record<AiMaskKind, string> = {
   subject: 'AI subject',
@@ -163,18 +173,22 @@ function previewMaxLongEdge(
   const parent = canvas.parentElement;
   const availW = parent?.clientWidth ?? canvas.clientWidth ?? 0;
   const availH = parent?.clientHeight ?? canvas.clientHeight ?? 0;
-  const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 3);
+  const mobileLike = isMobileLikeViewport(availW, availH);
+  const dprCap = mobileLike ? 1.25 : 3;
+  const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, dprCap);
+  const minLongEdge = mobileLike ? PREVIEW_MIN_LONG_EDGE_MOBILE : PREVIEW_MIN_LONG_EDGE_DESKTOP;
+  const zoomHeadroom = mobileLike ? 1.1 : 2;
   const sourceLongEdge = Math.max(sourceWidth, sourceHeight, 1);
   const cappedSafe = Math.max(2, Math.min(sourceLongEdge, maxSafe));
 
   if (availW < 2 || availH < 2) {
-    return Math.min(cappedSafe, PREVIEW_MIN_LONG_EDGE);
+    return Math.min(cappedSafe, minLongEdge);
   }
 
   const fitScale = Math.min(availW / Math.max(sourceWidth, 1), availH / Math.max(sourceHeight, 1));
   const displayLongEdge = Math.ceil(sourceLongEdge * fitScale * dpr);
-  const withZoomHeadroom = Math.ceil(displayLongEdge * 2);
-  return Math.max(2, Math.min(cappedSafe, Math.max(PREVIEW_MIN_LONG_EDGE, withZoomHeadroom)));
+  const withZoomHeadroom = Math.ceil(displayLongEdge * zoomHeadroom);
+  return Math.max(2, Math.min(cappedSafe, Math.max(minLongEdge, withZoomHeadroom)));
 }
 
 export type EditorMode = 'adjust' | 'effects' | 'presets' | 'masks' | 'history';
@@ -223,12 +237,6 @@ function sourceKey(source: PhotoEditorSource): string {
 function sourceFilename(source: PhotoEditorSource): string | undefined {
   if (source.kind === 'local') return source.file.name;
   return source.originalFilename;
-}
-
-function yieldToMain(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
 }
 
 export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
@@ -361,7 +369,15 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
   function setEditorMode(next: EditorMode) {
     setMode(next);
-    if (next === 'masks') setMaskOverlayVisible(true);
+    if (next === 'masks') {
+      setActiveMaskIdState(null);
+      setActiveComponentIdState(null);
+      setPendingNewComponent(false);
+      setPaintOriginUv(null);
+      setTipUv(null);
+      setMaskOverlayVisible(true);
+      syncMaskGuides(null, null);
+    }
   }
   const [brush, setBrushState] = useState<BrushToolState>({
     tool: 'brush',
@@ -493,6 +509,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   /** CPU-side copy so we can rebuild GPU state after a WebGL context loss (common on mobile PWAs). */
   const previewSourceRef = useRef<PreviewSourceBackup | null>(null);
   const gpuRecoveringRef = useRef(false);
+  const gpuResumeTimerRef = useRef(0);
   /** Full-resolution RAW decode; export waits on this when the preview is a half-size proxy. */
   const fullResUpgradeRef = useRef<Promise<FloatImage> | null>(null);
   const fullResAppliedRef = useRef(false);
@@ -507,20 +524,21 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     sourceSizeRef.current = applyPreviewSourceToRenderer(renderer, backup);
   }
 
-  function recoverPreviewGpu() {
+  function recoverPreviewGpu(force = false) {
     if (gpuRecoveringRef.current) return false;
     const canvas = previewCanvasRef.current;
     const backup = previewSourceRef.current;
     if (!canvas || !backup) return false;
 
     const existing = previewRendererRef.current;
-    if (existing && !existing.isContextLost()) return false;
+    if (!force && existing && !existing.isContextLost()) return false;
 
     gpuRecoveringRef.current = true;
     const renderer = recoverPreviewRenderer({
       canvas,
       backup,
       existing,
+      force,
     });
     gpuRecoveringRef.current = false;
     if (!renderer) return false;
@@ -529,6 +547,36 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       setPreviewLayoutTick((tick) => tick + 1);
     });
     return true;
+  }
+
+  function restorePreviewGpuAfterResume() {
+    if (gpuRecoveringRef.current) return false;
+    const canvas = previewCanvasRef.current;
+    const backup = previewSourceRef.current;
+    if (!canvas || !backup) return false;
+
+    gpuRecoveringRef.current = true;
+    const renderer = restorePreviewAfterResume({
+      canvas,
+      backup,
+      existing: previewRendererRef.current,
+    });
+    gpuRecoveringRef.current = false;
+    if (!renderer) return false;
+    previewRendererRef.current = renderer;
+    startTransition(() => {
+      setPreviewLayoutTick((tick) => tick + 1);
+    });
+    return true;
+  }
+
+  function schedulePreviewGpuResume() {
+    window.clearTimeout(gpuResumeTimerRef.current);
+    gpuResumeTimerRef.current = window.setTimeout(() => {
+      requestAnimationFrame(() => {
+        restorePreviewGpuAfterResume();
+      });
+    }, 80);
   }
 
   async function buildSegmentationBitmap(loaded: {
@@ -622,6 +670,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
            * export at native size.
            */
           readonly upgrade?: () => Promise<FloatImage>;
+          readonly afterReady?: () => Promise<void>;
         };
 
     async function loadLocal(file: File): Promise<LoadedSource> {
@@ -678,7 +727,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
             signal,
           });
           if (cacheResponse.ok) {
-            const floatImage = decodeFloatImageCache(await cacheResponse.arrayBuffer());
+            const floatImage = await decodeFloatImageCacheAsync(await cacheResponse.arrayBuffer());
             // Cached float images are full-resolution; no upgrade needed.
             if (floatImage) return { kind: 'raw', image: floatImage };
           }
@@ -688,17 +737,6 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
         await yieldToMain();
         const proxy = await decodeRawBytesToFloat(bytes, { halfSize: true });
         await yieldToMain();
-
-        // Preview JPEG can come from the fast proxy; float-cache waits for full-res.
-        if (!meta.hasFloatCache) {
-          const previewBlob = await floatImageToJpegBlob(proxy);
-          void fetch(`/api/admin/photos/${photoId}/meta`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'image/jpeg' },
-            body: previewBlob,
-            signal,
-          });
-        }
 
         return {
           kind: 'raw',
@@ -712,6 +750,16 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
               signal,
             });
             return full;
+          },
+          afterReady: async () => {
+            if (meta.hasFloatCache) return;
+            const previewBlob = await floatImageToJpegBlob(proxy);
+            void fetch(`/api/admin/photos/${photoId}/meta`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'image/jpeg' },
+              body: previewBlob,
+              signal,
+            });
           },
         };
       }
@@ -754,17 +802,6 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
               : { width: loaded.image.width, height: loaded.image.height };
 
           await yieldToMain();
-          const segmentationBitmap = await buildSegmentationBitmap(loaded);
-          if (cancelled) {
-            segmentationBitmap.close();
-            if (loaded.kind === 'raster') loaded.bitmap.close();
-            return;
-          }
-          segmentationBitmapRef.current?.close();
-          segmentationBitmapRef.current = segmentationBitmap;
-          maskSourceRgbaRef.current = null;
-
-          await yieldToMain();
           previewRendererRef.current?.destroy();
           previewRendererRef.current = null;
           releasePreviewSource();
@@ -778,7 +815,12 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
               previewSourceRef.current = { kind: 'raster', bitmap: retained };
               sourceSizeRef.current = { width: retained.width, height: retained.height };
             } else {
-              renderer.loadFloatImage(loaded.image.data, loaded.image.width, loaded.image.height);
+              await renderer.loadFloatImageAsync(
+                loaded.image.data,
+                loaded.image.width,
+                loaded.image.height,
+                yieldToMain
+              );
               previewSourceRef.current = {
                 kind: 'float',
                 data: loaded.image.data,
@@ -804,7 +846,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
             if (remoteEdit) {
               restoredHistory = remoteEdit.history;
               restoredSnapshots = [...remoteEdit.snapshots];
-              restoredMaskId = resolveActiveMaskId(null, remoteEdit.history);
+              restoredMaskId = null;
             } else {
               const draft = loadEditorDraft(loadKey);
               if (draft) {
@@ -834,6 +876,41 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
             setLoadState('ready');
           });
 
+          void (async () => {
+            await yieldToMain();
+            if (cancelled) return;
+            try {
+              const previewSource = previewSourceRef.current;
+              if (!previewSource) return;
+              const segmentationBitmap = await buildSegmentationBitmap(
+                previewSource.kind === 'raster'
+                  ? { kind: 'raster', bitmap: previewSource.bitmap }
+                  : {
+                      kind: 'raw',
+                      image: {
+                        data: previewSource.data,
+                        width: previewSource.width,
+                        height: previewSource.height,
+                      },
+                    }
+              );
+              if (cancelled) {
+                segmentationBitmap.close();
+                return;
+              }
+              segmentationBitmapRef.current?.close();
+              segmentationBitmapRef.current = segmentationBitmap;
+              maskSourceRgbaRef.current = null;
+            } catch {
+              // AI masks stay unavailable until a later rebuild.
+            }
+            if (loaded.kind === 'raw' && loaded.afterReady) {
+              await loaded.afterReady().catch(() => {
+                // Preview meta upload is best-effort.
+              });
+            }
+          })();
+
           // Kick off full-resolution demosaic in the background. Preview stays on
           // the half-size proxy until this lands; export awaits the same promise.
           if (loaded.kind === 'raw' && loaded.upgrade) {
@@ -841,7 +918,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
             fullResUpgradeRef.current = upgradePromise;
             fullResAppliedRef.current = false;
             void upgradePromise
-              .then((full) => {
+              .then(async (full) => {
                 if (cancelled) return;
                 previewSourceRef.current = {
                   kind: 'float',
@@ -856,7 +933,8 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
                   recoverPreviewGpu();
                   return;
                 }
-                renderer.loadFloatImage(full.data, full.width, full.height);
+                await renderer.loadFloatImageAsync(full.data, full.width, full.height, yieldToMain);
+                if (cancelled) return;
                 startTransition(() => {
                   setPreviewLayoutTick((tick) => tick + 1);
                 });
@@ -958,22 +1036,16 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     }
 
     function onContextRestored() {
-      recoverPreviewGpu();
+      schedulePreviewGpuResume();
     }
 
     function onVisibilityChange() {
       if (document.visibilityState !== 'visible') return;
-      const renderer = previewRendererRef.current;
-      if (!renderer || renderer.isContextLost()) {
-        recoverPreviewGpu();
-      }
+      schedulePreviewGpuResume();
     }
 
     function onPageShow() {
-      const renderer = previewRendererRef.current;
-      if (!renderer || renderer.isContextLost()) {
-        recoverPreviewGpu();
-      }
+      schedulePreviewGpuResume();
     }
 
     canvas.addEventListener('webglcontextlost', onContextLost);
@@ -982,6 +1054,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     window.addEventListener('pageshow', onPageShow);
 
     return () => {
+      window.clearTimeout(gpuResumeTimerRef.current);
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
       document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -996,11 +1069,26 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     const parent = canvas.parentElement;
     if (!parent || typeof ResizeObserver === 'undefined') return;
 
+    let lastW = parent.clientWidth;
+    let lastH = parent.clientHeight;
+    let debounceId = 0;
+
     const observer = new ResizeObserver(() => {
-      setPreviewLayoutTick((tick) => tick + 1);
+      const nextW = parent.clientWidth;
+      const nextH = parent.clientHeight;
+      if (Math.abs(nextW - lastW) < 2 && Math.abs(nextH - lastH) < 2) return;
+      window.clearTimeout(debounceId);
+      debounceId = window.setTimeout(() => {
+        lastW = nextW;
+        lastH = nextH;
+        setPreviewLayoutTick((tick) => tick + 1);
+      }, PREVIEW_RESIZE_DEBOUNCE_MS);
     });
     observer.observe(parent);
-    return () => observer.disconnect();
+    return () => {
+      window.clearTimeout(debounceId);
+      observer.disconnect();
+    };
   }, [loadState]);
 
   useEffect(() => {
@@ -1196,12 +1284,10 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     const nextMasks = settings.masks.filter((mask) => mask.id !== maskId);
     commit({ ...settings, masks: nextMasks }, 'Delete mask');
     if (activeMaskId === maskId) {
-      const nextId = nextMasks[0]?.id ?? null;
-      const nextMask = nextMasks[0];
-      setActiveMaskIdState(nextId);
-      setActiveComponentIdState(nextMask?.components[0]?.id ?? null);
+      setActiveMaskIdState(null);
+      setActiveComponentIdState(null);
       setPendingNewComponent(false);
-      syncMaskGuides(nextId, nextMask?.components[0]?.id ?? null);
+      syncMaskGuides(null, null);
     }
   }
 

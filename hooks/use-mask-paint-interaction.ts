@@ -101,20 +101,7 @@ export function useMaskPaintInteraction({
   const [layout, setLayout] = useState<CanvasLayout | null>(null);
   const [hoverKind, setHoverKind] = useState<HoverKind>('default');
 
-  useEffect(() => {
-    if (!enabled || !canvas) return;
-    const observer = new ResizeObserver(() => {
-      const next = readCanvasLayout(canvas);
-      if (next) setLayout(next);
-    });
-    observer.observe(canvas);
-    return () => observer.disconnect();
-  }, [enabled, canvas]);
-
-  function syncLayout() {
-    if (!canvas) return;
-    const next = readCanvasLayout(canvas);
-    if (!next) return;
+  function publishLayout(next: CanvasLayout) {
     setLayout((prev) => {
       if (
         prev &&
@@ -127,6 +114,36 @@ export function useMaskPaintInteraction({
       }
       return next;
     });
+  }
+
+  useEffect(() => {
+    if (!enabled || !canvas) return;
+    const parent = canvas.parentElement;
+    let rafId = 0;
+
+    function refreshLayout() {
+      const next = readCanvasLayout(canvas);
+      if (next) publishLayout(next);
+    }
+
+    refreshLayout();
+    const observer = new ResizeObserver(() => {
+      refreshLayout();
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(refreshLayout);
+    });
+    observer.observe(canvas);
+    if (parent) observer.observe(parent);
+    return () => {
+      cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
+  }, [enabled, canvas]);
+
+  function syncLayout() {
+    if (!canvas) return;
+    const next = readCanvasLayout(canvas);
+    if (next) publishLayout(next);
   }
 
   function hitTestLinear(

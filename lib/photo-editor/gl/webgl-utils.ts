@@ -285,6 +285,35 @@ export function createFloatSourceTexture(
   return texture;
 }
 
+export async function createFloatSourceTextureAsync(
+  gl: WebGL2RenderingContext,
+  data: Float32Array,
+  width: number,
+  height: number,
+  yieldFn: () => Promise<void>
+): Promise<WebGLTexture> {
+  gl.getExtension('EXT_color_buffer_float');
+  const texture = gl.createTexture();
+  if (!texture) throw new Error('Could not create float source texture');
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.FLOAT, null);
+
+  const rowsPerChunk = Math.max(1, Math.floor(262_144 / Math.max(1, width)));
+  for (let y = 0; y < height; y += rowsPerChunk) {
+    const rows = Math.min(rowsPerChunk, height - y);
+    const offset = y * width * 4;
+    const slice = data.subarray(offset, offset + rows * width * 4);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, width, rows, gl.RGBA, gl.FLOAT, slice);
+    if (y + rows < height) await yieldFn();
+  }
+  return texture;
+}
+
 export function createMaskTexture(
   gl: WebGL2RenderingContext,
   data: Uint8Array,

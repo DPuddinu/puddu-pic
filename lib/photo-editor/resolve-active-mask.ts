@@ -8,5 +8,5 @@ export function resolveActiveMaskId(
   if (preferredId && masks.some((mask) => mask.id === preferredId)) {
     return preferredId;
   }
-  return masks[0]?.id ?? null;
+  return null;
 }

@@ -1,29 +1,10 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { LazyMotion, domAnimation, m } from 'motion/react';
 import { ChevronDown } from 'lucide-react';
 
 const PANEL_EASE = [0.32, 0.72, 0, 1] as const;
-
-const panelContentVariants = {
-  expanded: {
-    height: 'auto' as const,
-    opacity: 1,
-    transition: {
-      height: { type: 'spring' as const, bounce: 0, duration: 0.4 },
-      opacity: { duration: 0.25, delay: 0.05, ease: PANEL_EASE },
-    },
-  },
-  collapsed: {
-    height: 0,
-    opacity: 0,
-    transition: {
-      height: { type: 'spring' as const, bounce: 0, duration: 0.35 },
-      opacity: { duration: 0.15, ease: PANEL_EASE },
-    },
-  },
-};
 
 interface CollapsibleEditorPanelProps {
   readonly children: ReactNode;
@@ -31,6 +12,22 @@ interface CollapsibleEditorPanelProps {
 
 export function CollapsibleEditorPanel({ children }: CollapsibleEditorPanelProps) {
   const [collapsed, setCollapsed] = useState(false);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [contentHeight, setContentHeight] = useState(0);
+
+  useLayoutEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+
+    const update = () => {
+      setContentHeight(el.getBoundingClientRect().height);
+    };
+    update();
+
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   return (
     <LazyMotion features={domAnimation}>
@@ -52,11 +49,21 @@ export function CollapsibleEditorPanel({ children }: CollapsibleEditorPanelProps
         </button>
         <m.div
           initial={false}
-          animate={collapsed ? 'collapsed' : 'expanded'}
-          variants={panelContentVariants}
+          animate={{
+            height: collapsed ? 0 : contentHeight,
+            opacity: collapsed ? 0 : 1,
+          }}
+          transition={{
+            height: { type: 'spring', bounce: 0, duration: 0.4 },
+            opacity: collapsed
+              ? { duration: 0.15, ease: PANEL_EASE }
+              : { duration: 0.25, delay: 0.05, ease: PANEL_EASE },
+          }}
           className='overflow-hidden'
         >
-          <div className='max-h-[42vh] overflow-y-auto p-4 pt-0'>{children}</div>
+          <div ref={contentRef} className='max-h-[42vh] overflow-y-auto p-4 pt-0'>
+            {children}
+          </div>
         </m.div>
       </aside>
     </LazyMotion>

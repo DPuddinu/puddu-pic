@@ -5,6 +5,7 @@ import { globalSettingsWithoutMasks, maskHasLocalEffect, mergeGlobalWithLocal } 
 import {
   bindRenderTarget,
   createFloatSourceTexture,
+  createFloatSourceTextureAsync,
   createMaskTexture,
   createProgram,
   createRenderTarget,
@@ -88,6 +89,28 @@ export class PhotoEditorRenderer {
     return this.gl.isContextLost();
   }
 
+  /**
+   * Mobile browsers often clear GPU resources after backgrounding without
+   * reporting `isContextLost()`. Drop cached textures/targets so the next
+   * source upload + render rebuilds from CPU data.
+   */
+  invalidateGpuCaches() {
+    if (this.gl.isContextLost()) return;
+    if (this.sourceTexture) {
+      this.gl.deleteTexture(this.sourceTexture);
+      this.sourceTexture = null;
+    }
+    if (this.curvesLutTexture) {
+      this.gl.deleteTexture(this.curvesLutTexture);
+      this.curvesLutTexture = null;
+    }
+    for (const texture of this.maskTextures.values()) this.gl.deleteTexture(texture);
+    this.maskTextures.clear();
+    for (const target of this.targets.values()) target.destroy();
+    this.targets.clear();
+    this.curvesLutTexture = this.createCurvesLutTexture();
+  }
+
   constructor(canvas: HTMLCanvasElement) {
     this.canvasElement = canvas;
     const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true });
@@ -142,6 +165,14 @@ export class PhotoEditorRenderer {
   loadFloatImage(data: Float32Array, width: number, height: number) {
     if (this.sourceTexture) this.gl.deleteTexture(this.sourceTexture);
     this.sourceTexture = createFloatSourceTexture(this.gl, data, width, height);
+    this.sourceWidth = width;
+    this.sourceHeight = height;
+    this.sourceIsLinear = true;
+  }
+
+  async loadFloatImageAsync(data: Float32Array, width: number, height: number, yieldFn: () => Promise<void>) {
+    if (this.sourceTexture) this.gl.deleteTexture(this.sourceTexture);
+    this.sourceTexture = await createFloatSourceTextureAsync(this.gl, data, width, height, yieldFn);
     this.sourceWidth = width;
     this.sourceHeight = height;
     this.sourceIsLinear = true;

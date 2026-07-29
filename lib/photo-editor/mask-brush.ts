@@ -1,5 +1,6 @@
 import type { FloatImage } from './float-image';
 import { linearRgbToDisplayBytes } from './tonemap';
+import { pixelsPerYieldChunk, yieldToMain } from './yield-to-main';
 
 export const MASK_MAX_LONG_EDGE = 1024;
 
@@ -82,12 +83,18 @@ export async function floatImageToJpegBlob(image: FloatImage, quality = 0.85): P
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Could not create preview canvas');
   const imageData = ctx.createImageData(image.width, image.height);
-  for (let i = 0, p = 0; i < image.width * image.height; i++, p += 4) {
-    const [r, g, b] = linearRgbToDisplayBytes(image.data[p] ?? 0, image.data[p + 1] ?? 0, image.data[p + 2] ?? 0);
-    imageData.data[p] = r;
-    imageData.data[p + 1] = g;
-    imageData.data[p + 2] = b;
-    imageData.data[p + 3] = 255;
+  const pixelCount = image.width * image.height;
+  const chunk = pixelsPerYieldChunk();
+  for (let start = 0; start < pixelCount; start += chunk) {
+    const end = Math.min(start + chunk, pixelCount);
+    for (let i = start, p = start * 4; i < end; i++, p += 4) {
+      const [r, g, b] = linearRgbToDisplayBytes(image.data[p] ?? 0, image.data[p + 1] ?? 0, image.data[p + 2] ?? 0);
+      imageData.data[p] = r;
+      imageData.data[p + 1] = g;
+      imageData.data[p + 2] = b;
+      imageData.data[p + 3] = 255;
+    }
+    if (end < pixelCount) await yieldToMain();
   }
   ctx.putImageData(imageData, 0, 0);
   return new Promise((resolve, reject) => {

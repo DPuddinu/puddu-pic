@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { clamp01 } from '@/lib/math';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { CURVE_CHANNELS, CURVE_CHANNEL_LABELS, isIdentityCurve, sampleCurvePath } from '@/lib/photo-editor/curves';
 import { clampCurvePoints, defaultCurvesSettings, type CurveChannel, type CurvePoint, type CurvesSettings } from '@/lib/photo-editor/types';
 
@@ -25,6 +26,15 @@ const CURVES_HEIGHT_KEY = 'puddu_pic_curves_height';
 const CURVES_HEIGHT_DEFAULT = 176;
 const CURVES_HEIGHT_MIN = 120;
 const CURVES_HEIGHT_MAX = 420;
+const CURVE_VALUE_MAX = 255;
+
+function toCurveDisplay(value: number): number {
+  return Math.round(clamp01(value) * CURVE_VALUE_MAX);
+}
+
+function fromCurveDisplay(value: number): number {
+  return clamp01(value / CURVE_VALUE_MAX);
+}
 
 function clampCurvesHeight(value: number): number {
   return Math.min(CURVES_HEIGHT_MAX, Math.max(CURVES_HEIGHT_MIN, value));
@@ -85,21 +95,69 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
   const [channel, setChannel] = useState<CurveChannel>('rgb');
   const [height, setHeight] = useState(readStoredCurvesHeight);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const [draftIn, setDraftIn] = useState('');
+  const [draftOut, setDraftOut] = useState('');
   const areaRef = useRef<HTMLDivElement | null>(null);
   const dragIndexRef = useRef<number | null>(null);
   const pointsRef = useRef(curves[channel]);
   const resizeStartRef = useRef<{ y: number; height: number } | null>(null);
+  const editingAxisRef = useRef<'in' | 'out' | null>(null);
 
   const points = curves[channel];
   if (selectedIndex !== null && selectedIndex >= points.length) {
     setSelectedIndex(null);
   }
+  const selectedPoint = selectedIndex !== null ? points[selectedIndex] : undefined;
   useEffect(() => {
     pointsRef.current = points;
   }, [points]);
+  useEffect(() => {
+    if (!selectedPoint || editingAxisRef.current === 'in') return;
+    setDraftIn(String(toCurveDisplay(selectedPoint.x)));
+  }, [selectedPoint, selectedPoint?.x]);
+  useEffect(() => {
+    if (!selectedPoint || editingAxisRef.current === 'out') return;
+    setDraftOut(String(toCurveDisplay(selectedPoint.y)));
+  }, [selectedPoint, selectedPoint?.y]);
   const pathPoints = sampleCurvePath(points, 48);
   const pathD = pathPoints.map((point, i) => `${i === 0 ? 'M' : 'L'} ${point.x} ${1 - point.y}`).join(' ');
   const stroke = CHANNEL_STROKE[channel];
+
+  function applySelectedAxis(axis: 'in' | 'out', raw: string, commit: boolean) {
+    if (selectedIndex === null) return false;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return false;
+    const clamped = Math.min(CURVE_VALUE_MAX, Math.max(0, Math.round(parsed)));
+    const current = pointsRef.current[selectedIndex];
+    if (!current) return false;
+    const nextPoint =
+      axis === 'in'
+        ? { x: fromCurveDisplay(clamped), y: current.y }
+        : { x: current.x, y: fromCurveDisplay(clamped) };
+    const nextPoints = movePoint(pointsRef.current, selectedIndex, nextPoint);
+    pointsRef.current = nextPoints;
+    const applied = nextPoints[selectedIndex];
+    if (applied) {
+      if (axis === 'in') setDraftIn(String(toCurveDisplay(applied.x)));
+      else setDraftOut(String(toCurveDisplay(applied.y)));
+    }
+    if (commit) onCommit(channel, nextPoints);
+    else onChange(channel, nextPoints);
+    return true;
+  }
+
+  function syncDraftFromPoint(axis: 'in' | 'out') {
+    if (selectedIndex === null) return;
+    const point = pointsRef.current[selectedIndex];
+    if (!point) return;
+    if (axis === 'in') setDraftIn(String(toCurveDisplay(point.x)));
+    else setDraftOut(String(toCurveDisplay(point.y)));
+  }
+
+  function handleValueKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.key !== 'Enter') return;
+    event.currentTarget.blur();
+  }
 
   function updateFromEvent(event: PointerEvent | ReactPointerEvent, commit: boolean) {
     const el = areaRef.current;
@@ -290,6 +348,61 @@ export function CurvesPanel({ curves, onChange, onCommit }: CurvesPanelProps) {
           <div className='h-0.5 w-8 rounded-full bg-border' />
         </div>
       </div>
+
+      {selectedPoint ? (
+        <div className='grid grid-cols-2 gap-2'>
+          <label className='flex items-center gap-2 text-[10px] text-muted-foreground'>
+            <span className='shrink-0'>In</span>
+            <Input
+              type='number'
+              inputMode='numeric'
+              min={0}
+              max={CURVE_VALUE_MAX}
+              step={1}
+              value={draftIn}
+              onFocus={() => {
+                editingAxisRef.current = 'in';
+              }}
+              onChange={(event) => {
+                setDraftIn(event.target.value);
+                applySelectedAxis('in', event.target.value, false);
+              }}
+              onBlur={(event) => {
+                editingAxisRef.current = null;
+                if (!applySelectedAxis('in', event.target.value, true)) syncDraftFromPoint('in');
+              }}
+              onKeyDown={handleValueKeyDown}
+              className='h-7 px-2 text-xs tabular-nums'
+              aria-label='Curve input'
+            />
+          </label>
+          <label className='flex items-center gap-2 text-[10px] text-muted-foreground'>
+            <span className='shrink-0'>Out</span>
+            <Input
+              type='number'
+              inputMode='numeric'
+              min={0}
+              max={CURVE_VALUE_MAX}
+              step={1}
+              value={draftOut}
+              onFocus={() => {
+                editingAxisRef.current = 'out';
+              }}
+              onChange={(event) => {
+                setDraftOut(event.target.value);
+                applySelectedAxis('out', event.target.value, false);
+              }}
+              onBlur={(event) => {
+                editingAxisRef.current = null;
+                if (!applySelectedAxis('out', event.target.value, true)) syncDraftFromPoint('out');
+              }}
+              onKeyDown={handleValueKeyDown}
+              className='h-7 px-2 text-xs tabular-nums'
+              aria-label='Curve output'
+            />
+          </label>
+        </div>
+      ) : null}
     </div>
   );
 }
