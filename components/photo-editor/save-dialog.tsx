@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { listGalleriesAction } from '@/actions/galleries';
+import { useOnlineStatus } from '@/hooks/use-online-status';
 
 interface GalleryOption {
   readonly id: string;
@@ -37,6 +38,8 @@ export function SaveDialog({
   onDownload,
   onSaveToGallery,
 }: SaveDialogProps) {
+  const online = useOnlineStatus();
+  const gallerySaveAvailable = canSaveToGallery && online;
   const [error, setError] = useState<string | null>(null);
   const [galleries, setGalleries] = useState<GalleryOption[]>([]);
   const [selectedGalleryId, setSelectedGalleryId] = useState(defaultGalleryId ?? '');
@@ -51,10 +54,10 @@ export function SaveDialog({
     }
   }
 
-  const galleriesLoading = open && canSaveToGallery && !galleriesReady;
+  const galleriesLoading = open && gallerySaveAvailable && !galleriesReady;
 
   useEffect(() => {
-    if (!open || !canSaveToGallery) return;
+    if (!open || !gallerySaveAvailable) return;
     let cancelled = false;
     listGalleriesAction()
       .then((items) => {
@@ -76,7 +79,7 @@ export function SaveDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, canSaveToGallery, defaultGalleryId]);
+  }, [open, gallerySaveAvailable, defaultGalleryId]);
 
   async function handleDownload() {
     if (isSaving) return;
@@ -112,7 +115,9 @@ export function SaveDialog({
 
   const title = isLocal ? 'Download edited photo' : 'Save as new photo';
   const description = isLocal
-    ? 'Download the edited JPEG to your device. Optionally save a copy to a gallery if you are signed in as admin.'
+    ? online
+      ? 'Download the edited JPEG to your device. Optionally save a copy to a gallery if you are signed in as admin.'
+      : 'You are offline. Download the edited JPEG to this device.'
     : 'The original photo is never modified. This creates a new photo in the gallery.';
 
   return (
@@ -133,7 +138,7 @@ export function SaveDialog({
           }}
           placeholder='filename.jpg'
         />
-        {canSaveToGallery && (isLocal || !defaultGalleryId) && (
+        {gallerySaveAvailable && (isLocal || !defaultGalleryId) && (
           <div className='space-y-1.5'>
             <label htmlFor='save-gallery' className='text-xs font-medium text-muted-foreground'>
               Gallery
@@ -162,7 +167,7 @@ export function SaveDialog({
           </Button>
           {isLocal ? (
             <>
-              {canSaveToGallery && (
+              {gallerySaveAvailable && (
                 <Button variant='secondary' onClick={() => void handleSaveToGallery()} disabled={isSaving || !selectedGalleryId}>
                   {isSaving && <Loader2 className='size-3.5 animate-spin' />}
                   Save to gallery
@@ -174,7 +179,7 @@ export function SaveDialog({
               </Button>
             </>
           ) : (
-            <Button onClick={() => void handleSaveToGallery()} disabled={isSaving || !selectedGalleryId}>
+            <Button onClick={() => void handleSaveToGallery()} disabled={isSaving || !selectedGalleryId || !online}>
               {isSaving && <Loader2 className='size-3.5 animate-spin' />}
               Save
             </Button>

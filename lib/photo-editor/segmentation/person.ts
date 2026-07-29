@@ -1,8 +1,7 @@
 import type { ImageSegmenter } from '@mediapipe/tasks-vision';
 import { floatMaskToUint8 } from './resample';
 
-const MEDIAPIPE_VERSION = '0.10.35';
-const WASM_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}/wasm`;
+const WASM_BASE = '/models/mediapipe/wasm';
 const MODEL_PATH = '/models/mediapipe/selfie_segmenter.tflite';
 
 let segmenterPromise: Promise<ImageSegmenter> | null = null;

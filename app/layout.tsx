@@ -1,7 +1,10 @@
-import type { Metadata } from 'next';
-
+import type { Metadata, Viewport } from 'next';
+import { Suspense } from 'react';
 import { Geist, Geist_Mono } from 'next/font/google';
+import { ViewTransitions } from 'next-view-transitions';
 import { Navbar } from '@/components/navbar';
+import { ThemeProvider } from '@/components/providers/theme-provider';
+import { Toaster } from '@/components/ui/sonner';
 import { AdminInitializer } from '@/lib/admin-initializer';
 import { isAdmin } from '@/lib/auth';
 import './globals.css';
@@ -16,16 +19,33 @@ const geistMono = Geist_Mono({
   subsets: ['latin']
 });
 
+const APP_NAME = 'PudduPics';
+const APP_DESCRIPTION = 'Share your best pictures with your clients';
+
 export const metadata: Metadata = {
-  title: 'PudduPics',
-  description: 'Share your best pictures with your clients'
+  applicationName: APP_NAME,
+  title: {
+    default: APP_NAME,
+    template: `%s · ${APP_NAME}`
+  },
+  description: APP_DESCRIPTION,
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'default',
+    title: APP_NAME
+  },
+  formatDetection: {
+    telephone: false
+  },
+  manifest: '/manifest.webmanifest'
 };
 
-import { ThemeProvider } from '@/components/providers/theme-provider';
-import { Toaster } from '@/components/ui/sonner';
-import { Suspense } from 'react';
-
-import { ViewTransitions } from 'next-view-transitions';
+export const viewport: Viewport = {
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#ffffff' },
+    { media: '(prefers-color-scheme: dark)', color: '#0a0a0a' }
+  ]
+};
 
 async function AdminBootstrap() {
   const admin = await isAdmin();

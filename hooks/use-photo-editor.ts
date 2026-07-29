@@ -1129,6 +1129,10 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       toast.error('Add or select a mask first');
       return;
     }
+    if (kind === 'sky' && typeof navigator !== 'undefined' && !navigator.onLine) {
+      toast.error('Sky AI mask needs a network connection');
+      return;
+    }
     const bitmap = segmentationBitmapRef.current;
     if (!bitmap) {
       toast.error('Photo is not ready for AI masks');

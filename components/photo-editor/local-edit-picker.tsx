@@ -118,6 +118,7 @@ export function LocalEditPicker({ onFile }: LocalEditPickerProps) {
           <div className='space-y-1'>
             <h1 className='text-lg font-semibold tracking-tight'>Edit a photo locally</h1>
             <p className='text-sm text-muted-foreground'>Drop an image or RAW file here</p>
+            <p className='text-xs text-muted-foreground'>Works offline after the first visit.</p>
           </div>
           <input
             ref={inputRef}
