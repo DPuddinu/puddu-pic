@@ -196,11 +196,50 @@ function normalizeSceneLinearExposure(image: FloatImage): FloatImage {
   return image;
 }
 
-export async function decodeRawBytesToFloat(bytes: ArrayBuffer): Promise<FloatImage> {
+/**
+ * libraw-wasm posts the input to its worker with a transfer list, which detaches
+ * the caller's buffer. Hand it a copy so callers can decode the same bytes twice.
+ */
+function transferableCopy(bytes: ArrayBuffer): Uint8Array<ArrayBuffer> {
+  return new Uint8Array(bytes.slice(0));
+}
+
+export interface RawDecodeOptions {
+  /**
+   * Decode at half the sensor resolution. Much faster and ~4× less memory;
+   * used for interactive preview while full-resolution demosaic runs in the background.
+   */
+  readonly halfSize?: boolean;
+}
+
+/**
+ * Reads only the JPEG preview Fujifilm/Canon/Nikon embed in their RAW files.
+ * Costs a few milliseconds versus seconds for a real demosaic, so it is worth
+ * showing while the full decode runs.
+ */
+export async function decodeRawThumbnailBlob(bytes: ArrayBuffer): Promise<Blob | null> {
   const LibRaw = (await import('libraw-wasm')).default;
   const raw = new LibRaw();
   try {
-    await raw.open(new Uint8Array(bytes), {
+    await raw.open(transferableCopy(bytes), { useCameraWb: true });
+    const thumbnail = await raw.thumbnailData();
+    if (!thumbnail || thumbnail.format !== 'jpeg' || thumbnail.data.length === 0) return null;
+    return new Blob([new Uint8Array(thumbnail.data)], { type: 'image/jpeg' });
+  } catch {
+    return null;
+  } finally {
+    raw.dispose();
+  }
+}
+
+export async function decodeRawBytesToFloat(
+  bytes: ArrayBuffer,
+  options: RawDecodeOptions = {}
+): Promise<FloatImage> {
+  const LibRaw = (await import('libraw-wasm')).default;
+  const raw = new LibRaw();
+  try {
+    await raw.open(transferableCopy(bytes), {
       outputBps: 16,
       outputColor: 1,
       useCameraWb: true,
@@ -210,6 +249,7 @@ export async function decodeRawBytesToFloat(bytes: ArrayBuffer): Promise<FloatIm
       highlight: 2,
       gamm: [1, 1],
       bright: 1,
+      halfSize: options.halfSize ?? false,
     });
     const image = await raw.imageData();
     if (!image) throw new Error('Failed to demosaic RAW file');

@@ -479,6 +479,9 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewRendererRef = useRef<PhotoEditorRenderer | null>(null);
   const sourceSizeRef = useRef({ width: 0, height: 0 });
+  /** Full-resolution RAW decode; export waits on this when the preview is a half-size proxy. */
+  const fullResUpgradeRef = useRef<Promise<FloatImage> | null>(null);
+  const fullResAppliedRef = useRef(false);
 
   async function buildSegmentationBitmap(loaded: {
     readonly kind: 'raster' | 'raw';
@@ -556,19 +559,38 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
     type LoadedSource =
       | { readonly kind: 'raster'; readonly bitmap: ImageBitmap }
-      | { readonly kind: 'raw'; readonly image: FloatImage };
+      | {
+          readonly kind: 'raw';
+          readonly image: FloatImage;
+          /**
+           * Present when `image` is a half-resolution proxy. Resolves the
+           * full-resolution decode, which is far slower but only needed to
+           * export at native size.
+           */
+          readonly upgrade?: () => Promise<FloatImage>;
+        };
 
     async function loadLocal(file: File): Promise<LoadedSource> {
       const key = `local:${file.name}:${file.size}:${file.lastModified}`;
+      const isRaw = isRawFilename(file.name);
       const cached = await loadLocalSourceCache(key);
-      if (cached) return cached;
+      if (cached) {
+        if (cached.kind === 'raw' && isRaw) {
+          return {
+            ...cached,
+            upgrade: async () => decodeRawBytesToFloat(await file.arrayBuffer()),
+          };
+        }
+        return cached;
+      }
 
-      if (isRawFilename(file.name)) {
-        const image = await decodeRawBytesToFloat(await file.arrayBuffer());
-        const entry = { kind: 'raw' as const, image };
+      if (isRaw) {
+        const bytes = await file.arrayBuffer();
+        const proxy = await decodeRawBytesToFloat(bytes, { halfSize: true });
+        const entry = { kind: 'raw' as const, image: proxy };
         putLocalSourceCache(key, entry);
         void savePersistedLocalSourceCache(key, entry);
-        return entry;
+        return { ...entry, upgrade: () => decodeRawBytesToFloat(bytes) };
       }
 
       const bitmap = await decodeRasterBitmap(file);
@@ -586,6 +608,12 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       const filenameHint = meta.filename ?? remoteFilename ?? '';
       const isRaw = meta.sourceKind === 'raw' || isRawFilename(filenameHint);
 
+      async function fetchRawBytes(): Promise<ArrayBuffer> {
+        const response = await fetch(`/api/admin/photos/${photoId}/source`, { cache: 'no-store', signal });
+        if (!response.ok) throw new Error('Failed to load photo source');
+        return response.arrayBuffer();
+      }
+
       if (isRaw) {
         if (meta.hasFloatCache) {
           const cacheResponse = await fetch(`/api/admin/photos/${photoId}/float-cache`, {
@@ -594,24 +622,17 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
           });
           if (cacheResponse.ok) {
             const floatImage = decodeFloatImageCache(await cacheResponse.arrayBuffer());
+            // Cached float images are full-resolution; no upgrade needed.
             if (floatImage) return { kind: 'raw', image: floatImage };
           }
         }
 
-        const response = await fetch(`/api/admin/photos/${photoId}/source`, { cache: 'no-store', signal });
-        if (!response.ok) throw new Error('Failed to load photo source');
-        const floatImage = await decodeRawBytesToFloat(await response.arrayBuffer());
+        const bytes = await fetchRawBytes();
+        const proxy = await decodeRawBytesToFloat(bytes, { halfSize: true });
 
-        const cacheBody = encodeFloatImageCache(floatImage);
-        void fetch(`/api/admin/photos/${photoId}/meta`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/octet-stream' },
-          body: cacheBody,
-          signal,
-        });
-
+        // Preview JPEG can come from the fast proxy; float-cache waits for full-res.
         if (!meta.hasFloatCache) {
-          const previewBlob = await floatImageToJpegBlob(floatImage);
+          const previewBlob = await floatImageToJpegBlob(proxy);
           void fetch(`/api/admin/photos/${photoId}/meta`, {
             method: 'PUT',
             headers: { 'Content-Type': 'image/jpeg' },
@@ -620,7 +641,20 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
           });
         }
 
-        return { kind: 'raw', image: floatImage };
+        return {
+          kind: 'raw',
+          image: proxy,
+          upgrade: async () => {
+            const full = await decodeRawBytesToFloat(bytes);
+            void fetch(`/api/admin/photos/${photoId}/meta`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/octet-stream' },
+              body: encodeFloatImageCache(full),
+              signal,
+            });
+            return full;
+          },
+        };
       }
 
       const response = await fetch(`/api/admin/photos/${photoId}/source`, { cache: 'no-store', signal });
@@ -724,6 +758,30 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
           setPendingNewComponent(false);
           setAiMaskError(null);
           setLoadState('ready');
+
+          // Kick off full-resolution demosaic in the background. Preview stays on
+          // the half-size proxy until this lands; export awaits the same promise.
+          if (loaded.kind === 'raw' && loaded.upgrade) {
+            const upgradePromise = loaded.upgrade();
+            fullResUpgradeRef.current = upgradePromise;
+            fullResAppliedRef.current = false;
+            void upgradePromise
+              .then((full) => {
+                if (cancelled) return;
+                const renderer = previewRendererRef.current;
+                if (!renderer) return;
+                renderer.loadFloatImage(full.data, full.width, full.height);
+                sourceSizeRef.current = { width: full.width, height: full.height };
+                fullResAppliedRef.current = true;
+                setPreviewLayoutTick((tick) => tick + 1);
+              })
+              .catch(() => {
+                // Keep the proxy; export will surface the error if it still needs full-res.
+              });
+          } else {
+            fullResUpgradeRef.current = null;
+            fullResAppliedRef.current = true;
+          }
         })
         .catch((error: unknown) => {
           if (cancelled || signal.aborted) return;
@@ -737,6 +795,8 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     return () => {
       cancelled = true;
       abortController.abort();
+      fullResUpgradeRef.current = null;
+      fullResAppliedRef.current = false;
       previewRendererRef.current?.destroy();
       previewRendererRef.current = null;
       segmentationBitmapRef.current?.close();
@@ -1985,9 +2045,25 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     setSaveFilename(defaultEditFilename(originalFilename, outputExtension));
   }
 
+  async function ensureFullResolutionSource() {
+    if (fullResAppliedRef.current) return;
+    const upgrade = fullResUpgradeRef.current;
+    if (!upgrade) return;
+    const full = await upgrade;
+    const renderer = previewRendererRef.current;
+    if (!renderer) throw new Error('Editor is not ready');
+    if (!fullResAppliedRef.current) {
+      renderer.loadFloatImage(full.data, full.width, full.height);
+      sourceSizeRef.current = { width: full.width, height: full.height };
+      fullResAppliedRef.current = true;
+      setPreviewLayoutTick((tick) => tick + 1);
+    }
+  }
+
   async function exportBlob() {
     const renderer = previewRendererRef.current;
     if (!renderer) throw new Error('Editor is not ready');
+    await ensureFullResolutionSource();
     return exportEditedBlob(
       renderer,
       sourceSizeRef.current.width,

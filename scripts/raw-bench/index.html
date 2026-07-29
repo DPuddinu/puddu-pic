@@ -1,0 +1,95 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8" /><title>raw bench</title></head>
+  <body>
+    <pre id="out">idle</pre>
+    <script type="module">
+      import LibRaw from '/libraw/index.js';
+
+      const log = [];
+      function push(entry) {
+        log.push(entry);
+        document.getElementById('out').textContent = JSON.stringify(log, null, 2);
+      }
+
+      let bytes = null;
+      async function loadBytes(path) {
+        if (bytes) return bytes;
+        const t0 = performance.now();
+        const res = await fetch(path);
+        bytes = await res.arrayBuffer();
+        push({ step: 'fetch', ms: Math.round(performance.now() - t0), bytes: bytes.byteLength });
+        return bytes;
+      }
+
+      async function variant(path, label, settings, { wantMeta = false, wantThumb = false, wantImage = true } = {}) {
+        const src = await loadBytes(path);
+        const raw = new LibRaw();
+        const result = { variant: label, settings };
+        try {
+          let t = performance.now();
+          await raw.open(new Uint8Array(src.slice(0)), settings);
+          result.openMs = Math.round(performance.now() - t);
+
+          if (wantMeta) {
+            t = performance.now();
+            const meta = await raw.metadata(true);
+            result.metadataMs = Math.round(performance.now() - t);
+            result.meta = {
+              width: meta.width, height: meta.height,
+              raw_width: meta.raw_width, raw_height: meta.raw_height,
+              flip: meta.flip, filters: meta.filters, colors: meta.colors,
+              cdesc: meta.cdesc,
+              camera: `${meta.camera_make} ${meta.camera_model}`,
+              thumb: `${meta.thumb_width}x${meta.thumb_height} ${meta.thumb_format}`,
+              raw_bps: meta.color_data?.raw_bps,
+            };
+          }
+
+          if (wantThumb) {
+            t = performance.now();
+            const thumb = await raw.thumbnailData();
+            result.thumbMs = Math.round(performance.now() - t);
+            result.thumb = { width: thumb.width, height: thumb.height, format: thumb.format, bytes: thumb.data.length };
+          }
+
+          if (wantImage) {
+            t = performance.now();
+            const image = await raw.imageData();
+            result.imageDataMs = Math.round(performance.now() - t);
+            result.image = { width: image.width, height: image.height, colors: image.colors, bits: image.bits };
+
+            t = performance.now();
+            const w = image.width, h = image.height, colors = image.colors;
+            const out = new Float32Array(w * h * 4);
+            const scale = 1 / 65535;
+            const data = image.data;
+            for (let i = 0, p = 0; i < w * h; i++, p += 4) {
+              const s = i * colors;
+              out[p] = (data[s] ?? 0) * scale;
+              out[p + 1] = (data[s + Math.min(1, colors - 1)] ?? 0) * scale;
+              out[p + 2] = (data[s + Math.min(2, colors - 1)] ?? 0) * scale;
+              out[p + 3] = 1;
+            }
+            result.toFloatMs = Math.round(performance.now() - t);
+            result.floatMB = Math.round(out.byteLength / 1048576);
+          }
+        } catch (error) {
+          result.error = String(error && error.message ? error.message : error);
+        } finally {
+          raw.dispose();
+        }
+        push(result);
+        return result;
+      }
+
+      window.bench = { variant, loadBytes };
+      window.benchEnv = {
+        crossOriginIsolated: self.crossOriginIsolated,
+        hasSAB: typeof SharedArrayBuffer !== 'undefined',
+        hardwareConcurrency: navigator.hardwareConcurrency,
+      };
+      document.getElementById('out').textContent = 'ready';
+    </script>
+  </body>
+</html>

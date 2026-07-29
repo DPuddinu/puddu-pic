@@ -2,7 +2,8 @@ import type { PhotoEditSettings } from './types';
 import { PhotoEditorRenderer, type MaskOverlayOptions } from './gl/renderer';
 import { computeCropPixelSize, computeRenderOutputSize } from './gl/output-size';
 
-const BLUR_OVERLAP_PX = 24;
+/** `BLUR_FRAGMENT_SOURCE` samples a fixed ±16 texel window per pass. */
+const BLUR_TAP_RADIUS_PX = 16;
 
 export function renderPreview(
   renderer: PhotoEditorRenderer,
@@ -17,15 +18,23 @@ export function renderPreview(
   return outputSize;
 }
 
-function needsBlurOverlap(settings: PhotoEditSettings): boolean {
-  if (
+/**
+ * Blur stages chain, so each one widens the neighbourhood a tile needs in order
+ * to match a seamless full-frame render.
+ */
+function blurOverlapPx(settings: PhotoEditSettings): number {
+  const activeMasks = settings.masks.filter((mask) => mask.amount > 0);
+  const usesTexture =
     settings.adjustments.texture !== 0 ||
+    activeMasks.some((mask) => mask.settings.adjustments.texture !== 0);
+  const usesClarity =
     settings.adjustments.clarity !== 0 ||
-    settings.effects.ortonAmount > 0
-  ) {
-    return true;
-  }
-  return settings.masks.some((mask) => mask.amount > 0 && mask.settings.ortonAmount > 0);
+    activeMasks.some((mask) => mask.settings.adjustments.clarity !== 0);
+  const usesOrton =
+    settings.effects.ortonAmount > 0 || activeMasks.some((mask) => mask.settings.ortonAmount > 0);
+
+  const stages = Number(usesTexture) + Number(usesClarity) + Number(usesOrton);
+  return stages * BLUR_TAP_RADIUS_PX;
 }
 
 function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string, quality: number): Promise<Blob> {
@@ -40,6 +49,10 @@ function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string, quality: numb
   });
 }
 
+/**
+ * Narrows the crop to one tile. `x`/`y` are GL-space (origin bottom-left), which
+ * is the space `crop` and the mask UVs live in.
+ */
 function tileSettingsForRegion(
   settings: PhotoEditSettings,
   fullWidth: number,
@@ -61,28 +74,30 @@ function tileSettingsForRegion(
   };
 }
 
-async function exportTiled(
+export async function exportEditedBlob(
   renderer: PhotoEditorRenderer,
+  sourceWidth: number,
+  sourceHeight: number,
   settings: PhotoEditSettings,
-  fullWidth: number,
-  fullHeight: number,
-  maxSafe: number,
   mimeType: string,
   quality: number
 ): Promise<Blob> {
-  const overlap = needsBlurOverlap(settings) ? BLUR_OVERLAP_PX : 0;
-  const tileInner = Math.max(256, maxSafe - overlap * 2);
-  if (tileInner + overlap * 2 > maxSafe) {
-    throw new Error(
-      `This device cannot export this photo at full resolution (GPU limit ${maxSafe}px). Try a tighter crop or a stronger GPU.`
-    );
-  }
+  const fullSize = computeCropPixelSize(sourceWidth, sourceHeight, settings);
+  const fullWidth = Math.max(2, Math.round(fullSize.width));
+  const fullHeight = Math.max(2, Math.round(fullSize.height));
 
   const composite = document.createElement('canvas');
   composite.width = fullWidth;
   composite.height = fullHeight;
   const ctx = composite.getContext('2d');
   if (!ctx) throw new Error('Could not create export canvas');
+  if (composite.width !== fullWidth || composite.height !== fullHeight) {
+    throw new Error(`This device cannot export an image of ${fullWidth}×${fullHeight}px. Try a tighter crop.`);
+  }
+
+  const overlap = blurOverlapPx(settings);
+  const maxTile = renderer.getMaxTileDimension();
+  const tileInner = Math.max(64, maxTile - overlap * 2);
 
   for (let y = 0; y < fullHeight; y += tileInner) {
     for (let x = 0; x < fullWidth; x += tileInner) {
@@ -97,27 +112,30 @@ async function exportTiled(
       const regionY = y - padTop;
       const regionWidth = innerWidth + padLeft + padRight;
       const regionHeight = innerHeight + padTop + padBottom;
+      // The loop walks top-down canvas rows; crop and mask UVs are bottom-up.
+      const regionYFromBottom = fullHeight - (regionY + regionHeight);
 
-      const tileSettings = tileSettingsForRegion(settings, fullWidth, fullHeight, regionX, regionY, regionWidth, regionHeight);
-      renderer.render(
+      const tileSettings = tileSettingsForRegion(
+        settings,
+        fullWidth,
+        fullHeight,
+        regionX,
+        regionYFromBottom,
+        regionWidth,
+        regionHeight
+      );
+      const pixels = renderer.renderToPixels(
         tileSettings,
         { width: regionWidth, height: regionHeight },
-        {
-          fullWidth,
-          fullHeight,
-          originX: regionX,
-          originY: regionY,
-        }
+        { fullWidth, fullHeight, originX: regionX, originY: regionYFromBottom }
       );
 
-      ctx.drawImage(
-        renderer.canvas,
+      ctx.putImageData(
+        new ImageData(pixels, regionWidth, regionHeight),
+        regionX,
+        regionY,
         padLeft,
         padTop,
-        innerWidth,
-        innerHeight,
-        x,
-        y,
         innerWidth,
         innerHeight
       );
@@ -125,32 +143,4 @@ async function exportTiled(
   }
 
   return canvasToBlob(composite, mimeType, quality);
-}
-
-export async function exportEditedBlob(
-  renderer: PhotoEditorRenderer,
-  sourceWidth: number,
-  sourceHeight: number,
-  settings: PhotoEditSettings,
-  mimeType: string,
-  quality: number
-): Promise<Blob> {
-  const maxSafe = renderer.getMaxSafeDimension();
-  const fullSize = computeCropPixelSize(sourceWidth, sourceHeight, settings);
-  const fullWidth = Math.max(2, Math.round(fullSize.width));
-  const fullHeight = Math.max(2, Math.round(fullSize.height));
-
-  if (Math.max(fullWidth, fullHeight) <= maxSafe) {
-    renderer.render(settings, { width: fullWidth, height: fullHeight });
-    return canvasToBlob(renderer.canvas, mimeType, quality);
-  }
-
-  try {
-    return await exportTiled(renderer, settings, fullWidth, fullHeight, maxSafe, mimeType, quality);
-  } catch (error) {
-    if (error instanceof Error) throw error;
-    throw new Error(
-      `This device cannot export this photo at full resolution (GPU limit ${maxSafe}px). Try a tighter crop or a stronger GPU.`
-    );
-  }
 }

@@ -207,16 +207,46 @@ function tryCreateRenderTarget(
   };
 }
 
-export function createRenderTarget(gl: WebGL2RenderingContext, width: number, height: number): RenderTarget {
-  const floatExt = gl.getExtension('EXT_color_buffer_float');
-  gl.getExtension('OES_texture_float_linear');
-  if (floatExt) {
-    const floatTarget = tryCreateRenderTarget(gl, width, height, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
-    if (floatTarget) return floatTarget;
+export function createRenderTarget(
+  gl: WebGL2RenderingContext,
+  width: number,
+  height: number,
+  { preferFloat = true }: { preferFloat?: boolean } = {}
+): RenderTarget {
+  if (preferFloat) {
+    const floatExt = gl.getExtension('EXT_color_buffer_float');
+    gl.getExtension('OES_texture_float_linear');
+    if (floatExt) {
+      const floatTarget = tryCreateRenderTarget(gl, width, height, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
+      if (floatTarget) return floatTarget;
+    }
   }
   const byteTarget = tryCreateRenderTarget(gl, width, height, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
   if (!byteTarget) throw new Error('Could not create a render target');
   return byteTarget;
+}
+
+/**
+ * Reads an RGBA8 render target into a top-down pixel buffer. WebGL stores
+ * framebuffer row 0 at the bottom, so rows are reversed to match ImageData.
+ */
+export function readTargetPixelsTopDown(
+  gl: WebGL2RenderingContext,
+  target: RenderTarget
+): Uint8ClampedArray<ArrayBuffer> {
+  const { width, height } = target;
+  const bottomUp = new Uint8Array(width * height * 4);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+  gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bottomUp);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+  const stride = width * 4;
+  const topDown = new Uint8ClampedArray(new ArrayBuffer(bottomUp.length));
+  for (let row = 0; row < height; row++) {
+    const from = (height - 1 - row) * stride;
+    topDown.set(bottomUp.subarray(from, from + stride), row * stride);
+  }
+  return topDown;
 }
 
 export function createSourceTexture(
@@ -241,7 +271,6 @@ export function createFloatSourceTexture(
   height: number
 ): WebGLTexture {
   gl.getExtension('EXT_color_buffer_float');
-  gl.getExtension('OES_texture_float_linear');
   const texture = gl.createTexture();
   if (!texture) throw new Error('Could not create float source texture');
   gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -249,7 +278,10 @@ export function createFloatSourceTexture(
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, width, height, 0, gl.RGBA, gl.FLOAT, data);
+  // RGBA16F halves GPU memory versus RGBA32F and is linear-filterable in core
+  // WebGL2. The render targets downstream are already half-float, so this loses
+  // no precision the pipeline was keeping anyway.
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.FLOAT, data);
   return texture;
 }
 

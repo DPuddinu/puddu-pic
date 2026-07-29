@@ -10,6 +10,7 @@ import {
   createRenderTarget,
   createSourceTexture,
   drawFullscreenQuad,
+  readTargetPixelsTopDown,
   updateMaskTexture,
   type Program,
   type RenderTarget,
@@ -31,6 +32,13 @@ const CURVES_LUT_SIZE = 256;
 const DEFAULT_MASK_OVERLAY_COLOR = [1.0, 0.2, 0.55] as const;
 const DEFAULT_MASK_OVERLAY_OPACITY = 0.55;
 
+/**
+ * A single render pass allocates up to seven full-size RGBA16F targets (two per
+ * stack, two blur scratch buffers, one mask composite). Capping the pixels per
+ * pass keeps peak GPU memory bounded so phones do not fail mid-export.
+ */
+const MAX_PIXELS_PER_PASS = 4_194_304;
+
 export interface RenderOutputSize {
   readonly width: number;
   readonly height: number;
@@ -39,6 +47,7 @@ export interface RenderOutputSize {
 export interface RenderTileRegion {
   readonly fullWidth: number;
   readonly fullHeight: number;
+  /** Tile offset within the full output, in GL space (origin bottom-left). */
   readonly originX: number;
   readonly originY: number;
 }
@@ -135,16 +144,40 @@ export class PhotoEditorRenderer {
   }
 
   getMaxSafeDimension(): number {
-    const maxTexture = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number;
-    const maxRenderbuffer = this.gl.getParameter(this.gl.MAX_RENDERBUFFER_SIZE) as number;
-    return Math.max(256, Math.min(maxTexture, maxRenderbuffer) - 8);
+    const gl = this.gl;
+    const maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    const maxRenderbuffer = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number;
+    const maxViewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array;
+    return Math.max(
+      256,
+      Math.min(maxTexture, maxRenderbuffer, maxViewport[0] ?? maxTexture, maxViewport[1] ?? maxTexture) - 8
+    );
   }
 
-  private target(name: string, width: number, height: number): RenderTarget {
+  /** Largest tile side length that respects both GPU limits and the memory budget. */
+  getMaxTileDimension(): number {
+    return Math.max(256, Math.min(this.getMaxSafeDimension(), Math.floor(Math.sqrt(MAX_PIXELS_PER_PASS))));
+  }
+
+  /**
+   * The size the browser actually granted the canvas drawing buffer. Chrome
+   * silently shrinks it when the requested size exceeds its pixel budget while
+   * leaving `canvas.width`/`canvas.height` untouched.
+   */
+  getDrawingBufferSize(): RenderOutputSize {
+    return { width: this.gl.drawingBufferWidth, height: this.gl.drawingBufferHeight };
+  }
+
+  private target(
+    name: string,
+    width: number,
+    height: number,
+    options?: { preferFloat?: boolean }
+  ): RenderTarget {
     const existing = this.targets.get(name);
     if (existing && existing.width === width && existing.height === height) return existing;
     existing?.destroy();
-    const created = createRenderTarget(this.gl, width, height);
+    const created = createRenderTarget(this.gl, width, height, options);
     this.targets.set(name, created);
     return created;
   }
@@ -311,12 +344,12 @@ export class PhotoEditorRenderer {
     return current;
   }
 
-  render(
+  private composite(
     settings: PhotoEditSettings,
     outputSize: RenderOutputSize,
     tile?: RenderTileRegion,
     overlay?: MaskOverlayOptions | null
-  ): void {
+  ): RenderTarget {
     if (!this.sourceTexture || !this.curvesLutTexture) throw new Error('No image loaded');
     const gl = this.gl;
     const { width: outputWidth, height: outputHeight } = outputSize;
@@ -325,10 +358,9 @@ export class PhotoEditorRenderer {
     const originX = tile?.originX ?? 0;
     const originY = tile?.originY ?? 0;
 
-    if (this.canvasElement.width !== outputWidth || this.canvasElement.height !== outputHeight) {
-      this.canvasElement.width = outputWidth;
-      this.canvasElement.height = outputHeight;
-    }
+    // Masks live in full-output UV space, so a tile has to sample its own slice.
+    const maskUvOrigin = [originX / fullWidth, originY / fullHeight] as const;
+    const maskUvSize = [outputWidth / fullWidth, outputHeight / fullHeight] as const;
 
     const globalOnly = globalSettingsWithoutMasks(settings);
     let current = this.renderStack(globalOnly, outputWidth, outputHeight, fullWidth, fullHeight, originX, originY, 'main');
@@ -347,6 +379,8 @@ export class PhotoEditorRenderer {
         uMask: { texture: maskTex, unit: 2 },
         uAmount: mask.amount,
         uInvert: mask.invert ? 1 : 0,
+        uMaskUvOrigin: maskUvOrigin,
+        uMaskUvSize: maskUvSize,
       });
       this.maskBlendProgram.use();
       drawFullscreenQuad(gl);
@@ -372,6 +406,8 @@ export class PhotoEditorRenderer {
           uOverlayOpacity: overlay.opacity ?? DEFAULT_MASK_OVERLAY_OPACITY,
           uAmount: overlayMask.amount,
           uInvert: overlayMask.invert ? 1 : 0,
+          uMaskUvOrigin: maskUvOrigin,
+          uMaskUvSize: maskUvSize,
         });
         this.maskOverlayProgram.use();
         drawFullscreenQuad(gl);
@@ -379,11 +415,54 @@ export class PhotoEditorRenderer {
       }
     }
 
+    return current;
+  }
+
+  /** Renders to the canvas for on-screen preview. */
+  render(
+    settings: PhotoEditSettings,
+    outputSize: RenderOutputSize,
+    tile?: RenderTileRegion,
+    overlay?: MaskOverlayOptions | null
+  ): void {
+    const gl = this.gl;
+    const { width: outputWidth, height: outputHeight } = outputSize;
+
+    if (this.canvasElement.width !== outputWidth || this.canvasElement.height !== outputHeight) {
+      this.canvasElement.width = outputWidth;
+      this.canvasElement.height = outputHeight;
+    }
+
+    const composited = this.composite(settings, outputSize, tile, overlay);
+
     bindRenderTarget(gl, null);
-    gl.viewport(0, 0, outputWidth, outputHeight);
-    this.copyProgram.setUniforms({ uSource: { texture: current.texture, unit: 0 } });
+    // Never exceed the buffer the browser granted, or the excess is clipped away.
+    gl.viewport(0, 0, Math.min(outputWidth, gl.drawingBufferWidth), Math.min(outputHeight, gl.drawingBufferHeight));
+    this.copyProgram.setUniforms({ uSource: { texture: composited.texture, unit: 0 } });
     this.copyProgram.use();
     drawFullscreenQuad(gl);
+  }
+
+  /**
+   * Renders offscreen and reads the result back as top-down RGBA bytes. Used for
+   * export so output size is bounded by texture limits rather than by whatever
+   * drawing buffer the browser is willing to hand the visible canvas.
+   */
+  renderToPixels(
+    settings: PhotoEditSettings,
+    outputSize: RenderOutputSize,
+    tile?: RenderTileRegion
+  ): Uint8ClampedArray<ArrayBuffer> {
+    const composited = this.composite(settings, outputSize, tile, null);
+    const { width, height } = outputSize;
+
+    const readback = this.target('readback', width, height, { preferFloat: false });
+    bindRenderTarget(this.gl, readback);
+    this.copyProgram.setUniforms({ uSource: { texture: composited.texture, unit: 0 } });
+    this.copyProgram.use();
+    drawFullscreenQuad(this.gl);
+
+    return readTargetPixelsTopDown(this.gl, readback);
   }
 
   destroy() {
