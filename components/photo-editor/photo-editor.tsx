@@ -29,11 +29,14 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [discardDialogOpen, setDiscardDialogOpen] = useState(false);
   const [previewCanvas, setPreviewCanvas] = useState<HTMLCanvasElement | null>(null);
-  const zoomEnabled = editor.loadState === 'ready' && editor.mode !== 'masks';
+  const zoomEnabled =
+    editor.loadState === 'ready' &&
+    !(editor.mode === 'effects' && editor.settings.retouch !== null);
   const { viewportRef, contentRef, touchLocked, resetZoom } = useModalSlideZoom({
     photoId: editor.editorSessionId,
     shouldRender: editor.loadState === 'ready',
     isActive: zoomEnabled,
+    gesturePolicy: editor.mode === 'masks' ? 'pinchOnly' : 'default',
     onZoomChange: ignoreZoomChange,
   });
 
@@ -107,6 +110,11 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
       setMaskHsl={editor.setMaskHsl}
       setMaskCurvePoints={editor.setMaskCurvePoints}
       setMaskOrtonAmount={editor.setMaskOrtonAmount}
+      retouchTool={editor.retouchTool}
+      setRetouchTool={editor.setRetouchTool}
+      retouchPreparing={editor.retouchPreparing}
+      prepareRetouch={editor.prepareRetouch}
+      clearRetouch={editor.clearRetouch}
       builtInPresets={editor.builtInPresets}
       customPresets={editor.customPresets}
       favoritePresetIds={editor.favoritePresetIds}
@@ -156,6 +164,7 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
           zoomEnabled={zoomEnabled}
           aiMaskLoading={editor.aiMaskLoading}
           brush={editor.brush}
+          retouchTool={editor.retouchTool}
           paintOriginUv={editor.paintOriginUv}
           tipUv={editor.tipUv}
           viewportRef={viewportRef}
@@ -172,6 +181,11 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
           onBeginFeatherAdjust={editor.beginMaskFeatherAdjust}
           onFeatherChange={(feather) => editor.setBrush({ feather })}
           onEndStroke={editor.endMaskStroke}
+          onCancelStroke={editor.cancelMaskStroke}
+          onSetRetouchSource={editor.setRetouchSource}
+          onBeginRetouchStroke={editor.beginRetouchStroke}
+          onRetouchStroke={editor.continueRetouchStroke}
+          onEndRetouchStroke={editor.endRetouchStroke}
         />
 
         {isMobile ? (

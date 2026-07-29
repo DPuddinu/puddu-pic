@@ -1,4 +1,4 @@
-import type { PhotoEditSettings } from '../types';
+import type { FrequencySeparationRetouch, PhotoEditSettings } from '../types';
 import { bakeCurvesLut } from '../curves';
 import { base64ToUint8 } from '../types';
 import { globalSettingsWithoutMasks, maskHasLocalEffect, mergeGlobalWithLocal } from '../mask-merge';
@@ -9,16 +9,19 @@ import {
   createMaskTexture,
   createProgram,
   createRenderTarget,
+  createRgbaTexture,
   createSourceTexture,
   drawFullscreenQuad,
   readTargetPixelsTopDown,
   updateMaskTexture,
+  updateRgbaTexture,
   type Program,
   type RenderTarget,
 } from './webgl-utils';
 import {
   BLUR_FRAGMENT_SOURCE,
   COPY_FRAGMENT_SOURCE,
+  FS_RECOMBINE_FRAGMENT_SOURCE,
   GEOMETRY_ADJUST_FRAGMENT_SOURCE,
   GRAIN_FRAGMENT_SOURCE,
   MASK_BLEND_FRAGMENT_SOURCE,
@@ -74,10 +77,22 @@ export class PhotoEditorRenderer {
   private readonly blurProgram: Program;
   private readonly unsharpProgram: Program;
   private readonly ortonProgram: Program;
+  private readonly fsRecombineProgram: Program;
   private readonly grainProgram: Program;
   private readonly copyProgram: Program;
   private readonly maskBlendProgram: Program;
   private readonly maskOverlayProgram: Program;
+
+  private retouchLowTexture: WebGLTexture | null = null;
+  private retouchHighTexture: WebGLTexture | null = null;
+  private retouchWidth = 0;
+  private retouchHeight = 0;
+  private liveRetouch: {
+    lowFreq: Uint8ClampedArray;
+    highFreq: Uint8ClampedArray;
+    width: number;
+    height: number;
+  } | null = null;
 
   private targets = new Map<string, RenderTarget>();
 
@@ -106,6 +121,16 @@ export class PhotoEditorRenderer {
     }
     for (const texture of this.maskTextures.values()) this.gl.deleteTexture(texture);
     this.maskTextures.clear();
+    if (this.retouchLowTexture) {
+      this.gl.deleteTexture(this.retouchLowTexture);
+      this.retouchLowTexture = null;
+    }
+    if (this.retouchHighTexture) {
+      this.gl.deleteTexture(this.retouchHighTexture);
+      this.retouchHighTexture = null;
+    }
+    this.retouchWidth = 0;
+    this.retouchHeight = 0;
     for (const target of this.targets.values()) target.destroy();
     this.targets.clear();
     this.curvesLutTexture = this.createCurvesLutTexture();
@@ -126,6 +151,7 @@ export class PhotoEditorRenderer {
     this.blurProgram = createProgram(gl, BLUR_FRAGMENT_SOURCE);
     this.unsharpProgram = createProgram(gl, UNSHARP_FRAGMENT_SOURCE);
     this.ortonProgram = createProgram(gl, ORTON_FRAGMENT_SOURCE);
+    this.fsRecombineProgram = createProgram(gl, FS_RECOMBINE_FRAGMENT_SOURCE);
     this.grainProgram = createProgram(gl, GRAIN_FRAGMENT_SOURCE);
     this.copyProgram = createProgram(gl, COPY_FRAGMENT_SOURCE);
     this.maskBlendProgram = createProgram(gl, MASK_BLEND_FRAGMENT_SOURCE);
@@ -232,6 +258,71 @@ export class PhotoEditorRenderer {
     else this.liveMaskAlphas.clear();
   }
 
+  setLiveRetouchLayers(
+    lowFreq: Uint8ClampedArray,
+    highFreq: Uint8ClampedArray,
+    width: number,
+    height: number
+  ) {
+    this.liveRetouch = { lowFreq, highFreq, width, height };
+    this.uploadRetouchTextures(lowFreq, highFreq, width, height);
+  }
+
+  clearLiveRetouchLayers() {
+    this.liveRetouch = null;
+  }
+
+  private uploadRetouchTextures(
+    lowFreq: Uint8ClampedArray,
+    highFreq: Uint8ClampedArray,
+    width: number,
+    height: number
+  ) {
+    const gl = this.gl;
+    if (this.retouchLowTexture && this.retouchWidth === width && this.retouchHeight === height) {
+      updateRgbaTexture(gl, this.retouchLowTexture, lowFreq, width, height);
+      updateRgbaTexture(gl, this.retouchHighTexture!, highFreq, width, height);
+      return;
+    }
+    if (this.retouchLowTexture) gl.deleteTexture(this.retouchLowTexture);
+    if (this.retouchHighTexture) gl.deleteTexture(this.retouchHighTexture);
+    this.retouchLowTexture = createRgbaTexture(gl, lowFreq, width, height);
+    this.retouchHighTexture = createRgbaTexture(gl, highFreq, width, height);
+    this.retouchWidth = width;
+    this.retouchHeight = height;
+  }
+
+  private ensureRetouchTextures(retouch: FrequencySeparationRetouch): void {
+    if (this.liveRetouch) {
+      this.uploadRetouchTextures(
+        this.liveRetouch.lowFreq,
+        this.liveRetouch.highFreq,
+        this.liveRetouch.width,
+        this.liveRetouch.height
+      );
+      return;
+    }
+    const lowFreq = new Uint8ClampedArray(base64ToUint8(retouch.lowFreqBase64));
+    const highFreq = new Uint8ClampedArray(base64ToUint8(retouch.highFreqBase64));
+    this.uploadRetouchTextures(lowFreq, highFreq, retouch.width, retouch.height);
+  }
+
+  private recombineRetouchSource(outputWidth: number, outputHeight: number): RenderTarget {
+    if (!this.retouchLowTexture || !this.retouchHighTexture) {
+      throw new Error('Retouch layers are not loaded');
+    }
+    const gl = this.gl;
+    const target = this.target('fsRecombine', outputWidth, outputHeight);
+    bindRenderTarget(gl, target);
+    this.fsRecombineProgram.setUniforms({
+      uLowFreq: { texture: this.retouchLowTexture, unit: 0 },
+      uHighFreq: { texture: this.retouchHighTexture, unit: 1 },
+    });
+    this.fsRecombineProgram.use();
+    drawFullscreenQuad(gl);
+    return target;
+  }
+
   private ensureMaskTexture(maskId: string, alphaBase64: string, width: number, height: number): WebGLTexture {
     const live = this.liveMaskAlphas.get(maskId);
     const data = live ? live.data : base64ToUint8(alphaBase64);
@@ -290,16 +381,30 @@ export class PhotoEditorRenderer {
     const longEdge = Math.max(fullWidth, fullHeight);
     const scale = longEdge / REFERENCE_LONG_EDGE;
 
+    let sourceTexture = this.sourceTexture;
+    let sourceIsLinear = this.sourceIsLinear;
+    let sourceWidth = this.sourceWidth;
+    let sourceHeight = this.sourceHeight;
+
+    if (settings.retouch) {
+      this.ensureRetouchTextures(settings.retouch);
+      const recombined = this.recombineRetouchSource(settings.retouch.width, settings.retouch.height);
+      sourceTexture = recombined.texture;
+      sourceIsLinear = false;
+      sourceWidth = settings.retouch.width;
+      sourceHeight = settings.retouch.height;
+    }
+
     let current = this.target(`${targetPrefix}A`, outputWidth, outputHeight);
     bindRenderTarget(gl, current);
     this.geometryProgram.setUniforms({
-      uSource: { texture: this.sourceTexture, unit: 0 },
+      uSource: { texture: sourceTexture, unit: 0 },
       uCurvesLut: { texture: this.curvesLutTexture, unit: 1 },
       ...buildGeometryUniforms(
         settings,
-        this.sourceWidth,
-        this.sourceHeight,
-        this.sourceIsLinear,
+        sourceWidth,
+        sourceHeight,
+        sourceIsLinear,
         outputWidth,
         outputHeight,
         fullWidth,
@@ -514,6 +619,11 @@ export class PhotoEditorRenderer {
     for (const texture of this.maskTextures.values()) this.gl.deleteTexture(texture);
     this.maskTextures.clear();
     this.liveMaskAlphas.clear();
+    if (this.retouchLowTexture) this.gl.deleteTexture(this.retouchLowTexture);
+    if (this.retouchHighTexture) this.gl.deleteTexture(this.retouchHighTexture);
+    this.retouchLowTexture = null;
+    this.retouchHighTexture = null;
+    this.liveRetouch = null;
     for (const target of this.targets.values()) target.destroy();
     this.targets.clear();
   }

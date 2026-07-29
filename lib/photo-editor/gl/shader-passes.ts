@@ -59,6 +59,23 @@ void main() {
 }
 `;
 
+export const FS_RECOMBINE_FRAGMENT_SOURCE = `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+out vec4 outColor;
+
+uniform sampler2D uLowFreq;
+uniform sampler2D uHighFreq;
+
+void main() {
+  vec3 lowFreq = texture(uLowFreq, vUv).rgb;
+  vec3 highFreq = texture(uHighFreq, vUv).rgb;
+  vec3 recombined = clamp(lowFreq + 2.0 * (highFreq - 0.5), 0.0, 1.0);
+  outColor = vec4(recombined, 1.0);
+}
+`;
+
 export const GRAIN_FRAGMENT_SOURCE = `#version 300 es
 precision highp float;
 

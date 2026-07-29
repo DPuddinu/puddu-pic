@@ -123,6 +123,13 @@ import {
   patchMaskLocal,
   patchMaskOrtonAmount,
 } from '@/lib/photo-editor/settings-updaters';
+import {
+  decodeRetouchBuffers,
+  encodeRetouchBuffers,
+  paintCloneStamp,
+  type RetouchBuffers,
+} from '@/lib/photo-editor/retouch-fs';
+import { prepareRetouchBuffers } from '@/lib/photo-editor/retouch-prepare';
 import { getR2UploadUrlAction } from '@/actions/r2';
 import { sendPhotoAction } from '@/actions/photos';
 import {
@@ -210,6 +217,18 @@ export interface BrushToolState {
   readonly flow: number;
   readonly erase: boolean;
   readonly combineMode: MaskCombineMode | null;
+}
+
+export interface RetouchToolState {
+  readonly medianRadius: number;
+  readonly layer: 'color' | 'texture' | 'both';
+  readonly size: number;
+  readonly feather: number;
+  readonly opacity: number;
+  readonly sourceUv: { x: number; y: number } | null;
+  readonly pickSource: boolean;
+  readonly workingWidth: number;
+  readonly workingHeight: number;
 }
 
 function createComponentId(): string {
@@ -378,6 +397,10 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       setMaskOverlayVisible(true);
       syncMaskGuides(null, null);
     }
+    if (next === 'effects') {
+      setTipUv(null);
+      setMaskOverlayVisible(false);
+    }
   }
   const [brush, setBrushState] = useState<BrushToolState>({
     tool: 'brush',
@@ -391,6 +414,31 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   useEffect(() => {
     brushRef.current = brush;
   }, [brush]);
+
+  const [retouchTool, setRetouchToolState] = useState<RetouchToolState>({
+    medianRadius: 5,
+    layer: 'color',
+    size: 40,
+    feather: 60,
+    opacity: 100,
+    sourceUv: null,
+    pickSource: false,
+    workingWidth: 0,
+    workingHeight: 0,
+  });
+  const retouchToolRef = useRef(retouchTool);
+  useEffect(() => {
+    retouchToolRef.current = retouchTool;
+  }, [retouchTool]);
+  const retouchBuffersRef = useRef<RetouchBuffers | null>(null);
+  const retouchStrokeStartRef = useRef<HistoryEntry | null>(null);
+  const retouchCloneOffsetRef = useRef<{ x: number; y: number } | null>(null);
+  const retouchLastStampRef = useRef<{ x: number; y: number } | null>(null);
+  const [retouchPreparing, setRetouchPreparing] = useState(false);
+
+  function setRetouchTool(patch: Partial<RetouchToolState>) {
+    setRetouchToolState((current) => ({ ...current, ...patch }));
+  }
 
   function updateMaskInHistory(maskId: string, updater: (mask: EditMask) => EditMask) {
     setHistory((current) => {
@@ -633,6 +681,27 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   useEffect(() => {
     draftSettingsRef.current = draftSettings;
   }, [draftSettings]);
+  useEffect(() => {
+    const retouch = settings.retouch;
+    if (!retouch) {
+      setRetouchToolState((current) =>
+        current.workingWidth === 0 && current.workingHeight === 0
+          ? current
+          : { ...current, workingWidth: 0, workingHeight: 0, sourceUv: null }
+      );
+      return;
+    }
+    setRetouchToolState((current) =>
+      current.workingWidth === retouch.width && current.workingHeight === retouch.height
+        ? current
+        : {
+            ...current,
+            workingWidth: retouch.width,
+            workingHeight: retouch.height,
+            medianRadius: retouch.medianRadius,
+          }
+    );
+  }, [settings.retouch]);
   const activeMask = settings.masks.find((mask) => mask.id === activeMaskId) ?? null;
   const activeComponent = activeMask?.components.find((component) => component.id === activeComponentId) ?? null;
 
@@ -1265,6 +1334,161 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
   function setMaskOrtonAmount(value: number, options?: { commit?: boolean }) {
     updateMaskLocal((local) => patchMaskOrtonAmount(local, value), 'Mask Orton', options);
+  }
+
+  async function prepareRetouch() {
+    const backup = previewSourceRef.current;
+    if (!backup || retouchPreparing) return;
+    setRetouchPreparing(true);
+    try {
+      const source =
+        backup.kind === 'raster'
+          ? { kind: 'raster' as const, bitmap: backup.bitmap }
+          : {
+              kind: 'float' as const,
+              data: backup.data,
+              width: backup.width,
+              height: backup.height,
+            };
+      const buffers = await prepareRetouchBuffers(source, retouchToolRef.current.medianRadius);
+      retouchBuffersRef.current = buffers;
+      const encoded = encodeRetouchBuffers(buffers);
+      previewRendererRef.current?.setLiveRetouchLayers(
+        buffers.lowFreq,
+        buffers.highFreq,
+        buffers.width,
+        buffers.height
+      );
+      commit(
+        clampSettings({
+          ...committedSettingsRef.current,
+          retouch: encoded,
+        }),
+        'Frequency separation'
+      );
+      previewRendererRef.current?.clearLiveRetouchLayers();
+      setRetouchTool({
+        sourceUv: null,
+        pickSource: true,
+        workingWidth: buffers.width,
+        workingHeight: buffers.height,
+        medianRadius: buffers.medianRadius,
+      });
+    } finally {
+      setRetouchPreparing(false);
+    }
+  }
+
+  function clearRetouch() {
+    retouchBuffersRef.current = null;
+    previewRendererRef.current?.clearLiveRetouchLayers();
+    setRetouchTool({ sourceUv: null, pickSource: false, workingWidth: 0, workingHeight: 0 });
+    commit(
+      clampSettings({
+        ...committedSettingsRef.current,
+        retouch: null,
+      }),
+      'Clear retouch'
+    );
+  }
+
+  function setRetouchSource(uvX: number, uvY: number) {
+    setRetouchTool({ sourceUv: { x: uvX, y: uvY }, pickSource: false });
+  }
+
+  function ensureRetouchBuffers(): RetouchBuffers | null {
+    if (retouchBuffersRef.current) return retouchBuffersRef.current;
+    const retouch = (draftSettingsRef.current ?? committedSettingsRef.current).retouch;
+    if (!retouch) return null;
+    const buffers = decodeRetouchBuffers(retouch);
+    retouchBuffersRef.current = buffers;
+    return buffers;
+  }
+
+  function beginRetouchStroke(uvX: number, uvY: number) {
+    const buffers = ensureRetouchBuffers();
+    const sourceUv = retouchToolRef.current.sourceUv;
+    if (!buffers || !sourceUv) return;
+    setDraftSettings(null);
+    retouchStrokeStartRef.current = history.present;
+    const destX = uvX * buffers.width;
+    const destY = uvY * buffers.height;
+    retouchCloneOffsetRef.current = {
+      x: sourceUv.x * buffers.width - destX,
+      y: sourceUv.y * buffers.height - destY,
+    };
+    retouchLastStampRef.current = null;
+    stampRetouchClone(uvX, uvY);
+  }
+
+  function continueRetouchStroke(uvX: number, uvY: number) {
+    stampRetouchClone(uvX, uvY);
+  }
+
+  function stampRetouchClone(uvX: number, uvY: number) {
+    const buffers = retouchBuffersRef.current;
+    const offset = retouchCloneOffsetRef.current;
+    if (!buffers || !offset) return;
+    const destX = uvX * buffers.width;
+    const destY = uvY * buffers.height;
+    const last = retouchLastStampRef.current;
+    const spacing = Math.max(1, retouchToolRef.current.size * 0.35);
+    if (last) {
+      const dist = Math.hypot(destX - last.x, destY - last.y);
+      if (dist < spacing) return;
+    }
+    retouchLastStampRef.current = { x: destX, y: destY };
+    paintCloneStamp(
+      buffers.lowFreq,
+      buffers.highFreq,
+      buffers.width,
+      buffers.height,
+      destX,
+      destY,
+      destX + offset.x,
+      destY + offset.y,
+      {
+        size: retouchToolRef.current.size,
+        feather: retouchToolRef.current.feather,
+        opacity: retouchToolRef.current.opacity,
+        layer: retouchToolRef.current.layer,
+      }
+    );
+    previewRendererRef.current?.setLiveRetouchLayers(
+      buffers.lowFreq,
+      buffers.highFreq,
+      buffers.width,
+      buffers.height
+    );
+    startTransition(() => {
+      setPreviewLayoutTick((tick) => tick + 1);
+    });
+  }
+
+  function endRetouchStroke() {
+    const buffers = retouchBuffersRef.current;
+    const start = retouchStrokeStartRef.current;
+    retouchStrokeStartRef.current = null;
+    retouchCloneOffsetRef.current = null;
+    retouchLastStampRef.current = null;
+    if (!buffers || !start) return;
+    const encoded = encodeRetouchBuffers(buffers);
+    const nextSettings = clampSettings({
+      ...start.settings,
+      retouch: encoded,
+    });
+    setHistory((current) => {
+      const past = [...current.past, start];
+      return {
+        past: past.length > MAX_HISTORY_PAST ? past.slice(past.length - MAX_HISTORY_PAST) : past,
+        present: createHistoryEntry('Clone stamp', nextSettings),
+        future: [],
+      };
+    });
+    committedSettingsRef.current = nextSettings;
+    draftSettingsRef.current = null;
+    setDraftSettings(null);
+    previewRendererRef.current?.clearLiveRetouchLayers();
   }
 
   function addMask(): string {
@@ -2104,6 +2328,33 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     shapeStartUvRef.current = null;
   }
 
+  function cancelMaskStroke() {
+    const start = strokeStartRef.current;
+
+    if (strokeRafRef.current) {
+      cancelAnimationFrame(strokeRafRef.current);
+      strokeRafRef.current = 0;
+    }
+    strokePendingUvRef.current = null;
+    clearBrushStrokeBuffers();
+
+    if (start) {
+      settingsRef.current = start.settings;
+      committedSettingsRef.current = start.settings;
+      draftSettingsRef.current = null;
+      setDraftSettings(null);
+      setHistory((current) => ({
+        ...current,
+        present: start,
+      }));
+    }
+
+    strokeMaskIdRef.current = null;
+    strokeComponentIdRef.current = null;
+    strokeStartRef.current = null;
+    shapeStartUvRef.current = null;
+  }
+
   function applyBuiltInPreset(presetId: string) {
     const preset = findBuiltInPreset(presetId);
     if (!preset) return;
@@ -2148,6 +2399,8 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     ) {
       return;
     }
+    retouchBuffersRef.current = null;
+    previewRendererRef.current?.clearLiveRetouchLayers();
     setHistory((current) => {
       const next = undoHistory(current);
       return {
@@ -2160,6 +2413,8 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   function redo() {
     draftSettingsRef.current = null;
     setDraftSettings(null);
+    retouchBuffersRef.current = null;
+    previewRendererRef.current?.clearLiveRetouchLayers();
     setHistory((current) => {
       const next = redoHistory(current);
       return {
@@ -2172,6 +2427,8 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   function jumpToHistory(index: number) {
     draftSettingsRef.current = null;
     setDraftSettings(null);
+    retouchBuffersRef.current = null;
+    previewRendererRef.current?.clearLiveRetouchLayers();
     setHistory((current) => {
       const next = jumpToHistoryIndex(current, index);
       return {
@@ -2421,6 +2678,16 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     continueMaskStroke,
     continueMaskShapeMove,
     endMaskStroke,
+    cancelMaskStroke,
+    retouchTool,
+    setRetouchTool,
+    retouchPreparing,
+    prepareRetouch,
+    clearRetouch,
+    setRetouchSource,
+    beginRetouchStroke,
+    continueRetouchStroke,
+    endRetouchStroke,
     builtInPresets: BUILT_IN_PRESETS,
     customPresets,
     favoritePresetIds,

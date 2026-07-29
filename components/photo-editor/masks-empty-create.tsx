@@ -20,26 +20,6 @@ export function MasksEmptyCreate({ onSelectAi, onSelectTool }: MasksEmptyCreateP
       </div>
 
       <div className='space-y-2'>
-        <p className='text-[10px] font-semibold uppercase tracking-wide text-muted-foreground'>Select</p>
-        <div className='flex gap-1 rounded-lg bg-muted p-1'>
-          {AI_SELECTS.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type='button'
-                onClick={() => onSelectAi(item.id)}
-                className='flex min-h-16 flex-1 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-md px-1 py-2 text-[10px] font-medium text-muted-foreground transition-colors duration-200 hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-              >
-                <Icon className='size-5' aria-hidden />
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className='space-y-2'>
         <p className='text-[10px] font-semibold uppercase tracking-wide text-muted-foreground'>Tools</p>
         <div className='flex gap-1 rounded-lg bg-muted p-1'>
           {TOOLS.map((tool) => {
@@ -53,6 +33,20 @@ export function MasksEmptyCreate({ onSelectAi, onSelectTool }: MasksEmptyCreateP
               >
                 <Icon className='size-5' aria-hidden />
                 {tool.label.replace(' range', '')}
+              </button>
+            );
+          })}
+          {AI_SELECTS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type='button'
+                onClick={() => onSelectAi(item.id)}
+                className='flex min-h-16 flex-1 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-md px-1 py-2 text-[10px] font-medium text-muted-foreground transition-colors duration-200 hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+              >
+                <Icon className='size-5' aria-hidden />
+                {item.label}
               </button>
             );
           })}

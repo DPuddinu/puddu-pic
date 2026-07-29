@@ -156,38 +156,34 @@ export function MaskActiveControls({
 
       <div className='space-y-2'>
         <p className='text-[10px] font-semibold uppercase tracking-wide text-muted-foreground'>Tools</p>
-        <div className='space-y-1 rounded-lg bg-muted p-1'>
-          <div className='flex gap-0.5'>
-            {TOOLS.map((tool) => {
-              const Icon = tool.icon;
-              return (
-                <MaskToolButton
-                  key={tool.id}
-                  label={tool.label}
-                  active={brush.tool === tool.id}
-                  disabled={needsCombine}
-                  onClick={() => onSelectTool(tool.id)}
-                >
-                  <Icon className='size-4' aria-hidden />
-                </MaskToolButton>
-              );
-            })}
-          </div>
-          <div className='flex gap-0.5 border-t border-border/60 pt-1'>
-            {AI_SELECTS.map((item) => {
-              const Icon = item.icon;
-              return (
-                <MaskToolButton
-                  key={item.id}
-                  label={item.label}
-                  disabled={needsCombine || aiMaskLoading}
-                  onClick={() => onSelectAi(item.id)}
-                >
-                  <Icon className='size-4' aria-hidden />
-                </MaskToolButton>
-              );
-            })}
-          </div>
+        <div className='flex gap-0.5 rounded-lg bg-muted p-1'>
+          {TOOLS.map((tool) => {
+            const Icon = tool.icon;
+            return (
+              <MaskToolButton
+                key={tool.id}
+                label={tool.label}
+                active={brush.tool === tool.id}
+                disabled={needsCombine}
+                onClick={() => onSelectTool(tool.id)}
+              >
+                <Icon className='size-4' aria-hidden />
+              </MaskToolButton>
+            );
+          })}
+          {AI_SELECTS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <MaskToolButton
+                key={item.id}
+                label={item.label}
+                disabled={needsCombine || aiMaskLoading}
+                onClick={() => onSelectAi(item.id)}
+              >
+                <Icon className='size-4' aria-hidden />
+              </MaskToolButton>
+            );
+          })}
         </div>
         {aiMaskError && !aiMaskLoading ? <p className='text-[10px] text-destructive'>{aiMaskError}</p> : null}
       </div>

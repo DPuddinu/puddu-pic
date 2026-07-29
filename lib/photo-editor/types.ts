@@ -59,6 +59,14 @@ export interface EffectSettings {
   readonly grainSeed: number;
 }
 
+export interface FrequencySeparationRetouch {
+  readonly medianRadius: number;
+  readonly width: number;
+  readonly height: number;
+  readonly lowFreqBase64: string;
+  readonly highFreqBase64: string;
+}
+
 export interface CurvePoint {
   readonly x: number;
   readonly y: number;
@@ -154,6 +162,7 @@ export interface PhotoEditSettings {
   readonly hsl: HslSettings;
   readonly effects: EffectSettings;
   readonly masks: readonly EditMask[];
+  readonly retouch: FrequencySeparationRetouch | null;
 }
 
 export type AdjustmentKey = keyof AdjustmentSettings;
@@ -499,6 +508,7 @@ export function createDefaultSettings(seed: number = Math.random() * 1000): Phot
     hsl: defaultHslSettings(),
     effects: defaultEffectSettings(seed),
     masks: [],
+    retouch: null,
   };
 }
 
@@ -818,6 +828,25 @@ function clampMask(mask: EditMask): EditMask {
   };
 }
 
+function clampFrequencySeparationRetouch(
+  retouch: FrequencySeparationRetouch | null | undefined
+): FrequencySeparationRetouch | null {
+  if (!retouch) return null;
+  if (typeof retouch.lowFreqBase64 !== 'string' || typeof retouch.highFreqBase64 !== 'string') {
+    return null;
+  }
+  const width = Math.max(1, Math.round(retouch.width));
+  const height = Math.max(1, Math.round(retouch.height));
+  const medianRadius = Math.min(12, Math.max(1, Math.round(retouch.medianRadius)));
+  return {
+    medianRadius,
+    width,
+    height,
+    lowFreqBase64: retouch.lowFreqBase64,
+    highFreqBase64: retouch.highFreqBase64,
+  };
+}
+
 export function clampSettings(settings: PhotoEditSettings): PhotoEditSettings {
   const sourceAdjustments = settings.adjustments ?? defaultAdjustmentSettings();
   const adjustments = { ...defaultAdjustmentSettings() };
@@ -841,6 +870,7 @@ export function clampSettings(settings: PhotoEditSettings): PhotoEditSettings {
     hsl: clampHsl(settings.hsl),
     effects,
     masks: (settings.masks ?? []).map(clampMask),
+    retouch: clampFrequencySeparationRetouch(settings.retouch),
   };
 }
 
@@ -921,6 +951,7 @@ export function applyPresetSettings(base: PhotoEditSettings, preset: PresetSetti
       grainSeed: base.effects.grainSeed,
     },
     masks: base.masks,
+    retouch: base.retouch,
   });
 }
 

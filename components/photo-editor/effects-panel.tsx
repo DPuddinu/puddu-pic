@@ -2,6 +2,8 @@
 
 import { SliderRow } from './slider-row';
 import { EditorCategoryDrawer, type EditorCategory } from './editor-category-drawer';
+import { RetouchPanel } from './retouch-panel';
+import type { RetouchToolState } from '@/hooks/use-photo-editor';
 import {
   ADJUSTMENT_RANGES,
   EFFECT_RANGES,
@@ -14,10 +16,16 @@ import {
 interface EffectsPanelProps {
   readonly adjustments: AdjustmentSettings;
   readonly effects: EffectSettings;
+  readonly hasRetouch: boolean;
+  readonly retouchTool: RetouchToolState;
+  readonly retouchPreparing: boolean;
   readonly onAdjustmentChange: (key: AdjustmentKey, value: number) => void;
   readonly onAdjustmentCommit: (key: AdjustmentKey, value: number) => void;
   readonly onEffectChange: (key: EffectSliderKey, value: number) => void;
   readonly onEffectCommit: (key: EffectSliderKey, value: number) => void;
+  readonly onRetouchToolChange: (patch: Partial<RetouchToolState>) => void;
+  readonly onPrepareRetouch: () => void;
+  readonly onClearRetouch: () => void;
 }
 
 const DETAIL_KEYS: readonly { key: AdjustmentKey; label: string }[] = [
@@ -43,16 +51,38 @@ function countNonZero(values: readonly number[]): number {
 export function EffectsPanel({
   adjustments,
   effects,
+  hasRetouch,
+  retouchTool,
+  retouchPreparing,
   onAdjustmentChange,
   onAdjustmentCommit,
   onEffectChange,
   onEffectCommit,
+  onRetouchToolChange,
+  onPrepareRetouch,
+  onClearRetouch,
 }: EffectsPanelProps) {
   const detailActive = countNonZero([adjustments.clarity, adjustments.texture, adjustments.dehaze]);
   const creativeActive = countNonZero([effects.vignetteAmount, effects.ortonAmount]);
   const grainActive = countNonZero([effects.grainAmount, effects.grainSize - 50]);
 
   const categories: EditorCategory[] = [
+    {
+      id: 'retouch',
+      label: 'Skin Retouch',
+      description: 'Frequency separation clone stamp',
+      badge: hasRetouch ? 'On' : null,
+      content: (
+        <RetouchPanel
+          tool={retouchTool}
+          hasRetouch={hasRetouch}
+          preparing={retouchPreparing}
+          onToolChange={onRetouchToolChange}
+          onPrepare={onPrepareRetouch}
+          onClear={onClearRetouch}
+        />
+      ),
+    },
     {
       id: 'detail',
       label: 'Detail',

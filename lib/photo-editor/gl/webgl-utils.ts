@@ -348,6 +348,37 @@ export function updateMaskTexture(
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, prevAlign);
 }
 
+export function createRgbaTexture(
+  gl: WebGL2RenderingContext,
+  data: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number
+): WebGLTexture {
+  const texture = gl.createTexture();
+  if (!texture) throw new Error('Could not create RGBA texture');
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  return texture;
+}
+
+export function updateRgbaTexture(
+  gl: WebGL2RenderingContext,
+  texture: WebGLTexture,
+  data: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number
+) {
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+}
+
+
 export function bindRenderTarget(gl: WebGL2RenderingContext, target: RenderTarget | null) {
   if (!target) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);

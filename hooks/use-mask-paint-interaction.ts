@@ -70,6 +70,7 @@ export interface UseMaskPaintInteractionArgs {
   readonly onBeginFeatherAdjust: () => void;
   readonly onFeatherChange: (feather: number) => void;
   readonly onEndStroke: () => void;
+  readonly onCancelStroke: () => void;
 }
 
 export function useMaskPaintInteraction({
@@ -87,9 +88,13 @@ export function useMaskPaintInteraction({
   onBeginFeatherAdjust,
   onFeatherChange,
   onEndStroke,
+  onCancelStroke,
 }: UseMaskPaintInteractionArgs) {
   const paintingRef = useRef(false);
   const modeRef = useRef<InteractionMode>('create');
+  const activePointersRef = useRef(new Set<number>());
+  const paintPointerIdRef = useRef<number | null>(null);
+  const multiTouchRef = useRef(false);
   const moveGrabOffsetUvRef = useRef({ x: 0, y: 0 });
   const moveTipOffsetUvRef = useRef({ x: 0, y: 0 });
   const rotateOriginUvRef = useRef({ x: 0, y: 0 });
@@ -194,8 +199,32 @@ export function useMaskPaintInteraction({
     onFeatherChange(feather);
   }
 
+  function releasePointer(target: EventTarget & HTMLDivElement, pointerId: number) {
+    if (target.hasPointerCapture(pointerId)) {
+      target.releasePointerCapture(pointerId);
+    }
+  }
+
+  function cancelActiveStroke(target: EventTarget & HTMLDivElement) {
+    if (!paintingRef.current) return;
+    const paintId = paintPointerIdRef.current;
+    if (paintId !== null) releasePointer(target, paintId);
+    onCancelStroke();
+    paintingRef.current = false;
+    modeRef.current = 'create';
+    paintPointerIdRef.current = null;
+  }
+
   function handlePointerDown(event: React.PointerEvent<HTMLDivElement>) {
     if (!canvas) return;
+    activePointersRef.current.add(event.pointerId);
+
+    if (activePointersRef.current.size > 1 || multiTouchRef.current) {
+      cancelActiveStroke(event.currentTarget);
+      multiTouchRef.current = true;
+      return;
+    }
+
     syncLayout();
     const uv = clientToUv(canvas, event.clientX, event.clientY, 'inside');
     if (!uv) return;
@@ -237,6 +266,7 @@ export function useMaskPaintInteraction({
 
     event.currentTarget.setPointerCapture(event.pointerId);
     paintingRef.current = true;
+    paintPointerIdRef.current = event.pointerId;
 
     if (startRotate && paintOriginUv && displayTip) {
       modeRef.current = 'rotate';
@@ -286,6 +316,9 @@ export function useMaskPaintInteraction({
 
   function handlePointerMove(event: React.PointerEvent<HTMLDivElement>) {
     if (!canvas) return;
+    if (multiTouchRef.current) return;
+    if (paintPointerIdRef.current !== null && event.pointerId !== paintPointerIdRef.current) return;
+
     syncLayout();
     if (paintingRef.current && modeRef.current === 'feather') {
       const freeUv = clientToUv(canvas, event.clientX, event.clientY, 'free');
@@ -352,12 +385,26 @@ export function useMaskPaintInteraction({
   }
 
   function handlePointerUp(event: React.PointerEvent<HTMLDivElement>) {
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
+    activePointersRef.current.delete(event.pointerId);
+    releasePointer(event.currentTarget, event.pointerId);
+
+    if (multiTouchRef.current) {
+      if (activePointersRef.current.size === 0) {
+        multiTouchRef.current = false;
+        paintPointerIdRef.current = null;
+      }
+      return;
     }
-    if (paintingRef.current) onEndStroke();
-    paintingRef.current = false;
-    modeRef.current = 'create';
+
+    if (
+      paintingRef.current &&
+      (paintPointerIdRef.current === null || event.pointerId === paintPointerIdRef.current)
+    ) {
+      onEndStroke();
+      paintingRef.current = false;
+      modeRef.current = 'create';
+      paintPointerIdRef.current = null;
+    }
   }
 
   function handlePointerLeave() {

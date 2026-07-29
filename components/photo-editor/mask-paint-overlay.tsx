@@ -21,6 +21,7 @@ interface MaskPaintOverlayProps {
   readonly onBeginFeatherAdjust: () => void;
   readonly onFeatherChange: (feather: number) => void;
   readonly onEndStroke: () => void;
+  readonly onCancelStroke: () => void;
 }
 
 const ROTATE_CURSOR =
@@ -54,6 +55,7 @@ export function MaskPaintOverlay({
   onBeginFeatherAdjust,
   onFeatherChange,
   onEndStroke,
+  onCancelStroke,
 }: MaskPaintOverlayProps) {
   const {
     layout,
@@ -77,6 +79,7 @@ export function MaskPaintOverlay({
     onBeginFeatherAdjust,
     onFeatherChange,
     onEndStroke,
+    onCancelStroke,
   });
 
   if (!enabled) return null;

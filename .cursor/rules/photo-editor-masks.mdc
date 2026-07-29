@@ -119,7 +119,7 @@ mask = { ...mask, alphaBase64: painted };
 
 ## UX constraints to preserve
 
-- Zoom disabled in masks mode
+- Pinch/wheel zoom allowed in masks mode; one-finger pan and double-tap zoom stay off while painting
 - Overlay auto-shows on mask select; hides while editing local adjustments
 - Every mask: Mask → **Opacity** (`amount`); every tool/component: **Feather** or Softness control
 - Local panels reuse AdjustStack with `titlePrefix='Local '`; Local Effects include clarity/texture/dehaze/Orton; vignette/grain stay global-only

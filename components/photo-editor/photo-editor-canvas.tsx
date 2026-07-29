@@ -3,8 +3,9 @@
 import type { MutableRefObject, RefObject } from 'react';
 import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import type { BrushToolState } from '@/hooks/use-photo-editor';
+import type { BrushToolState, RetouchToolState } from '@/hooks/use-photo-editor';
 import { MaskPaintOverlay } from './mask-paint-overlay';
+import { RetouchPaintOverlay } from './retouch-paint-overlay';
 
 interface PhotoEditorCanvasProps {
   readonly loadState: 'loading' | 'ready' | 'error';
@@ -15,6 +16,7 @@ interface PhotoEditorCanvasProps {
   readonly zoomEnabled: boolean;
   readonly aiMaskLoading: boolean;
   readonly brush: BrushToolState;
+  readonly retouchTool: RetouchToolState;
   readonly paintOriginUv: { x: number; y: number } | null;
   readonly tipUv: { x: number; y: number } | null;
   readonly viewportRef: RefObject<HTMLDivElement | null>;
@@ -31,6 +33,11 @@ interface PhotoEditorCanvasProps {
   readonly onBeginFeatherAdjust: () => void;
   readonly onFeatherChange: (feather: number) => void;
   readonly onEndStroke: () => void;
+  readonly onCancelStroke: () => void;
+  readonly onSetRetouchSource: (uvX: number, uvY: number) => void;
+  readonly onBeginRetouchStroke: (uvX: number, uvY: number) => void;
+  readonly onRetouchStroke: (uvX: number, uvY: number) => void;
+  readonly onEndRetouchStroke: () => void;
 }
 
 export function PhotoEditorCanvas({
@@ -42,6 +49,7 @@ export function PhotoEditorCanvas({
   zoomEnabled,
   aiMaskLoading,
   brush,
+  retouchTool,
   paintOriginUv,
   tipUv,
   viewportRef,
@@ -58,6 +66,11 @@ export function PhotoEditorCanvas({
   onBeginFeatherAdjust,
   onFeatherChange,
   onEndStroke,
+  onCancelStroke,
+  onSetRetouchSource,
+  onBeginRetouchStroke,
+  onRetouchStroke,
+  onEndRetouchStroke,
 }: PhotoEditorCanvasProps) {
   return (
     <div
@@ -103,6 +116,18 @@ export function PhotoEditorCanvas({
           onBeginFeatherAdjust={onBeginFeatherAdjust}
           onFeatherChange={onFeatherChange}
           onEndStroke={onEndStroke}
+          onCancelStroke={onCancelStroke}
+        />
+        <RetouchPaintOverlay
+          enabled={loadState === 'ready' && mode === 'effects' && retouchTool.workingWidth > 0}
+          canvas={previewCanvas}
+          tool={retouchTool}
+          tipUv={tipUv}
+          onTipChange={onTipChange}
+          onSetSource={onSetRetouchSource}
+          onBeginStroke={onBeginRetouchStroke}
+          onStroke={onRetouchStroke}
+          onEndStroke={onEndRetouchStroke}
         />
         {aiMaskLoading && loadState === 'ready' && (
           <div className='pointer-events-none absolute inset-0 z-30 flex items-center justify-center'>

@@ -49,9 +49,16 @@ interface UseModalSlideZoomOptions {
   readonly shouldRender: boolean;
   readonly isActive: boolean;
   readonly onZoomChange: (zoomed: boolean) => void;
+  readonly gesturePolicy?: 'default' | 'pinchOnly';
 }
 
-export function useModalSlideZoom({ photoId, shouldRender, isActive, onZoomChange }: UseModalSlideZoomOptions) {
+export function useModalSlideZoom({
+  photoId,
+  shouldRender,
+  isActive,
+  onZoomChange,
+  gesturePolicy = 'default',
+}: UseModalSlideZoomOptions) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const scaleRef = useRef(1);
@@ -190,6 +197,7 @@ export function useModalSlideZoom({ photoId, shouldRender, isActive, onZoomChang
     if (!shouldRender || !isActive) return;
     const viewport = viewportRef.current;
     if (!viewport) return;
+    const pinchOnly = gesturePolicy === 'pinchOnly';
 
     const settlePan = () => {
       const rect = viewport.getBoundingClientRect();
@@ -249,7 +257,7 @@ export function useModalSlideZoom({ photoId, shouldRender, isActive, onZoomChang
           moved: false,
         };
 
-        if (scaleRef.current > 1 + ZOOM_EPS) {
+        if (!pinchOnly && scaleRef.current > 1 + ZOOM_EPS) {
           pinchRef.current = null;
           panRef.current = {
             startX: t.clientX,
@@ -277,7 +285,7 @@ export function useModalSlideZoom({ photoId, shouldRender, isActive, onZoomChang
         return;
       }
 
-      if (event.touches.length === 1 && panRef.current && scaleRef.current > 1 + ZOOM_EPS) {
+      if (!pinchOnly && event.touches.length === 1 && panRef.current && scaleRef.current > 1 + ZOOM_EPS) {
         event.preventDefault();
         const t = event.touches.item(0);
         if (!t) return;
@@ -309,13 +317,13 @@ export function useModalSlideZoom({ photoId, shouldRender, isActive, onZoomChang
       }
       if (event.touches.length === 0) {
         const touch = event.changedTouches.item(0);
-        if (touch && singleTouchRef.current && !singleTouchRef.current.moved) {
+        if (!pinchOnly && touch && singleTouchRef.current && !singleTouchRef.current.moved) {
           handleTap(touch.clientX, touch.clientY);
         }
         singleTouchRef.current = null;
         panRef.current = null;
         settlePan();
-      } else if (event.touches.length === 1 && scaleRef.current > 1 + ZOOM_EPS) {
+      } else if (!pinchOnly && event.touches.length === 1 && scaleRef.current > 1 + ZOOM_EPS) {
         const t = event.touches.item(0);
         if (!t) return;
         singleTouchRef.current = {
@@ -333,6 +341,7 @@ export function useModalSlideZoom({ photoId, shouldRender, isActive, onZoomChang
     };
 
     const onDoubleClick = (event: MouseEvent) => {
+      if (pinchOnly) return;
       event.preventDefault();
       toggleZoomAtPoint(event.clientX, event.clientY);
     };
@@ -420,7 +429,7 @@ export function useModalSlideZoom({ photoId, shouldRender, isActive, onZoomChang
       viewport.removeEventListener('gesturechange', onGestureChange);
       viewport.removeEventListener('gestureend', onGestureEnd);
     };
-  }, [shouldRender, isActive, photoId]);
+  }, [shouldRender, isActive, photoId, gesturePolicy]);
 
   return { viewportRef, contentRef, touchLocked, resetZoom };
 }

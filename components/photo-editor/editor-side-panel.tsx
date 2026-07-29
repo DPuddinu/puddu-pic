@@ -1,6 +1,6 @@
 'use client';
 
-import type { BrushToolState, EditorMode } from '@/hooks/use-photo-editor';
+import type { BrushToolState, EditorMode, RetouchToolState } from '@/hooks/use-photo-editor';
 import type {
   AdjustmentKey,
   AiMaskKind,
@@ -76,6 +76,11 @@ interface EditorSidePanelProps {
   readonly setMaskHsl: (band: HslBand, channel: HslChannel, value: number, opts?: { commit?: boolean }) => void;
   readonly setMaskCurvePoints: (channel: CurveChannel, points: readonly CurvePoint[], opts?: { commit?: boolean }) => void;
   readonly setMaskOrtonAmount: (value: number, opts?: { commit?: boolean }) => void;
+  readonly retouchTool: RetouchToolState;
+  readonly setRetouchTool: (patch: Partial<RetouchToolState>) => void;
+  readonly retouchPreparing: boolean;
+  readonly prepareRetouch: () => void;
+  readonly clearRetouch: () => void;
   readonly builtInPresets: readonly BuiltInPreset[];
   readonly customPresets: readonly CustomPreset[];
   readonly favoritePresetIds: readonly string[];
@@ -134,6 +139,11 @@ export function EditorSidePanel({
   setMaskHsl,
   setMaskCurvePoints,
   setMaskOrtonAmount,
+  retouchTool,
+  setRetouchTool,
+  retouchPreparing,
+  prepareRetouch,
+  clearRetouch,
   builtInPresets,
   customPresets,
   favoritePresetIds,
@@ -216,10 +226,16 @@ export function EditorSidePanel({
         <EffectsPanel
           adjustments={settings.adjustments}
           effects={settings.effects}
+          hasRetouch={settings.retouch !== null}
+          retouchTool={retouchTool}
+          retouchPreparing={retouchPreparing}
           onAdjustmentChange={(key, value) => setAdjustment(key, value)}
           onAdjustmentCommit={(key, value) => setAdjustment(key, value, { commit: true })}
           onEffectChange={(key, value) => setEffect(key, value)}
           onEffectCommit={(key, value) => setEffect(key, value, { commit: true })}
+          onRetouchToolChange={setRetouchTool}
+          onPrepareRetouch={prepareRetouch}
+          onClearRetouch={clearRetouch}
         />
       )}
 
