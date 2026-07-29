@@ -122,6 +122,7 @@ export function useMaskPaintInteraction({
     let rafId = 0;
 
     function refreshLayout() {
+      if (!canvas) return;
       const next = readCanvasLayout(canvas);
       if (next) publishLayout(next);
     }
