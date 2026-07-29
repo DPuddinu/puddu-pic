@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { startTransition, useOptimistic, useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -19,18 +19,25 @@ interface EditorCategoryDrawerProps {
 
 export function EditorCategoryDrawer({ categories, className }: EditorCategoryDrawerProps) {
   const [openId, setOpenId] = useState<string | null>(() => categories[0]?.id ?? null);
+  const [optimisticOpenId, setOptimisticOpenId] = useOptimistic(openId);
 
   return (
     <div className={cn('divide-y divide-border rounded-lg border border-border', className)}>
       {categories.map((category) => {
-        const open = openId === category.id;
+        const open = optimisticOpenId === category.id;
         return (
           <section key={category.id} className='overflow-hidden'>
             <h3 className='m-0'>
               <button
                 type='button'
                 aria-expanded={open}
-                onClick={() => setOpenId((current) => (current === category.id ? null : category.id))}
+                onClick={() => {
+                  startTransition(() => {
+                    const next = optimisticOpenId === category.id ? null : category.id;
+                    setOptimisticOpenId(next);
+                    setOpenId(next);
+                  });
+                }}
                 className={cn(
                   'flex min-h-11 w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-left transition-colors duration-200',
                   'hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',

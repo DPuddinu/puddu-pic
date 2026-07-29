@@ -84,6 +84,10 @@ export class PhotoEditorRenderer {
     return this.canvasElement;
   }
 
+  isContextLost(): boolean {
+    return this.gl.isContextLost();
+  }
+
   constructor(canvas: HTMLCanvasElement) {
     this.canvasElement = canvas;
     const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true });
@@ -466,6 +470,14 @@ export class PhotoEditorRenderer {
   }
 
   destroy() {
+    if (this.gl.isContextLost()) {
+      this.sourceTexture = null;
+      this.curvesLutTexture = null;
+      this.maskTextures.clear();
+      this.liveMaskAlphas.clear();
+      this.targets.clear();
+      return;
+    }
     if (this.sourceTexture) this.gl.deleteTexture(this.sourceTexture);
     if (this.curvesLutTexture) this.gl.deleteTexture(this.curvesLutTexture);
     for (const texture of this.maskTextures.values()) this.gl.deleteTexture(texture);

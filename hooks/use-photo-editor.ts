@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { startTransition, useEffect, useRef, useState } from 'react';
 import { createPrefixedId } from '@/lib/math';
 import { getErrorMessage } from '@/lib/utils';
 import {
@@ -218,6 +218,12 @@ function sourceKey(source: PhotoEditorSource): string {
 function sourceFilename(source: PhotoEditorSource): string | undefined {
   if (source.kind === 'local') return source.file.name;
   return source.originalFilename;
+}
+
+function yieldToMain(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
 }
 
 export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
@@ -479,9 +485,75 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewRendererRef = useRef<PhotoEditorRenderer | null>(null);
   const sourceSizeRef = useRef({ width: 0, height: 0 });
+  /** CPU-side copy so we can rebuild GPU state after a WebGL context loss (common on mobile PWAs). */
+  const previewSourceRef = useRef<
+    | { readonly kind: 'float'; readonly data: Float32Array; readonly width: number; readonly height: number }
+    | { readonly kind: 'raster'; readonly bitmap: ImageBitmap }
+    | null
+  >(null);
+  const gpuRecoveringRef = useRef(false);
   /** Full-resolution RAW decode; export waits on this when the preview is a half-size proxy. */
   const fullResUpgradeRef = useRef<Promise<FloatImage> | null>(null);
   const fullResAppliedRef = useRef(false);
+
+  function releasePreviewSource() {
+    const previous = previewSourceRef.current;
+    previewSourceRef.current = null;
+    if (previous?.kind === 'raster') previous.bitmap.close();
+  }
+
+  function applyPreviewSource(
+    renderer: PhotoEditorRenderer,
+    backup:
+      | { readonly kind: 'float'; readonly data: Float32Array; readonly width: number; readonly height: number }
+      | { readonly kind: 'raster'; readonly bitmap: ImageBitmap }
+  ) {
+    if (backup.kind === 'float') {
+      renderer.loadFloatImage(backup.data, backup.width, backup.height);
+      sourceSizeRef.current = { width: backup.width, height: backup.height };
+      return;
+    }
+    renderer.loadImage(backup.bitmap, backup.bitmap.width, backup.bitmap.height);
+    sourceSizeRef.current = { width: backup.bitmap.width, height: backup.bitmap.height };
+  }
+
+  function recoverPreviewGpu() {
+    if (gpuRecoveringRef.current) return false;
+    const canvas = previewCanvasRef.current;
+    const backup = previewSourceRef.current;
+    if (!canvas || !backup) return false;
+
+    const existing = previewRendererRef.current;
+    if (existing && !existing.isContextLost()) return false;
+
+    gpuRecoveringRef.current = true;
+    try {
+      existing?.destroy();
+      previewRendererRef.current = null;
+      const width = canvas.width;
+      const height = canvas.height;
+      if (width > 0 && height > 0) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      const renderer = new PhotoEditorRenderer(canvas);
+      if (renderer.isContextLost()) {
+        renderer.destroy();
+        return false;
+      }
+      applyPreviewSource(renderer, backup);
+      previewRendererRef.current = renderer;
+      startTransition(() => {
+        setPreviewLayoutTick((tick) => tick + 1);
+      });
+      return true;
+    } catch (error: unknown) {
+      console.error('Failed to recover WebGL preview after context loss', error);
+      return false;
+    } finally {
+      gpuRecoveringRef.current = false;
+    }
+  }
 
   async function buildSegmentationBitmap(loaded: {
     readonly kind: 'raster' | 'raw';
@@ -586,7 +658,9 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
       if (isRaw) {
         const bytes = await file.arrayBuffer();
+        await yieldToMain();
         const proxy = await decodeRawBytesToFloat(bytes, { halfSize: true });
+        await yieldToMain();
         const entry = { kind: 'raw' as const, image: proxy };
         putLocalSourceCache(key, entry);
         void savePersistedLocalSourceCache(key, entry);
@@ -594,6 +668,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       }
 
       const bitmap = await decodeRasterBitmap(file);
+      await yieldToMain();
       putLocalSourceCache(key, { kind: 'raster', bitmap });
       void savePersistedLocalSourceCache(key, { kind: 'raster', bitmap });
       return { kind: 'raster', bitmap: await createImageBitmap(bitmap) };
@@ -628,7 +703,9 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
         }
 
         const bytes = await fetchRawBytes();
+        await yieldToMain();
         const proxy = await decodeRawBytesToFloat(bytes, { halfSize: true });
+        await yieldToMain();
 
         // Preview JPEG can come from the fast proxy; float-cache waits for full-res.
         if (!meta.hasFloatCache) {
@@ -694,6 +771,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
               ? { width: loaded.bitmap.width, height: loaded.bitmap.height }
               : { width: loaded.image.width, height: loaded.image.height };
 
+          await yieldToMain();
           const segmentationBitmap = await buildSegmentationBitmap(loaded);
           if (cancelled) {
             segmentationBitmap.close();
@@ -704,22 +782,34 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
           segmentationBitmapRef.current = segmentationBitmap;
           maskSourceRgbaRef.current = null;
 
+          await yieldToMain();
           previewRendererRef.current?.destroy();
           previewRendererRef.current = null;
+          releasePreviewSource();
 
           if (previewCanvasRef.current) {
             const renderer = new PhotoEditorRenderer(previewCanvasRef.current);
             if (loaded.kind === 'raster') {
+              const retained = await createImageBitmap(loaded.bitmap);
               renderer.loadImage(loaded.bitmap, loaded.bitmap.width, loaded.bitmap.height);
               loaded.bitmap.close();
+              previewSourceRef.current = { kind: 'raster', bitmap: retained };
+              sourceSizeRef.current = { width: retained.width, height: retained.height };
             } else {
               renderer.loadFloatImage(loaded.image.data, loaded.image.width, loaded.image.height);
+              previewSourceRef.current = {
+                kind: 'float',
+                data: loaded.image.data,
+                width: loaded.image.width,
+                height: loaded.image.height,
+              };
             }
             previewRendererRef.current = renderer;
           } else if (loaded.kind === 'raster') {
             loaded.bitmap.close();
           }
 
+          await yieldToMain();
           if (cancelled) return;
 
           let restoredHistory = createInitialEditorHistory();
@@ -749,15 +839,18 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
           }
 
           if (cancelled) return;
-          setDraftSettings(null);
-          setHistory(restoredHistory);
-          setSnapshots(restoredSnapshots);
-          const restoredMask = restoredHistory.present.settings.masks.find((mask) => mask.id === restoredMaskId);
-          setActiveMaskIdState(restoredMaskId);
-          setActiveComponentIdState(restoredMask?.components[0]?.id ?? null);
-          setPendingNewComponent(false);
-          setAiMaskError(null);
-          setLoadState('ready');
+
+          startTransition(() => {
+            setDraftSettings(null);
+            setHistory(restoredHistory);
+            setSnapshots(restoredSnapshots);
+            const restoredMask = restoredHistory.present.settings.masks.find((mask) => mask.id === restoredMaskId);
+            setActiveMaskIdState(restoredMaskId);
+            setActiveComponentIdState(restoredMask?.components[0]?.id ?? null);
+            setPendingNewComponent(false);
+            setAiMaskError(null);
+            setLoadState('ready');
+          });
 
           // Kick off full-resolution demosaic in the background. Preview stays on
           // the half-size proxy until this lands; export awaits the same promise.
@@ -768,12 +861,23 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
             void upgradePromise
               .then((full) => {
                 if (cancelled) return;
-                const renderer = previewRendererRef.current;
-                if (!renderer) return;
-                renderer.loadFloatImage(full.data, full.width, full.height);
+                previewSourceRef.current = {
+                  kind: 'float',
+                  data: full.data,
+                  width: full.width,
+                  height: full.height,
+                };
                 sourceSizeRef.current = { width: full.width, height: full.height };
                 fullResAppliedRef.current = true;
-                setPreviewLayoutTick((tick) => tick + 1);
+                const renderer = previewRendererRef.current;
+                if (!renderer || renderer.isContextLost()) {
+                  recoverPreviewGpu();
+                  return;
+                }
+                renderer.loadFloatImage(full.data, full.width, full.height);
+                startTransition(() => {
+                  setPreviewLayoutTick((tick) => tick + 1);
+                });
               })
               .catch(() => {
                 // Keep the proxy; export will surface the error if it still needs full-res.
@@ -799,6 +903,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       fullResAppliedRef.current = false;
       previewRendererRef.current?.destroy();
       previewRendererRef.current = null;
+      releasePreviewSource();
       segmentationBitmapRef.current?.close();
       segmentationBitmapRef.current = null;
       maskSourceRgbaRef.current = null;
@@ -865,6 +970,47 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     if (loadState !== 'ready') return;
     const canvas = previewCanvasRef.current;
     if (!canvas) return;
+
+    function onContextLost(event: Event) {
+      event.preventDefault();
+    }
+
+    function onContextRestored() {
+      recoverPreviewGpu();
+    }
+
+    function onVisibilityChange() {
+      if (document.visibilityState !== 'visible') return;
+      const renderer = previewRendererRef.current;
+      if (!renderer || renderer.isContextLost()) {
+        recoverPreviewGpu();
+      }
+    }
+
+    function onPageShow() {
+      const renderer = previewRendererRef.current;
+      if (!renderer || renderer.isContextLost()) {
+        recoverPreviewGpu();
+      }
+    }
+
+    canvas.addEventListener('webglcontextlost', onContextLost);
+    canvas.addEventListener('webglcontextrestored', onContextRestored);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pageshow', onPageShow);
+
+    return () => {
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, [loadState]);
+
+  useEffect(() => {
+    if (loadState !== 'ready') return;
+    const canvas = previewCanvasRef.current;
+    if (!canvas) return;
     const parent = canvas.parentElement;
     if (!parent || typeof ResizeObserver === 'undefined') return;
 
@@ -877,9 +1023,14 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
   useEffect(() => {
     if (loadState !== 'ready') return;
-    const renderer = previewRendererRef.current;
+    let renderer = previewRendererRef.current;
     const canvas = previewCanvasRef.current;
-    if (!renderer || !canvas) return;
+    if (!canvas) return;
+    if (!renderer || renderer.isContextLost()) {
+      if (!recoverPreviewGpu()) return;
+      renderer = previewRendererRef.current;
+    }
+    if (!renderer) return;
 
     const previewSettings = !beforeAfter
       ? settings
@@ -895,14 +1046,16 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
 
     cancelAnimationFrame(renderFrameRef.current);
     renderFrameRef.current = requestAnimationFrame(() => {
+      const activeRenderer = previewRendererRef.current;
+      if (!activeRenderer || activeRenderer.isContextLost()) return;
       const maxLongEdge = previewMaxLongEdge(
         canvas,
         sourceSizeRef.current.width,
         sourceSizeRef.current.height,
-        renderer.getMaxSafeDimension()
+        activeRenderer.getMaxSafeDimension()
       );
       renderPreview(
-        renderer,
+        activeRenderer,
         sourceSizeRef.current.width,
         sourceSizeRef.current.height,
         previewSettings,
@@ -2054,20 +2207,38 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     const upgrade = fullResUpgradeRef.current;
     if (!upgrade) return;
     const full = await upgrade;
-    const renderer = previewRendererRef.current;
-    if (!renderer) throw new Error('Editor is not ready');
-    if (!fullResAppliedRef.current) {
-      renderer.loadFloatImage(full.data, full.width, full.height);
-      sourceSizeRef.current = { width: full.width, height: full.height };
-      fullResAppliedRef.current = true;
-      setPreviewLayoutTick((tick) => tick + 1);
+    previewSourceRef.current = {
+      kind: 'float',
+      data: full.data,
+      width: full.width,
+      height: full.height,
+    };
+    sourceSizeRef.current = { width: full.width, height: full.height };
+    fullResAppliedRef.current = true;
+    let renderer = previewRendererRef.current;
+    if (!renderer || renderer.isContextLost()) {
+      recoverPreviewGpu();
+      renderer = previewRendererRef.current;
     }
+    if (!renderer) throw new Error('Editor is not ready');
+    renderer.loadFloatImage(full.data, full.width, full.height);
+    setPreviewLayoutTick((tick) => tick + 1);
   }
 
   async function exportBlob() {
-    const renderer = previewRendererRef.current;
+    let renderer = previewRendererRef.current;
+    if (!renderer || renderer.isContextLost()) {
+      recoverPreviewGpu();
+      renderer = previewRendererRef.current;
+    }
     if (!renderer) throw new Error('Editor is not ready');
     await ensureFullResolutionSource();
+    renderer = previewRendererRef.current;
+    if (!renderer || renderer.isContextLost()) {
+      recoverPreviewGpu();
+      renderer = previewRendererRef.current;
+    }
+    if (!renderer) throw new Error('Editor is not ready');
     return exportEditedBlob(
       renderer,
       sourceSizeRef.current.width,

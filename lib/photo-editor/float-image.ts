@@ -253,6 +253,9 @@ export async function decodeRawBytesToFloat(
     });
     const image = await raw.imageData();
     if (!image) throw new Error('Failed to demosaic RAW file');
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
     let floatImage: FloatImage;
     if (image.bits === 16 && image.data instanceof Uint16Array) {
       floatImage = uint16RgbToFloat(image.data, image.width, image.height, image.colors);
@@ -261,6 +264,9 @@ export async function decodeRawBytesToFloat(
     } else {
       throw new Error('Unexpected RAW pixel format');
     }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
     return normalizeSceneLinearExposure(floatImage);
   } finally {
     raw.dispose();
