@@ -1,18 +1,18 @@
 'use client';
 
-import { useEffect, useEffectEvent, useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import { useState } from 'react';
 import { cn } from '@/lib/utils';
 import { usePhotoEditor, type PhotoEditorSource } from '@/hooks/use-photo-editor';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useModalSlideZoom } from '@/hooks/use-modal-slide-zoom';
+import { usePhotoEditorHotkeys } from '@/hooks/use-photo-editor-hotkeys';
 import { usePhotoStore } from '@/lib/store';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { EditorToolbar } from './editor-toolbar';
 import { EditorSidePanel } from './editor-side-panel';
 import { SaveDialog } from './save-dialog';
-import { MaskPaintOverlay } from './mask-paint-overlay';
 import { CollapsibleEditorPanel } from './collapsible-editor-panel';
+import { PhotoEditorCanvas } from './photo-editor-canvas';
 
 interface PhotoEditorProps {
   readonly source: PhotoEditorSource;
@@ -25,317 +25,154 @@ function ignoreZoomChange(_zoomed: boolean): void {}
 export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
   const isMobile = useIsMobile();
   const isAdmin = usePhotoStore((state) => state.isAdmin);
-  const {
-    loadState,
-    errorMessage,
-    mode,
-    setMode,
-    settings,
-    beforeAfter,
-    setBeforeAfter,
-    previewCanvasRef,
-    setAdjustment,
-    setEffect,
-    setColorWheel,
-    setColorWheelLuminance,
-    setColorGradingGlobal,
-    setHsl,
-    setCurvePoints,
-    activeMaskId,
-    setActiveMaskId,
-    activeComponentId,
-    setActiveComponentId,
-    activeMask,
-    brush,
-    setBrush,
-    setCombineMode,
-    applyAiMask,
-    setColorRangeParams,
-    setLuminanceRangeParams,
-    aiMaskLoading,
-    aiMaskError,
-    paintOriginUv,
-    setPaintOriginUv,
-    tipUv,
-    setTipUv,
-    maskOverlayVisible,
-    addMask,
-    deleteMask,
-    renameMask,
-    deleteMaskComponent,
-    renameMaskComponent,
-    setMaskInvert,
-    setMaskAmount,
-    setMaskAdjustment,
-    setMaskColorWheel,
-    setMaskColorWheelLuminance,
-    setMaskColorGradingGlobal,
-    setMaskHsl,
-    setMaskCurvePoints,
-    setMaskOrtonAmount,
-    beginMaskStroke,
-    beginMaskShapeMove,
-    beginMaskFeatherAdjust,
-    continueMaskStroke,
-    continueMaskShapeMove,
-    endMaskStroke,
-    builtInPresets,
-    customPresets,
-    favoritePresetIds,
-    applyBuiltInPreset,
-    applyCustomPreset,
-    saveCurrentAsPreset,
-    renamePreset,
-    overwritePreset,
-    toggleFavoritePreset,
-    undo,
-    redo,
-    jumpToHistory,
-    historyEntries,
-    activeHistoryIndex,
-    snapshots,
-    createSnapshot,
-    renameSnapshot,
-    deleteSnapshot,
-    restoreSnapshot,
-    canUndo,
-    canRedo,
-    resetAll,
-    isDirty,
-    isSaving,
-    isLocal,
-    defaultGalleryId,
-    download,
-    saveToGallery,
-    saveFilename,
-    setSaveFilename,
-    displayFilename,
-    editorSessionId,
-  } = usePhotoEditor({ source, onSaved });
+  const editor = usePhotoEditor({ source, onSaved });
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [discardDialogOpen, setDiscardDialogOpen] = useState(false);
   const [previewCanvas, setPreviewCanvas] = useState<HTMLCanvasElement | null>(null);
-  const zoomEnabled = loadState === 'ready' && mode !== 'masks';
+  const zoomEnabled = editor.loadState === 'ready' && editor.mode !== 'masks';
   const { viewportRef, contentRef, touchLocked, resetZoom } = useModalSlideZoom({
-    photoId: editorSessionId,
-    shouldRender: loadState === 'ready',
+    photoId: editor.editorSessionId,
+    shouldRender: editor.loadState === 'ready',
     isActive: zoomEnabled,
     onZoomChange: ignoreZoomChange,
   });
 
   function requestClose() {
-    if (isDirty) {
+    if (editor.isDirty) {
       setDiscardDialogOpen(true);
       return;
     }
     onClose();
   }
 
-  const onEscapeClose = useEffectEvent(() => {
-    requestClose();
+  usePhotoEditorHotkeys({
+    saveDialogOpen,
+    discardDialogOpen,
+    zoomEnabled,
+    touchLocked,
+    onEscape: requestClose,
+    onResetZoom: resetZoom,
+    onUndo: editor.undo,
+    onRedo: editor.redo,
   });
-
-  const onResetZoomShortcut = useEffectEvent(() => {
-    if (!zoomEnabled || !touchLocked) return;
-    resetZoom();
-  });
-
-  const onUndoShortcut = useEffectEvent(() => {
-    undo();
-  });
-
-  const onRedoShortcut = useEffectEvent(() => {
-    redo();
-  });
-
-  useEffect(() => {
-    function isTypingTarget(target: EventTarget | null): boolean {
-      if (!(target instanceof HTMLElement)) return false;
-      if (target.isContentEditable) return true;
-      if (target instanceof HTMLTextAreaElement) return true;
-      if (target instanceof HTMLInputElement) {
-        return !['button', 'checkbox', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(
-          target.type
-        );
-      }
-      return false;
-    }
-
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        if (saveDialogOpen || discardDialogOpen) return;
-        event.preventDefault();
-        onEscapeClose();
-        return;
-      }
-      if ((event.metaKey || event.ctrlKey) && (event.key === '0' || event.code === 'Digit0')) {
-        if (saveDialogOpen || discardDialogOpen) return;
-        event.preventDefault();
-        onResetZoomShortcut();
-        return;
-      }
-      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-      if (isTypingTarget(event.target)) return;
-      const isZ = event.code === 'KeyZ' || event.key.toLowerCase() === 'z';
-      const isY = event.code === 'KeyY' || event.key.toLowerCase() === 'y';
-      if (isZ && !event.shiftKey) {
-        event.preventDefault();
-        event.stopPropagation();
-        onUndoShortcut();
-        return;
-      }
-      if ((isZ && event.shiftKey) || (isY && !event.shiftKey)) {
-        event.preventDefault();
-        event.stopPropagation();
-        onRedoShortcut();
-      }
-    }
-    globalThis.addEventListener('keydown', onKeyDown, true);
-    return () => globalThis.removeEventListener('keydown', onKeyDown, true);
-  }, [saveDialogOpen, discardDialogOpen]);
 
   async function handleDownload() {
-    await download(saveFilename);
+    await editor.download(editor.saveFilename);
     setSaveDialogOpen(false);
   }
 
   async function handleSaveToGallery(galleryId: string) {
-    await saveToGallery(saveFilename, galleryId);
+    await editor.saveToGallery(editor.saveFilename, galleryId);
     setSaveDialogOpen(false);
     onClose();
   }
 
   const sidePanel = (
     <EditorSidePanel
-      mode={mode}
-      setMode={setMode}
-      settings={settings}
-      setAdjustment={setAdjustment}
-      setEffect={setEffect}
-      setColorWheel={setColorWheel}
-      setColorWheelLuminance={setColorWheelLuminance}
-      setColorGradingGlobal={setColorGradingGlobal}
-      setHsl={setHsl}
-      setCurvePoints={setCurvePoints}
-      masks={settings.masks}
-      activeMaskId={activeMaskId}
-      activeComponentId={activeComponentId}
-      activeMaskSettings={activeMask?.settings ?? null}
-      brush={brush}
-      setActiveMaskId={setActiveMaskId}
-      setActiveComponentId={setActiveComponentId}
-      addMask={addMask}
-      deleteMask={deleteMask}
-      renameMask={renameMask}
-      deleteMaskComponent={deleteMaskComponent}
-      renameMaskComponent={renameMaskComponent}
-      setMaskInvert={setMaskInvert}
-      setMaskAmount={setMaskAmount}
-      setBrush={setBrush}
-      setCombineMode={setCombineMode}
-      applyAiMask={applyAiMask}
-      setColorRangeParams={setColorRangeParams}
-      setLuminanceRangeParams={setLuminanceRangeParams}
-      aiMaskLoading={aiMaskLoading}
-      aiMaskError={aiMaskError}
-      setMaskAdjustment={setMaskAdjustment}
-      setMaskColorWheel={setMaskColorWheel}
-      setMaskColorWheelLuminance={setMaskColorWheelLuminance}
-      setMaskColorGradingGlobal={setMaskColorGradingGlobal}
-      setMaskHsl={setMaskHsl}
-      setMaskCurvePoints={setMaskCurvePoints}
-      setMaskOrtonAmount={setMaskOrtonAmount}
-      builtInPresets={builtInPresets}
-      customPresets={customPresets}
-      favoritePresetIds={favoritePresetIds}
-      applyBuiltInPreset={applyBuiltInPreset}
-      applyCustomPreset={applyCustomPreset}
-      saveCurrentAsPreset={saveCurrentAsPreset}
-      renamePreset={renamePreset}
-      overwritePreset={overwritePreset}
-      toggleFavoritePreset={toggleFavoritePreset}
-      historyEntries={historyEntries}
-      activeHistoryIndex={activeHistoryIndex}
-      jumpToHistory={jumpToHistory}
-      snapshots={snapshots}
-      createSnapshot={createSnapshot}
-      renameSnapshot={renameSnapshot}
-      deleteSnapshot={deleteSnapshot}
-      restoreSnapshot={restoreSnapshot}
+      mode={editor.mode}
+      setMode={editor.setMode}
+      settings={editor.settings}
+      setAdjustment={editor.setAdjustment}
+      setEffect={editor.setEffect}
+      setColorWheel={editor.setColorWheel}
+      setColorWheelLuminance={editor.setColorWheelLuminance}
+      setColorGradingGlobal={editor.setColorGradingGlobal}
+      setHsl={editor.setHsl}
+      setCurvePoints={editor.setCurvePoints}
+      masks={editor.settings.masks}
+      activeMaskId={editor.activeMaskId}
+      activeComponentId={editor.activeComponentId}
+      activeMaskSettings={editor.activeMask?.settings ?? null}
+      brush={editor.brush}
+      setActiveMaskId={editor.setActiveMaskId}
+      setActiveComponentId={editor.setActiveComponentId}
+      addMask={editor.addMask}
+      deleteMask={editor.deleteMask}
+      renameMask={editor.renameMask}
+      deleteMaskComponent={editor.deleteMaskComponent}
+      renameMaskComponent={editor.renameMaskComponent}
+      setMaskInvert={editor.setMaskInvert}
+      setMaskAmount={editor.setMaskAmount}
+      setBrush={editor.setBrush}
+      setCombineMode={editor.setCombineMode}
+      applyAiMask={editor.applyAiMask}
+      setColorRangeParams={editor.setColorRangeParams}
+      setLuminanceRangeParams={editor.setLuminanceRangeParams}
+      aiMaskLoading={editor.aiMaskLoading}
+      aiMaskError={editor.aiMaskError}
+      setMaskAdjustment={editor.setMaskAdjustment}
+      setMaskColorWheel={editor.setMaskColorWheel}
+      setMaskColorWheelLuminance={editor.setMaskColorWheelLuminance}
+      setMaskColorGradingGlobal={editor.setMaskColorGradingGlobal}
+      setMaskHsl={editor.setMaskHsl}
+      setMaskCurvePoints={editor.setMaskCurvePoints}
+      setMaskOrtonAmount={editor.setMaskOrtonAmount}
+      builtInPresets={editor.builtInPresets}
+      customPresets={editor.customPresets}
+      favoritePresetIds={editor.favoritePresetIds}
+      applyBuiltInPreset={editor.applyBuiltInPreset}
+      applyCustomPreset={editor.applyCustomPreset}
+      saveCurrentAsPreset={editor.saveCurrentAsPreset}
+      renamePreset={editor.renamePreset}
+      overwritePreset={editor.overwritePreset}
+      toggleFavoritePreset={editor.toggleFavoritePreset}
+      historyEntries={editor.historyEntries}
+      activeHistoryIndex={editor.activeHistoryIndex}
+      jumpToHistory={editor.jumpToHistory}
+      snapshots={editor.snapshots}
+      createSnapshot={editor.createSnapshot}
+      renameSnapshot={editor.renameSnapshot}
+      deleteSnapshot={editor.deleteSnapshot}
+      restoreSnapshot={editor.restoreSnapshot}
     />
   );
 
   return (
     <div className='fixed inset-0 z-200 flex flex-col bg-background'>
       <EditorToolbar
-        filename={displayFilename}
-        canUndo={canUndo}
-        canRedo={canRedo}
+        filename={editor.displayFilename}
+        canUndo={editor.canUndo}
+        canRedo={editor.canRedo}
         canResetZoom={zoomEnabled && touchLocked}
-        beforeAfter={beforeAfter}
-        isSaving={isSaving}
-        saveLabel={isLocal ? 'Download' : 'Save as new'}
-        onUndo={undo}
-        onRedo={redo}
-        onReset={resetAll}
+        beforeAfter={editor.beforeAfter}
+        isSaving={editor.isSaving}
+        saveLabel={editor.isLocal ? 'Download' : 'Save as new'}
+        onUndo={editor.undo}
+        onRedo={editor.redo}
+        onReset={editor.resetAll}
         onResetZoom={resetZoom}
-        onBeforeAfterChange={setBeforeAfter}
+        onBeforeAfterChange={editor.setBeforeAfter}
         onDiscard={requestClose}
         onSaveClick={() => setSaveDialogOpen(true)}
       />
 
       <div className={cn('flex flex-1 overflow-hidden', isMobile && 'flex-col')}>
-        <div
-          ref={viewportRef}
-          className={cn(
-            'relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black',
-            zoomEnabled && 'touch-none'
-          )}
-        >
-          {loadState === 'loading' && (
-            <div className='absolute inset-0 z-10 flex items-center justify-center p-4'>
-              <div className='aspect-4/5 size-full max-h-full max-w-full rounded-lg skeleton' />
-            </div>
-          )}
-
-          {loadState === 'error' && (
-            <div className='absolute inset-0 z-10 flex items-center justify-center'>
-              <div className='max-w-sm text-center text-sm text-white/80'>{errorMessage}</div>
-            </div>
-          )}
-
-          <div ref={contentRef} className={cn('relative flex size-full items-center justify-center origin-center p-4', zoomEnabled && 'will-change-transform')}>
-            <canvas
-              ref={(node) => {
-                previewCanvasRef.current = node;
-                setPreviewCanvas(node);
-              }}
-              className={cn('max-h-full max-w-full', loadState !== 'ready' && 'hidden')}
-            />
-            <MaskPaintOverlay
-              enabled={loadState === 'ready' && mode === 'masks' && activeMaskId !== null}
-              showGuides={maskOverlayVisible}
-              canvas={previewCanvas}
-              brush={brush}
-              paintOriginUv={paintOriginUv}
-              tipUv={tipUv}
-              onPaintOriginChange={setPaintOriginUv}
-              onTipChange={setTipUv}
-              onBeginStroke={beginMaskStroke}
-              onStroke={continueMaskStroke}
-              onBeginShapeMove={beginMaskShapeMove}
-              onShapeMove={continueMaskShapeMove}
-              onBeginFeatherAdjust={beginMaskFeatherAdjust}
-              onFeatherChange={(feather) => setBrush({ feather })}
-              onEndStroke={endMaskStroke}
-            />
-            {aiMaskLoading && loadState === 'ready' && (
-              <div className='pointer-events-none absolute inset-0 z-30 flex items-center justify-center'>
-                <Loader2 className='size-10 animate-spin text-white drop-shadow-md' aria-label='Running AI mask' />
-              </div>
-            )}
-          </div>
-        </div>
+        <PhotoEditorCanvas
+          loadState={editor.loadState}
+          errorMessage={editor.errorMessage}
+          mode={editor.mode}
+          activeMaskId={editor.activeMaskId}
+          maskOverlayVisible={editor.maskOverlayVisible}
+          zoomEnabled={zoomEnabled}
+          aiMaskLoading={editor.aiMaskLoading}
+          brush={editor.brush}
+          paintOriginUv={editor.paintOriginUv}
+          tipUv={editor.tipUv}
+          viewportRef={viewportRef}
+          contentRef={contentRef}
+          previewCanvasRef={editor.previewCanvasRef}
+          previewCanvas={previewCanvas}
+          onPreviewCanvasChange={setPreviewCanvas}
+          onPaintOriginChange={editor.setPaintOriginUv}
+          onTipChange={editor.setTipUv}
+          onBeginStroke={editor.beginMaskStroke}
+          onStroke={editor.continueMaskStroke}
+          onBeginShapeMove={editor.beginMaskShapeMove}
+          onShapeMove={editor.continueMaskShapeMove}
+          onBeginFeatherAdjust={editor.beginMaskFeatherAdjust}
+          onFeatherChange={(feather) => editor.setBrush({ feather })}
+          onEndStroke={editor.endMaskStroke}
+        />
 
         {isMobile ? (
           <CollapsibleEditorPanel>{sidePanel}</CollapsibleEditorPanel>
@@ -346,12 +183,12 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
 
       <SaveDialog
         open={saveDialogOpen}
-        filename={saveFilename}
-        isSaving={isSaving}
-        isLocal={isLocal}
+        filename={editor.saveFilename}
+        isSaving={editor.isSaving}
+        isLocal={editor.isLocal}
         canSaveToGallery={isAdmin}
-        defaultGalleryId={defaultGalleryId}
-        onFilenameChange={setSaveFilename}
+        defaultGalleryId={editor.defaultGalleryId}
+        onFilenameChange={editor.setSaveFilename}
         onOpenChange={setSaveDialogOpen}
         onDownload={handleDownload}
         onSaveToGallery={handleSaveToGallery}
@@ -365,7 +202,7 @@ export function PhotoEditor({ source, onClose, onSaved }: PhotoEditorProps) {
         confirmLabel='Discard'
         onConfirm={() => {
           setDiscardDialogOpen(false);
-          resetAll();
+          editor.resetAll();
           onClose();
         }}
       />

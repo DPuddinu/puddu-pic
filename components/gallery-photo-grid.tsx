@@ -1,6 +1,6 @@
 'use client';
 
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LazyMotion, domAnimation, m } from 'motion/react';
 import { PhotoCard, PhotoCardSkeleton } from '@/components/photo-card';
 
 interface GalleryPhoto {
@@ -79,50 +79,52 @@ export function GalleryPhotoGrid({
   }
 
   return (
-    <>
-      <div className='grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3'>
-        <AnimatePresence mode='popLayout' initial={false}>
-          {photos.map((photo) => (
-            <motion.div
-              key={photo.id}
-              layout
-              initial={photoMotion.initial}
-              animate={photoMotion.animate}
-              exit={photoMotion.exit}
-              transition={photoMotion.transition}
-            >
-              <PhotoCard
-                id={photo.id}
-                imageUrl={photo.imageUrl}
-                avgRating={photo.avgRating}
-                userRating={photo.userRating}
-                totalRatings={photo.totalRatings}
-                color={photo.color}
-                caption={photo.caption}
-                filename={photo.filename}
-                isSelected={selectedPhotoIds.has(photo.id)}
-                onImageClick={() => onImageClick(photo.id)}
-                onSelectClick={(e) => onSelectClick(e, photo.id)}
-                onRateOptimistic={(newRating) => onRateOptimistic(photo.id, newRating)}
-                onRateConfirmed={(result) => onRateConfirmed(photo.id, result)}
-                onColorOptimistic={(newColor) => onColorOptimistic(photo.id, newColor)}
-                onColorConfirmed={(result) => onColorConfirmed(photo.id, result)}
-                onDeleted={onDeleted}
-              />
-            </motion.div>
-          ))}
-        </AnimatePresence>
-      </div>
-
-      <div ref={loadMoreRef} className='mt-8 flex justify-center py-4'>
-        {status === 'LoadingMore' && (
-          <div className='grid w-full grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3'>
-            {Array.from({ length: 3 }).map((_, i) => (
-              <PhotoCardSkeleton key={`loading-skeleton-${galleryId}-${i}`} />
+    <LazyMotion features={domAnimation}>
+      <>
+        <div className='grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3'>
+          <AnimatePresence mode='popLayout' initial={false}>
+            {photos.map((photo) => (
+              <m.div
+                key={photo.id}
+                layout
+                initial={photoMotion.initial}
+                animate={photoMotion.animate}
+                exit={photoMotion.exit}
+                transition={photoMotion.transition}
+              >
+                <PhotoCard
+                  id={photo.id}
+                  imageUrl={photo.imageUrl}
+                  avgRating={photo.avgRating}
+                  userRating={photo.userRating}
+                  totalRatings={photo.totalRatings}
+                  color={photo.color}
+                  caption={photo.caption}
+                  filename={photo.filename}
+                  isSelected={selectedPhotoIds.has(photo.id)}
+                  onImageClick={() => onImageClick(photo.id)}
+                  onSelectClick={(e) => onSelectClick(e, photo.id)}
+                  onRateOptimistic={(newRating) => onRateOptimistic(photo.id, newRating)}
+                  onRateConfirmed={(result) => onRateConfirmed(photo.id, result)}
+                  onColorOptimistic={(newColor) => onColorOptimistic(photo.id, newColor)}
+                  onColorConfirmed={(result) => onColorConfirmed(photo.id, result)}
+                  onDeleted={onDeleted}
+                />
+              </m.div>
             ))}
-          </div>
-        )}
-      </div>
-    </>
+          </AnimatePresence>
+        </div>
+
+        <div ref={loadMoreRef} className='mt-8 flex justify-center py-4'>
+          {status === 'LoadingMore' && (
+            <div className='grid w-full grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3'>
+              {Array.from({ length: 3 }).map((_, i) => (
+                <PhotoCardSkeleton key={`loading-skeleton-${galleryId}-${i}`} />
+              ))}
+            </div>
+          )}
+        </div>
+      </>
+    </LazyMotion>
   );
 }

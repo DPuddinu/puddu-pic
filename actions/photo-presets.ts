@@ -92,13 +92,6 @@ export async function updatePhotoPresetAction(
   return preset;
 }
 
-export async function deletePhotoPresetAction(id: string): Promise<void> {
-  await requireAuth();
-  await db.delete(photoPresetFavorites).where(eq(photoPresetFavorites.presetId, id));
-  await db.delete(photoPresets).where(eq(photoPresets.id, id));
-  revalidatePath('/');
-}
-
 export async function listFavoritePresetIdsAction(): Promise<string[]> {
   await requireAuth();
 

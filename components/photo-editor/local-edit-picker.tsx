@@ -23,12 +23,15 @@ interface RecentRow {
   readonly editedAt: number;
 }
 
+let editedAtFormatter: Intl.DateTimeFormat | undefined;
+
 function formatEditedAt(editedAt: number): string {
   try {
-    return new Intl.DateTimeFormat(undefined, {
+    editedAtFormatter ??= new Intl.DateTimeFormat(undefined, {
       dateStyle: 'medium',
       timeStyle: 'short',
-    }).format(editedAt);
+    });
+    return editedAtFormatter.format(editedAt);
   } catch {
     return '';
   }

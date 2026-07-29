@@ -137,22 +137,24 @@ export async function savePersistedLocalSourceCache(
       await idbRequest(store.put(record, key));
       const keys = await idbRequest(store.getAllKeys());
       if (keys.length > MAX_PERSISTED) {
-        const entries: { key: IDBValidKey; editedAt: number }[] = [];
-        for (const entryKey of keys) {
-          const value = await idbRequest(store.get(entryKey));
-          entries.push({
+        const values = await Promise.all(keys.map((entryKey) => idbRequest(store.get(entryKey))));
+        const entries = keys.map((entryKey, index) => {
+          const value = values[index];
+          return {
             key: entryKey,
             editedAt: isPersistedRecord(value) ? value.editedAt : 0,
-          });
-        }
+          };
+        });
         entries.sort((a, b) => b.editedAt - a.editedAt);
-        for (const stale of entries.slice(MAX_PERSISTED)) {
-          const value = await idbRequest(store.get(stale.key));
-          if (isPersistedRecord(value) && value.kind === 'raster') {
-            value.bitmap.close();
-          }
-          await idbRequest(store.delete(stale.key));
-        }
+        await Promise.all(
+          entries.slice(MAX_PERSISTED).map(async (stale) => {
+            const value = await idbRequest(store.get(stale.key));
+            if (isPersistedRecord(value) && value.kind === 'raster') {
+              value.bitmap.close();
+            }
+            await idbRequest(store.delete(stale.key));
+          })
+        );
       }
       await txDone(tx);
     } finally {

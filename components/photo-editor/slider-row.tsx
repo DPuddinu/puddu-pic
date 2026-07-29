@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { Slider } from '@/components/ui/slider';
 
 interface SliderRowProps {
@@ -30,9 +30,11 @@ export function SliderRow({ label, value, min, max, step = 1, defaultValue = 0, 
   const dirtyRef = useRef(false);
   const committedRef = useRef(false);
 
-  if (!dirtyRef.current) {
-    latestRef.current = safeValue;
-  }
+  useEffect(() => {
+    if (!dirtyRef.current) {
+      latestRef.current = safeValue;
+    }
+  }, [safeValue]);
 
   function clamp(next: unknown): number {
     return Math.min(max, Math.max(min, toFiniteNumber(next, defaultValue)));

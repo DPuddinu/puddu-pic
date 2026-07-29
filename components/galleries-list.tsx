@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState, useOptimistic, startTransition } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LazyMotion, domAnimation, m } from 'motion/react';
 import { usePhotoStore } from '@/lib/store';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -151,83 +151,77 @@ export function GalleriesList({
   const usagePercent = storageUsage ? (storageUsage.usedBytes / storageUsage.limit) * 100 : 0;
 
   return (
-    <div className='flex-1 bg-zinc-50 dark:bg-black p-8'>
-      <div className='container mx-auto max-w-5xl space-y-8'>
-        <div className='flex flex-col gap-2'>
-          <h1 className='text-3xl font-bold tracking-tight'>Gallery Management</h1>
-          <p className='text-muted-foreground'>Create and manage your client photo galleries.</p>
-        </div>
+    <LazyMotion features={domAnimation}>
+      <div className='flex-1 bg-zinc-50 dark:bg-black p-8'>
+        <div className='container mx-auto max-w-5xl space-y-8'>
+          <div className='flex flex-col gap-2'>
+            <h1 className='text-3xl font-bold tracking-tight'>Gallery Management</h1>
+            <p className='text-muted-foreground'>Create and manage your client photo galleries.</p>
+          </div>
 
-        <div className='grid grid-cols-1 md:grid-cols-3 gap-6'>
-          <Card className='md:col-span-2'>
-            <CardHeader>
-              <CardTitle>Storage Usage</CardTitle>
-              <CardDescription>Monitor your Cloudflare R2 storage limits.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className='flex items-center gap-4'>
-                <div className='p-3 bg-primary/10 rounded-full'>
-                  <Database className='size-6 text-primary' />
-                </div>
-                <div className='flex-1 space-y-2'>
-                  <div className='flex justify-between text-sm font-medium'>
-                    <span>
-                      {formatBytes(storageUsage?.usedBytes ?? 0)} / {formatBytes(storageUsage?.limit ?? 0)}
-                      {' · '}
-                      {storageUsage?.count ?? 0} photos
-                    </span>
-                    <span>{usagePercent.toFixed(2)}% used</span>
+          <div className='grid grid-cols-1 md:grid-cols-3 gap-6'>
+            <Card className='md:col-span-2'>
+              <CardHeader>
+                <CardTitle>Storage Usage</CardTitle>
+                <CardDescription>Monitor your Cloudflare R2 storage limits.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className='flex items-center gap-4'>
+                  <div className='p-3 bg-primary/10 rounded-full'>
+                    <Database className='size-6 text-primary' />
                   </div>
-                  <div className='h-2.5 w-full bg-secondary rounded-full overflow-hidden'>
-                    <div className='h-full bg-primary' style={{ width: `${usagePercent}%` }} />
+                  <div className='flex-1 space-y-2'>
+                    <div className='flex justify-between text-sm font-medium'>
+                      <span>
+                        {formatBytes(storageUsage?.usedBytes ?? 0)} / {formatBytes(storageUsage?.limit ?? 0)}
+                        {' · '}
+                        {storageUsage?.count ?? 0} photos
+                      </span>
+                      <span>{usagePercent.toFixed(2)}% used</span>
+                    </div>
+                    <div className='h-2.5 w-full bg-secondary rounded-full overflow-hidden'>
+                      <div className='h-full bg-primary' style={{ width: `${usagePercent}%` }} />
+                    </div>
                   </div>
                 </div>
-              </div>
-            </CardContent>
-          </Card>
+              </CardContent>
+            </Card>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>New Gallery</CardTitle>
-              <CardDescription>Create a new empty gallery.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form
-                className='space-y-4'
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  handleCreate();
-                }}
-              >
-                <Input
-                  placeholder='Gallery name...'
-                  ref={inputRef}
-                />
-                <Button className='w-full' type='submit' disabled={isCreating}>
-                  {isCreating ? <Loader2 className='size-4 animate-spin' /> : <Plus className='size-4 mr-2' />}
-                  Create
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-        </div>
+            <Card>
+              <CardHeader>
+                <CardTitle>New Gallery</CardTitle>
+                <CardDescription>Create a new empty gallery.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className='space-y-4'>
+                  <Input
+                    placeholder='Gallery name...'
+                    ref={inputRef}
+                  />
+                  <Button className='w-full' type='button' disabled={isCreating} onClick={handleCreate}>
+                    {isCreating ? <Loader2 className='size-4 animate-spin' /> : <Plus className='size-4 mr-2' />}
+                    Create
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
 
-        <div className='grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6'>
-          {galleries === undefined ? (
-            [1, 2, 3].map((id) => (
-              <Card key={`skeleton-${id}`}>
-                <div className='aspect-video skeleton' />
-                <CardContent className='p-4 space-y-2'>
-                  <div className='h-4 w-3/4 rounded skeleton' />
-                  <div className='h-3 w-1/2 rounded skeleton' />
-                </CardContent>
-              </Card>
-            ))
-          ) : (
-            <>
-              <AnimatePresence mode='popLayout' initial={false}>
-                {optimisticGalleries.map((gallery) => (
-                  <motion.div
+          <div className='grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6'>
+            {galleries === undefined &&
+              [1, 2, 3].map((id) => (
+                <Card key={`skeleton-${id}`}>
+                  <div className='aspect-video skeleton' />
+                  <CardContent className='p-4 space-y-2'>
+                    <div className='h-4 w-3/4 rounded skeleton' />
+                    <div className='h-3 w-1/2 rounded skeleton' />
+                  </CardContent>
+                </Card>
+              ))}
+            <AnimatePresence mode='popLayout' initial={false}>
+              {galleries !== undefined &&
+                optimisticGalleries.map((gallery) => (
+                  <m.div
                     key={gallery.id}
                     layout
                     initial={galleryMotion.initial}
@@ -292,34 +286,33 @@ export function GalleriesList({
                         )}
                       </CardHeader>
                     </Card>
-                  </motion.div>
+                  </m.div>
                 ))}
-              </AnimatePresence>
-              {optimisticGalleries.length === 0 && (
-                <div className='col-span-full py-20 text-center border-2 border-dashed rounded-xl'>
-                  <Folder className='size-12 mx-auto text-muted-foreground/30 mb-4' />
-                  <p className='text-muted-foreground'>No galleries created yet.</p>
-                </div>
-              )}
-            </>
-          )}
+            </AnimatePresence>
+            {galleries !== undefined && optimisticGalleries.length === 0 && (
+              <div className='col-span-full py-20 text-center border-2 border-dashed rounded-xl'>
+                <Folder className='size-12 mx-auto text-muted-foreground/30 mb-4' />
+                <p className='text-muted-foreground'>No galleries created yet.</p>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
 
-      <ConfirmDialog
-        open={deleteGalleryId !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeleteGalleryId(null);
-        }}
-        title='Delete gallery?'
-        description='This will permanently delete this gallery and all its photos. This cannot be undone.'
-        onConfirm={() => {
-          if (!deleteGalleryId) return;
-          const id = deleteGalleryId;
-          setDeleteGalleryId(null);
-          handleDelete(id);
-        }}
-      />
-    </div>
+        <ConfirmDialog
+          open={deleteGalleryId !== null}
+          onOpenChange={(open) => {
+            if (!open) setDeleteGalleryId(null);
+          }}
+          title='Delete gallery?'
+          description='This will permanently delete this gallery and all its photos. This cannot be undone.'
+          onConfirm={() => {
+            if (!deleteGalleryId) return;
+            const id = deleteGalleryId;
+            setDeleteGalleryId(null);
+            handleDelete(id);
+          }}
+        />
+      </div>
+    </LazyMotion>
   );
 }

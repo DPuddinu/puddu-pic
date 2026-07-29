@@ -55,7 +55,7 @@ interface EditorSidePanelProps {
   readonly brush: BrushToolState;
   readonly setActiveMaskId: (id: string) => void;
   readonly setActiveComponentId: (id: string) => void;
-  readonly addMask: () => void;
+  readonly addMask: () => string;
   readonly deleteMask: (id: string) => void;
   readonly renameMask: (id: string, name: string) => void;
   readonly deleteMaskComponent: (maskId: string, componentId: string) => void;
@@ -64,7 +64,7 @@ interface EditorSidePanelProps {
   readonly setMaskAmount: (id: string, amount: number, opts?: { commit?: boolean }) => void;
   readonly setBrush: (patch: Partial<BrushToolState>) => void;
   readonly setCombineMode: (mode: MaskCombineMode | null) => void;
-  readonly applyAiMask: (kind: AiMaskKind) => void;
+  readonly applyAiMask: (kind: AiMaskKind, maskId?: string) => void;
   readonly setColorRangeParams: (patch: Partial<MaskColorRange>, opts?: { commit?: boolean }) => void;
   readonly setLuminanceRangeParams: (patch: Partial<MaskLuminanceRange>, opts?: { commit?: boolean }) => void;
   readonly aiMaskLoading: boolean;

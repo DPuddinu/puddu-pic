@@ -212,26 +212,6 @@ export interface RawDecodeOptions {
   readonly halfSize?: boolean;
 }
 
-/**
- * Reads only the JPEG preview Fujifilm/Canon/Nikon embed in their RAW files.
- * Costs a few milliseconds versus seconds for a real demosaic, so it is worth
- * showing while the full decode runs.
- */
-export async function decodeRawThumbnailBlob(bytes: ArrayBuffer): Promise<Blob | null> {
-  const LibRaw = (await import('libraw-wasm')).default;
-  const raw = new LibRaw();
-  try {
-    await raw.open(transferableCopy(bytes), { useCameraWb: true });
-    const thumbnail = await raw.thumbnailData();
-    if (!thumbnail || thumbnail.format !== 'jpeg' || thumbnail.data.length === 0) return null;
-    return new Blob([new Uint8Array(thumbnail.data)], { type: 'image/jpeg' });
-  } catch {
-    return null;
-  } finally {
-    raw.dispose();
-  }
-}
-
 export async function decodeRawBytesToFloat(
   bytes: ArrayBuffer,
   options: RawDecodeOptions = {}

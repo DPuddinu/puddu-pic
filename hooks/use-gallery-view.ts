@@ -187,6 +187,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     setPhotoInUrl(null);
   });
 
+  // react-doctor-disable-next-line react-hooks-js/set-state-in-effect
   useEffect(() => {
     onLoadFirstPage();
   }, [galleryId, fingerprint, sortOrder, filters.minRating, filters.color, searchTerm]);
@@ -343,6 +344,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     threshold: 0.1,
   });
 
+  // react-doctor-disable-next-line react-hooks-js/set-state-in-effect
   useEffect(() => {
     if (entry?.isIntersecting && status === 'CanLoadMore') {
       onLoadMorePage();
@@ -366,6 +368,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
         return index === -1 ? null : index;
       })();
 
+  // react-doctor-disable-next-line react-hooks-js/set-state-in-effect
   useEffect(() => {
     if (!photoIdFromUrl || status === 'LoadingFirstPage') return;
     const found = filteredPhotos.some((photo) => photo.id === photoIdFromUrl);

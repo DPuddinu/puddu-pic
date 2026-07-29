@@ -46,12 +46,14 @@ async function assertPhotoExists(photoId: string): Promise<void> {
 export async function getPhotoEditAction(photoId: string): Promise<PhotoEditDocument | null> {
   await requireAuth();
 
-  const editRow = await db.select().from(photoEdits).where(eq(photoEdits.photoId, photoId)).then((rows) => rows[0]);
-  const snapshotRows = await db
-    .select()
-    .from(photoEditSnapshots)
-    .where(eq(photoEditSnapshots.photoId, photoId))
-    .orderBy(desc(photoEditSnapshots.createdAt));
+  const [editRow, snapshotRows] = await Promise.all([
+    db.select().from(photoEdits).where(eq(photoEdits.photoId, photoId)).then((rows) => rows[0]),
+    db
+      .select()
+      .from(photoEditSnapshots)
+      .where(eq(photoEditSnapshots.photoId, photoId))
+      .orderBy(desc(photoEditSnapshots.createdAt)),
+  ]);
 
   const snapshots: PhotoEditSnapshot[] = [];
   for (const row of snapshotRows) {

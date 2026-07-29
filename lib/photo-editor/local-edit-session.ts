@@ -116,9 +116,7 @@ async function makeThumbnail(file: File): Promise<Blob | null> {
 async function pruneRecentsInStore(store: IDBObjectStore): Promise<void> {
   const all = await idbRequest(store.getAll());
   const records = all.filter(isRecentRecord).sort((a, b) => b.editedAt - a.editedAt);
-  for (const record of records.slice(MAX_RECENTS)) {
-    await idbRequest(store.delete(record.id));
-  }
+  await Promise.all(records.slice(MAX_RECENTS).map((record) => idbRequest(store.delete(record.id))));
 }
 
 export async function saveLocalEditSession(file: File): Promise<void> {

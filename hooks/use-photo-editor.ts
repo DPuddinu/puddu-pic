@@ -94,9 +94,14 @@ import {
   rgbaFromImageBitmap,
   sampleRgbaAtUv,
 } from '@/lib/photo-editor/mask-range';
-import { buildAiMaskSettings } from '@/lib/photo-editor/ai-mask';
+import { runAiMaskJob } from '@/lib/photo-editor/ai-mask-job';
 import { clearEditorDraft, loadEditorDraft, saveEditorDraft } from '@/lib/photo-editor/draft-storage';
 import { resolveActiveMaskId } from '@/lib/photo-editor/resolve-active-mask';
+import {
+  applyPreviewSourceToRenderer,
+  recoverPreviewRenderer,
+  type PreviewSourceBackup,
+} from '@/lib/photo-editor/gpu-recovery';
 import {
   ADJUSTMENT_LABELS,
   EFFECT_LABELS,
@@ -486,11 +491,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   const previewRendererRef = useRef<PhotoEditorRenderer | null>(null);
   const sourceSizeRef = useRef({ width: 0, height: 0 });
   /** CPU-side copy so we can rebuild GPU state after a WebGL context loss (common on mobile PWAs). */
-  const previewSourceRef = useRef<
-    | { readonly kind: 'float'; readonly data: Float32Array; readonly width: number; readonly height: number }
-    | { readonly kind: 'raster'; readonly bitmap: ImageBitmap }
-    | null
-  >(null);
+  const previewSourceRef = useRef<PreviewSourceBackup | null>(null);
   const gpuRecoveringRef = useRef(false);
   /** Full-resolution RAW decode; export waits on this when the preview is a half-size proxy. */
   const fullResUpgradeRef = useRef<Promise<FloatImage> | null>(null);
@@ -502,19 +503,8 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     if (previous?.kind === 'raster') previous.bitmap.close();
   }
 
-  function applyPreviewSource(
-    renderer: PhotoEditorRenderer,
-    backup:
-      | { readonly kind: 'float'; readonly data: Float32Array; readonly width: number; readonly height: number }
-      | { readonly kind: 'raster'; readonly bitmap: ImageBitmap }
-  ) {
-    if (backup.kind === 'float') {
-      renderer.loadFloatImage(backup.data, backup.width, backup.height);
-      sourceSizeRef.current = { width: backup.width, height: backup.height };
-      return;
-    }
-    renderer.loadImage(backup.bitmap, backup.bitmap.width, backup.bitmap.height);
-    sourceSizeRef.current = { width: backup.bitmap.width, height: backup.bitmap.height };
+  function applyPreviewSource(renderer: PhotoEditorRenderer, backup: PreviewSourceBackup) {
+    sourceSizeRef.current = applyPreviewSourceToRenderer(renderer, backup);
   }
 
   function recoverPreviewGpu() {
@@ -527,32 +517,18 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     if (existing && !existing.isContextLost()) return false;
 
     gpuRecoveringRef.current = true;
-    try {
-      existing?.destroy();
-      previewRendererRef.current = null;
-      const width = canvas.width;
-      const height = canvas.height;
-      if (width > 0 && height > 0) {
-        canvas.width = width;
-        canvas.height = height;
-      }
-      const renderer = new PhotoEditorRenderer(canvas);
-      if (renderer.isContextLost()) {
-        renderer.destroy();
-        return false;
-      }
-      applyPreviewSource(renderer, backup);
-      previewRendererRef.current = renderer;
-      startTransition(() => {
-        setPreviewLayoutTick((tick) => tick + 1);
-      });
-      return true;
-    } catch (error: unknown) {
-      console.error('Failed to recover WebGL preview after context loss', error);
-      return false;
-    } finally {
-      gpuRecoveringRef.current = false;
-    }
+    const renderer = recoverPreviewRenderer({
+      canvas,
+      backup,
+      existing,
+    });
+    gpuRecoveringRef.current = false;
+    if (!renderer) return false;
+    previewRendererRef.current = renderer;
+    startTransition(() => {
+      setPreviewLayoutTick((tick) => tick + 1);
+    });
+    return true;
   }
 
   async function buildSegmentationBitmap(loaded: {
@@ -598,11 +574,17 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   const shapeGestureRef = useRef<'create' | 'transform'>('create');
   const settingsRef = useRef(history.present.settings);
   const settings = draftSettings ?? history.present.settings;
-  settingsRef.current = settings;
   const committedSettingsRef = useRef(history.present.settings);
-  committedSettingsRef.current = history.present.settings;
   const draftSettingsRef = useRef(draftSettings);
-  draftSettingsRef.current = draftSettings;
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+  useEffect(() => {
+    committedSettingsRef.current = history.present.settings;
+  }, [history.present.settings]);
+  useEffect(() => {
+    draftSettingsRef.current = draftSettings;
+  }, [draftSettings]);
   const activeMask = settings.masks.find((mask) => mask.id === activeMaskId) ?? null;
   const activeComponent = activeMask?.components.find((component) => component.id === activeComponentId) ?? null;
 
@@ -1068,12 +1050,16 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   }, [settings, beforeAfter, loadState, mode, activeMaskId, maskOverlayVisible, previewLayoutTick]);
 
   function commit(next: PhotoEditSettings, label: string) {
+    settingsRef.current = next;
+    committedSettingsRef.current = next;
     draftSettingsRef.current = null;
     setDraftSettings(null);
     setHistory((current) => pushHistoryIfChanged(current, createHistoryEntry(label, next), MAX_HISTORY_PAST));
   }
 
   function commitPreset(next: PhotoEditSettings, label: string) {
+    settingsRef.current = next;
+    committedSettingsRef.current = next;
     draftSettingsRef.current = null;
     setDraftSettings(null);
     setHistory((current) => {
@@ -1086,6 +1072,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   }
 
   function updateDraft(next: PhotoEditSettings) {
+    settingsRef.current = next;
     draftSettingsRef.current = next;
     setDraftSettings(next);
   }
@@ -1192,7 +1179,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     updateMaskLocal((local) => patchMaskOrtonAmount(local, value), 'Mask Orton', options);
   }
 
-  function addMask() {
+  function addMask(): string {
     const dims = maskDimensionsForSource(sourceSizeRef.current.width, sourceSizeRef.current.height);
     const id = createId();
     const mask = createEmptyMask(id, `Mask ${settings.masks.length + 1}`, dims.width, dims.height);
@@ -1202,6 +1189,7 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     setPendingNewComponent(false);
     setPaintOriginUv(null);
     setTipUv(null);
+    return id;
   }
 
   function deleteMask(maskId: string) {
@@ -1276,9 +1264,10 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     setPendingNewComponent(mode !== null);
   }
 
-  function applyAiMask(kind: AiMaskKind) {
+  function applyAiMask(kind: AiMaskKind, maskIdOverride?: string) {
     if (aiMaskInFlightRef.current) return;
-    if (!activeMaskId) {
+    const maskId = maskIdOverride ?? activeMaskId;
+    if (!maskId) {
       toast.error('Add or select a mask first');
       return;
     }
@@ -1292,7 +1281,6 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
       return;
     }
 
-    const maskId = activeMaskId;
     const currentMask = settingsRef.current.masks.find((item) => item.id === maskId);
     if (!currentMask) {
       toast.error('Mask not found');
@@ -1311,41 +1299,27 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     setAiMaskError(null);
     setMaskOverlayVisible(true);
 
-    void (async () => {
-      try {
-        await new Promise<void>((resolve) => {
-          requestAnimationFrame(() => {
-            requestAnimationFrame(() => resolve());
-          });
-        });
-
-        const latestMask = settingsRef.current.masks.find((item) => item.id === maskId);
-        if (!latestMask) {
-          throw new Error('Mask not found');
-        }
-
-        const result = await buildAiMaskSettings({
-          settings: settingsRef.current,
-          mask: latestMask,
-          kind,
-          combineMode,
-          feather,
-          bitmap,
-        });
+    void runAiMaskJob({
+      getSettings: () => settingsRef.current,
+      maskId,
+      kind,
+      combineMode,
+      feather,
+      bitmap,
+    }).then((result) => {
+      if ('error' in result) {
+        setAiMaskError(result.error);
+        toast.error(result.error);
+      } else {
         commit(result.settings, AI_MASK_LABELS[kind]);
         setActiveComponentIdState(result.componentId);
         setPendingNewComponent(false);
         setBrushState((current) => ({ ...current, combineMode: null }));
         syncMaskGuides(maskId, result.componentId);
-      } catch (error: unknown) {
-        const message = getErrorMessage(error, 'AI mask failed');
-        setAiMaskError(message);
-        toast.error(message);
-      } finally {
-        aiMaskInFlightRef.current = false;
-        setAiMaskLoading(false);
       }
-    })();
+      aiMaskInFlightRef.current = false;
+      setAiMaskLoading(false);
+    });
   }
 
   function applyRangeMaskAt(uvX: number, uvY: number, tool: 'colorRange' | 'luminanceRange') {
@@ -1640,63 +1614,63 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
     const gesture = shapeGestureRef.current;
     if (tool !== 'linear' && tool !== 'radial') return;
 
+    const currentMask = settingsRef.current.masks.find((item) => item.id === maskId);
+    if (!currentMask) return;
+
+    const x0 = startUv.x * currentMask.width;
+    const y0 = startUv.y * currentMask.height;
+    const x1 = uvX * currentMask.width;
+    const y1 = uvY * currentMask.height;
+    const existing = currentMask.components.find((c) => c.id === componentId);
+
+    let syncedLinearFeather: number | null = null;
+    let nextComponent: MaskComponent;
+
+    if (tool === 'linear') {
+      const dirX = x1 - x0;
+      const dirY = y1 - y0;
+      const dragLen = Math.hypot(dirX, dirY);
+      const diagonal = Math.hypot(currentMask.width, currentMask.height) || 1;
+      const featherFromDrag = (dragLen / diagonal) * 100;
+      const linearFeather = gesture === 'create' ? featherFromDrag : feather;
+      if (gesture === 'create') syncedLinearFeather = linearFeather;
+      nextComponent = {
+        id: componentId,
+        name: existing?.name ?? 'Linear',
+        kind: 'linear',
+        mode: existing?.mode ?? 'add',
+        invert: existing?.invert ?? false,
+        linear: { originX: x0, originY: y0, dirX, dirY, feather: linearFeather },
+      };
+    } else {
+      const radius = Math.hypot(x1 - x0, y1 - y0);
+      nextComponent = {
+        id: componentId,
+        name: existing?.name ?? 'Radial',
+        kind: 'radial',
+        mode: existing?.mode ?? 'add',
+        invert: existing?.invert ?? false,
+        radial: { cx: x0, cy: y0, radius, feather },
+      };
+    }
+
     setHistory((current) => {
-      const currentMask = current.present.settings.masks.find((item) => item.id === maskId);
-      if (!currentMask) return current;
-
-      const x0 = startUv.x * currentMask.width;
-      const y0 = startUv.y * currentMask.height;
-      const x1 = uvX * currentMask.width;
-      const y1 = uvY * currentMask.height;
-
-      let syncedLinearFeather: number | null = null;
-      let nextComponent: MaskComponent | null = null;
-
-      if (tool === 'linear') {
-        const dirX = x1 - x0;
-        const dirY = y1 - y0;
-        const dragLen = Math.hypot(dirX, dirY);
-        const diagonal = Math.hypot(currentMask.width, currentMask.height) || 1;
-        const featherFromDrag = (dragLen / diagonal) * 100;
-        const linearFeather = gesture === 'create' ? featherFromDrag : feather;
-        if (gesture === 'create') syncedLinearFeather = linearFeather;
-        nextComponent = {
-          id: componentId,
-          name: currentMask.components.find((c) => c.id === componentId)?.name ?? 'Linear',
-          kind: 'linear',
-          mode: currentMask.components.find((c) => c.id === componentId)?.mode ?? 'add',
-          invert: currentMask.components.find((c) => c.id === componentId)?.invert ?? false,
-          linear: { originX: x0, originY: y0, dirX, dirY, feather: linearFeather },
-        };
-      } else {
-        const radius = Math.hypot(x1 - x0, y1 - y0);
-        nextComponent = {
-          id: componentId,
-          name: currentMask.components.find((c) => c.id === componentId)?.name ?? 'Radial',
-          kind: 'radial',
-          mode: currentMask.components.find((c) => c.id === componentId)?.mode ?? 'add',
-          invert: currentMask.components.find((c) => c.id === componentId)?.invert ?? false,
-          radial: { cx: x0, cy: y0, radius, feather },
-        };
-      }
-
-      if (!nextComponent) return current;
-      const nextMask = upsertMaskComponent(currentMask, nextComponent);
+      const mask = current.present.settings.masks.find((item) => item.id === maskId);
+      if (!mask) return current;
+      const nextMask = upsertMaskComponent(mask, nextComponent);
       const nextSettings = clampSettings({
         ...current.present.settings,
         masks: current.present.settings.masks.map((item) => (item.id === maskId ? nextMask : item)),
       });
-
-      if (syncedLinearFeather !== null) {
-        queueMicrotask(() => {
-          setBrushState((brushState) =>
-            brushState.tool === 'linear' ? { ...brushState, feather: syncedLinearFeather } : brushState
-          );
-        });
-      }
-
       return { ...current, present: withPresentSettings(current.present, nextSettings) };
     });
+
+    if (syncedLinearFeather !== null) {
+      const nextFeather = syncedLinearFeather;
+      setBrushState((brushState) =>
+        brushState.tool === 'linear' ? { ...brushState, feather: nextFeather } : brushState
+      );
+    }
   }
 
   function scheduleLiveMaskPreview(maskId: string) {
