@@ -151,6 +151,8 @@ export interface EditMask {
   readonly alphaBase64: string;
   readonly components: readonly MaskComponent[];
   readonly settings: LocalAdjustSettings;
+  /** How this mask's selection combines with prior masks (Lightroom-style layer refine). */
+  readonly combineWithPrevious?: MaskCombineMode;
 }
 
 export interface PhotoEditSettings {
@@ -815,6 +817,13 @@ function clampMask(mask: EditMask): EditMask {
   const width = Math.max(1, Math.round(mask.width));
   const height = Math.max(1, Math.round(mask.height));
   const components = migrateMaskComponents(mask, width, height);
+  const combineWithPrevious: MaskCombineMode | undefined =
+    mask.combineWithPrevious === 'subtract' || mask.combineWithPrevious === 'intersect'
+      ? mask.combineWithPrevious
+      : mask.combineWithPrevious === 'add'
+        ? 'add'
+        : undefined;
+
   return {
     id: mask.id,
     name: mask.name.trim() || 'Mask',
@@ -825,6 +834,7 @@ function clampMask(mask: EditMask): EditMask {
     alphaBase64: typeof mask.alphaBase64 === 'string' ? mask.alphaBase64 : uint8ToBase64(new Uint8Array(width * height)),
     components,
     settings: clampLocalAdjustSettings(mask.settings ?? defaultLocalAdjustSettings()),
+    ...(combineWithPrevious !== undefined ? { combineWithPrevious } : {}),
   };
 }
 

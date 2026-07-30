@@ -78,6 +78,7 @@ When adding a new kind: pick one storage path (geometry field, top-level `feathe
 9. **No new blend shader** for a new component kind — anything that ends as R8 alpha works with existing `MASK_BLEND` / `MASK_OVERLAY`.
 10. **Presets preserve** `base.masks`; drafts restore `activeMaskId`.
 11. **Clear live mask alpha** after brush stroke ends (`setLiveMaskAlpha`) or preview desyncs.
+12. **Multi-mask refine**: masks after the first may set `combineWithPrevious` (`add` | `subtract` | `intersect`) so layer selection combines like Lightroom; renderer uses `maskLayerBlendWeight` before `MASK_BLEND`.
 
 ## File map
 

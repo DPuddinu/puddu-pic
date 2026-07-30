@@ -79,10 +79,14 @@ export function rasterizeComponent(
   return alpha;
 }
 
-function combineCoverage(out: number, src: number, mode: MaskCombineMode): number {
+export function combineMaskCoverage(out: number, src: number, mode: MaskCombineMode): number {
   if (mode === 'add') return Math.max(out, src);
   if (mode === 'subtract') return out * (1 - src);
   return out * src;
+}
+
+function combineCoverage(out: number, src: number, mode: MaskCombineMode): number {
+  return combineMaskCoverage(out, src, mode);
 }
 
 export function composeMaskAlpha(
@@ -104,6 +108,23 @@ export function composeMaskAlpha(
   }
 
   return out;
+}
+
+export function maskLayerBlendWeight(
+  accumulator: Uint8Array,
+  rawAlpha: Uint8Array,
+  layerMode: MaskCombineMode
+): Uint8Array {
+  const weight = new Uint8Array(rawAlpha.length);
+  for (let p = 0; p < weight.length; p++) {
+    const acc = clamp01((accumulator[p] ?? 0) / 255);
+    const src = clamp01((rawAlpha[p] ?? 0) / 255);
+    const w = layerMode === 'add' ? src : combineMaskCoverage(acc, src, layerMode);
+    weight[p] = Math.round(255 * w);
+    const nextAcc = layerMode === 'add' ? Math.max(acc, src) : combineMaskCoverage(acc, src, layerMode);
+    accumulator[p] = Math.round(255 * nextAcc);
+  }
+  return weight;
 }
 
 export type BrushComposeLayer = {
