@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { globalSettingsWithoutMasks, maskHasLocalEffect, mergeGlobalWithLocal } from '@/lib/photo-editor/mask-merge';
+import { globalSettingsWithoutMasks, maskHasLocalEffect, mergeGlobalWithLocal, cumulativeSettingsThroughMasks } from '@/lib/photo-editor/mask-merge';
 import {
   createDefaultSettings,
   createEmptyMask,
@@ -72,5 +72,33 @@ describe('mask-merge', () => {
     expect(merged.hsl.red.hue).toBe(80);
     expect(merged.hsl.red.saturation).toBe(90);
     expect(merged.hsl.red.luminance).toBe(-90);
+  });
+
+  it('accumulates local settings through stacked masks in order', () => {
+    const global = createDefaultSettings(42);
+    const maskA = {
+      ...createEmptyMask('m1', 'Luminance', 8, 8),
+      settings: {
+        ...defaultLocalAdjustSettings(),
+        adjustments: {
+          ...defaultLocalAdjustSettings().adjustments,
+          exposure: 1,
+        },
+      },
+    };
+    const maskB = {
+      ...createEmptyMask('m2', 'Radial', 8, 8),
+      settings: {
+        ...defaultLocalAdjustSettings(),
+        adjustments: {
+          ...defaultLocalAdjustSettings().adjustments,
+          exposure: 0.5,
+        },
+      },
+    };
+    const firstOnly = cumulativeSettingsThroughMasks(global, [maskA, maskB], 0);
+    expect(firstOnly.adjustments.exposure).toBe(1);
+    const both = cumulativeSettingsThroughMasks(global, [maskA, maskB], 1);
+    expect(both.adjustments.exposure).toBe(1.5);
   });
 });

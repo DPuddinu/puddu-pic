@@ -1,7 +1,11 @@
 import type { FrequencySeparationRetouch, PhotoEditSettings } from '../types';
 import { bakeCurvesLut } from '../curves';
 import { base64ToUint8 } from '../types';
-import { globalSettingsWithoutMasks, maskHasLocalEffect, mergeGlobalWithLocal } from '../mask-merge';
+import {
+  cumulativeSettingsThroughMasks,
+  globalSettingsWithoutMasks,
+  maskHasLocalEffect,
+} from '../mask-merge';
 import {
   bindRenderTarget,
   createFloatSourceTexture,
@@ -508,7 +512,7 @@ export class PhotoEditorRenderer {
     const activeMasks = settings.masks.filter((mask) => mask.amount > 0 && maskHasLocalEffect(mask));
     for (let i = 0; i < activeMasks.length; i++) {
       const mask = activeMasks[i]!;
-      const localSettings = mergeGlobalWithLocal(globalOnly, mask.settings);
+      const localSettings = cumulativeSettingsThroughMasks(globalOnly, activeMasks, i);
       const local = this.renderStack(localSettings, outputWidth, outputHeight, fullWidth, fullHeight, originX, originY, `mask${i}`);
       const maskTex = this.ensureMaskTexture(mask.id, mask.alphaBase64, mask.width, mask.height);
       const blended = this.target(current === this.targets.get('compA') ? 'compB' : 'compA', outputWidth, outputHeight);

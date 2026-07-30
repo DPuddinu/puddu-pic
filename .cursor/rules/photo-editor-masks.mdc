@@ -24,8 +24,8 @@ Pipeline: **geometry/alpha → CPU compose → R8 texture → WebGL mix**.
 
 ```
 global render (masks: [])
-  → for each mask with amount > 0 && maskHasLocalEffect(mask):
-       local = renderStack(mergeGlobalWithLocal(global, mask.settings))
+  → for each mask with amount > 0 && maskHasLocalEffect(mask) (in list order):
+       local = renderStack(cumulativeSettingsThroughMasks(global, activeMasks, index))
        current = MASK_BLEND(base, local, maskAlpha × amount)
 ```
 
