@@ -82,3 +82,16 @@ export function mergeGlobalWithLocal(global: PhotoEditSettings, local: LocalAdju
 export function globalSettingsWithoutMasks(settings: PhotoEditSettings): PhotoEditSettings {
   return { ...settings, masks: [] };
 }
+
+export function cumulativeSettingsThroughMasks(
+  base: PhotoEditSettings,
+  masks: readonly Pick<EditMask, 'settings'>[],
+  throughIndex: number
+): PhotoEditSettings {
+  let accumulated = base;
+  const last = Math.min(throughIndex, masks.length - 1);
+  for (let i = 0; i <= last; i++) {
+    accumulated = mergeGlobalWithLocal(accumulated, masks[i]!.settings);
+  }
+  return accumulated;
+}
