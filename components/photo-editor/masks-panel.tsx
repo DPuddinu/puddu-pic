@@ -82,7 +82,16 @@ export function MasksPanel({
   onSetOrtonAmount,
 }: MasksPanelProps) {
   const active = masks.find((mask) => mask.id === activeMaskId) ?? null;
-  const needsCombine = Boolean(active && active.components.length > 0 && brush.combineMode === null);
+  const activeIndex = active ? masks.findIndex((mask) => mask.id === active.id) : -1;
+  const priorMaskHasComponents =
+    activeIndex > 0 && masks.slice(0, activeIndex).some((mask) => mask.components.length > 0);
+  const showRefine = Boolean(active && (active.components.length > 0 || priorMaskHasComponents));
+  const needsCombine = Boolean(
+    active &&
+      (active.components.length > 0
+        ? brush.combineMode === null
+        : priorMaskHasComponents && !active.combineWithPrevious && brush.combineMode === null)
+  );
 
   function ensureMask(): string {
     if (active) return active.id;
@@ -124,6 +133,7 @@ export function MasksPanel({
           activeSettings={activeSettings}
           brush={brush}
           needsCombine={needsCombine}
+          showRefine={showRefine}
           aiMaskLoading={aiMaskLoading}
           aiMaskError={aiMaskError}
           onBrushChange={onBrushChange}

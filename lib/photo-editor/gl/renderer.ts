@@ -1,11 +1,12 @@
 import type { FrequencySeparationRetouch, PhotoEditSettings } from '../types';
 import { bakeCurvesLut } from '../curves';
-import { base64ToUint8 } from '../types';
+import { base64ToUint8, uint8ToBase64 } from '../types';
 import {
   cumulativeSettingsThroughMasks,
   globalSettingsWithoutMasks,
   maskHasLocalEffect,
 } from '../mask-merge';
+import { maskLayerBlendWeight } from '../mask-compose';
 import {
   bindRenderTarget,
   createFloatSourceTexture,
@@ -510,11 +511,26 @@ export class PhotoEditorRenderer {
     let current = this.renderStack(globalOnly, outputWidth, outputHeight, fullWidth, fullHeight, originX, originY, 'main');
 
     const activeMasks = settings.masks.filter((mask) => mask.amount > 0 && maskHasLocalEffect(mask));
+    const coverageAccumulator =
+      activeMasks.length > 0
+        ? new Uint8Array(activeMasks[0]!.width * activeMasks[0]!.height)
+        : null;
     for (let i = 0; i < activeMasks.length; i++) {
       const mask = activeMasks[i]!;
       const localSettings = cumulativeSettingsThroughMasks(globalOnly, activeMasks, i);
       const local = this.renderStack(localSettings, outputWidth, outputHeight, fullWidth, fullHeight, originX, originY, `mask${i}`);
-      const maskTex = this.ensureMaskTexture(mask.id, mask.alphaBase64, mask.width, mask.height);
+      const rawAlpha = base64ToUint8(mask.alphaBase64);
+      const layerMode = i === 0 ? 'add' : (mask.combineWithPrevious ?? 'add');
+      const blendAlpha =
+        coverageAccumulator !== null
+          ? maskLayerBlendWeight(coverageAccumulator, rawAlpha, layerMode)
+          : rawAlpha;
+      const maskTex = this.ensureMaskTexture(
+        `${mask.id}:blend`,
+        uint8ToBase64(blendAlpha),
+        mask.width,
+        mask.height
+      );
       const blended = this.target(current === this.targets.get('compA') ? 'compB' : 'compA', outputWidth, outputHeight);
       bindRenderTarget(gl, blended);
       this.maskBlendProgram.setUniforms({

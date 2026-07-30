@@ -30,6 +30,7 @@ interface MaskActiveControlsProps {
   readonly activeSettings: LocalAdjustSettings | null;
   readonly brush: BrushToolState;
   readonly needsCombine: boolean;
+  readonly showRefine: boolean;
   readonly aiMaskLoading: boolean;
   readonly aiMaskError: string | null;
   readonly onBrushChange: (patch: Partial<BrushToolState>) => void;
@@ -55,6 +56,7 @@ export function MaskActiveControls({
   activeSettings,
   brush,
   needsCombine,
+  showRefine,
   aiMaskLoading,
   aiMaskError,
   onBrushChange,
@@ -128,7 +130,7 @@ export function MaskActiveControls({
 
   return (
     <>
-      {active.components.length > 0 ? (
+      {showRefine ? (
         <div className='space-y-2'>
           <p className='text-[10px] font-semibold uppercase tracking-wide text-muted-foreground'>Refine</p>
           <div className='flex gap-1 rounded-lg bg-muted p-1'>

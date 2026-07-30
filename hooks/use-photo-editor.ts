@@ -378,9 +378,13 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   function setActiveMaskId(id: string | null) {
     setActiveMaskIdState(id);
     setPendingNewComponent(false);
-    setBrushState((current) => (current.combineMode === null ? current : { ...current, combineMode: null }));
+    const mask = id ? history.present.settings.masks.find((item) => item.id === id) : null;
+    const nextCombineMode: MaskCombineMode | null =
+      mask && mask.components.length === 0 && mask.combineWithPrevious ? mask.combineWithPrevious : null;
+    setBrushState((current) =>
+      current.combineMode === nextCombineMode ? current : { ...current, combineMode: nextCombineMode }
+    );
     if (id) setMaskOverlayVisible(true);
-    const mask = history.present.settings.masks.find((item) => item.id === id);
     const nextComponentId = mask?.components[0]?.id ?? null;
     setActiveComponentIdState(nextComponentId);
     syncMaskGuides(id, nextComponentId);
@@ -1517,11 +1521,18 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   function addMask(): string {
     const dims = maskDimensionsForSource(sourceSizeRef.current.width, sourceSizeRef.current.height);
     const id = createId();
-    const mask = createEmptyMask(id, `Mask ${settings.masks.length + 1}`, dims.width, dims.height);
+    const priorHasSelection = settings.masks.some((mask) => mask.components.length > 0);
+    const combineWithPrevious: MaskCombineMode | undefined =
+      settings.masks.length > 0 && priorHasSelection ? (brushRef.current.combineMode ?? 'add') : undefined;
+    const mask: EditMask = {
+      ...createEmptyMask(id, `Mask ${settings.masks.length + 1}`, dims.width, dims.height),
+      ...(combineWithPrevious !== undefined ? { combineWithPrevious } : {}),
+    };
     commit({ ...settings, masks: [...settings.masks, mask] }, 'Add mask');
     setActiveMaskIdState(id);
     setActiveComponentIdState(null);
     setPendingNewComponent(false);
+    setBrushState((current) => ({ ...current, combineMode: null }));
     setPaintOriginUv(null);
     setTipUv(null);
     return id;
@@ -1595,6 +1606,20 @@ export function usePhotoEditor({ source, onSaved }: UsePhotoEditorArgs) {
   function setCombineMode(mode: MaskCombineMode | null) {
     setBrushState((current) => ({ ...current, combineMode: mode }));
     setPendingNewComponent(mode !== null);
+    if (mode === null || !activeMaskId) return;
+    const current = settingsRef.current;
+    const maskIndex = current.masks.findIndex((item) => item.id === activeMaskId);
+    const mask = maskIndex >= 0 ? current.masks[maskIndex] : null;
+    if (!mask || maskIndex <= 0 || mask.components.length > 0) return;
+    commit(
+      {
+        ...current,
+        masks: current.masks.map((item) =>
+          item.id === activeMaskId ? { ...item, combineWithPrevious: mode } : item
+        ),
+      },
+      'Mask combine mode'
+    );
   }
 
   function applyAiMask(kind: AiMaskKind, maskIdOverride?: string) {
