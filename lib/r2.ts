@@ -1,5 +1,6 @@
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { Readable } from "node:stream";
 
 const getR2Client = () => {
   const accountId = process.env.R2_ACCOUNT_ID;
@@ -74,6 +75,22 @@ export async function getR2Object(key: string) {
   }
 
   return result.Body;
+}
+
+export async function getR2ObjectStream(key: string): Promise<Readable> {
+  const body = await getR2Object(key);
+
+  if (body instanceof Readable) {
+    return body;
+  }
+
+  if (typeof body.transformToWebStream === 'function') {
+    return Readable.fromWeb(
+      body.transformToWebStream() as import('node:stream/web').ReadableStream
+    );
+  }
+
+  throw new Error(`R2 object body is not a readable stream: ${key}`);
 }
 
 export async function putR2Object(key: string, body: Buffer | Uint8Array | ArrayBuffer, contentType: string) {

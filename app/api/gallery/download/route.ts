@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
+import { Readable } from 'node:stream';
 import { ZipArchive } from 'archiver';
 import { getAuth } from '@/lib/auth';
-import { getR2Object } from '@/lib/r2';
+import { getR2ObjectStream } from '@/lib/r2';
 import {
   getGalleryDownloadMeta,
   listGalleryDownloadPhotos,
@@ -11,22 +12,109 @@ import {
 } from '@/lib/gallery-download';
 import { parseOptionalNumber } from '@/lib/utils';
 
-function archiverToWebStream(
-  fill: (archive: ZipArchive) => Promise<void>
-): ReadableStream<Uint8Array> {
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      const archive = new ZipArchive({ store: true });
+type ZipEntry = { r2Key: string; filename: string };
 
-      archive.on('data', (chunk: Buffer) => {
-        controller.enqueue(new Uint8Array(chunk));
-      });
-      archive.on('end', () => controller.close());
-      archive.on('error', (error: Error) => controller.error(error));
+const R2_LOOKAHEAD = 3;
 
-      void fill(archive).catch((error: unknown) => controller.error(error));
-    },
+function appendEntry(archive: ZipArchive, source: Readable, name: string) {
+  return new Promise<void>((resolve, reject) => {
+    const cleanup = () => {
+      archive.removeListener('entry', onEntry);
+      archive.removeListener('error', onError);
+      archive.removeListener('close', onClose);
+    };
+    const onEntry = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = (error: Error) => {
+      cleanup();
+      reject(error);
+    };
+    const onClose = () => {
+      cleanup();
+      reject(new Error(`Archive closed before "${name}" was written`));
+    };
+
+    archive.once('entry', onEntry);
+    archive.once('error', onError);
+    archive.once('close', onClose);
+    archive.append(source, { name });
   });
+}
+
+type OpenedEntry = { stream: Readable } | { error: unknown };
+
+async function fillArchive(
+  archive: ZipArchive,
+  entries: ZipEntry[],
+  isAborted: () => boolean
+) {
+  const opening: Array<Promise<OpenedEntry>> = [];
+  let nextIndex = 0;
+
+  const openNext = () => {
+    const entry = entries[nextIndex];
+    if (!entry) return;
+    nextIndex += 1;
+    opening.push(
+      getR2ObjectStream(entry.r2Key).then(
+        (stream) => ({ stream }),
+        (error: unknown) => ({ error })
+      )
+    );
+  };
+
+  for (let i = 0; i < R2_LOOKAHEAD; i += 1) openNext();
+
+  try {
+    for (const entry of entries) {
+      if (isAborted()) return;
+
+      const pending = opening.shift();
+      if (!pending) break;
+
+      const opened = await pending;
+      openNext();
+
+      if ('error' in opened) throw opened.error;
+      if (isAborted()) {
+        opened.stream.destroy();
+        return;
+      }
+
+      await appendEntry(archive, opened.stream, entry.filename);
+    }
+
+    if (!isAborted()) {
+      await archive.finalize();
+    }
+  } finally {
+    await Promise.all(
+      opening.map(async (pending) => {
+        const opened = await pending;
+        if ('stream' in opened) opened.stream.destroy();
+      })
+    );
+  }
+}
+
+function galleryZipStream(entries: ZipEntry[]): ReadableStream<Uint8Array> {
+  const archive = new ZipArchive({ store: true });
+  let aborted = false;
+
+  archive.once('close', () => {
+    aborted = true;
+  });
+
+  void fillArchive(archive, entries, () => aborted).catch((error: unknown) => {
+    aborted = true;
+    if (!archive.destroyed) {
+      archive.destroy(error instanceof Error ? error : new Error(String(error)));
+    }
+  });
+
+  return Readable.toWeb(archive) as ReadableStream<Uint8Array>;
 }
 
 type DownloadBody = {
@@ -91,23 +179,7 @@ export async function POST(request: Request) {
     ),
   }));
 
-  const stream = archiverToWebStream(async (archive) => {
-    const files = await Promise.all(
-      entries.map(async (entry) => {
-        const objectBody = await getR2Object(entry.r2Key);
-        const bytes = await objectBody.transformToByteArray();
-        return { filename: entry.filename, bytes };
-      })
-    );
-
-    for (const file of files) {
-      archive.append(Buffer.from(file.bytes), { name: file.filename });
-    }
-
-    await archive.finalize();
-  });
-
-  return new NextResponse(stream, {
+  return new NextResponse(galleryZipStream(entries), {
     headers: {
       'Content-Type': 'application/zip',
       'Content-Disposition': `attachment; filename="${zipName}"`,
