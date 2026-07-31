@@ -104,7 +104,7 @@ export async function ratePhotoAction(args: {
 }
 
 export async function updatePhotoColorAction(photoId: string, color?: string) {
-  await requireAuth();
+  await getAuth();
 
   const photo = await db.select().from(photos).where(eq(photos.id, photoId)).then(res => res[0]);
   if (!photo) return null;
