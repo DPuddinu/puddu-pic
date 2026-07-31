@@ -58,7 +58,12 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
               selectedCount={g.selectedPhotoIds.size}
               selectedFilenamesCsv={g.selectedFilenamesCsv}
               downloadDisabled={g.isDownloadingAll || g.isPhotosLoading || g.filteredTotalCount === 0}
-              downloadLabel={galleryDownloadLabel(g.isDownloadingAll, g.isPhotosLoading, g.filteredTotalCount)}
+              downloadLabel={galleryDownloadLabel(
+                g.isDownloadingAll,
+                g.isPhotosLoading,
+                g.filteredTotalCount,
+                g.downloadProgressLabel
+              )}
               filters={g.filters}
               sortOrder={g.sortOrder}
               onGalleryNameInputChange={g.setGalleryNameInput}

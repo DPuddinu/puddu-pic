@@ -61,3 +61,23 @@ export const photoEditSnapshots = sqliteTable('photo_edit_snapshots', {
   settingsJson: text('settings_json').notNull(),
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
 });
+
+export const galleryDownloadJobs = sqliteTable('gallery_download_jobs', {
+  id: text('id').primaryKey().$defaultFn(() => createId()),
+  galleryId: text('gallery_id')
+    .notNull()
+    .references(() => galleries.id, { onDelete: 'cascade' }),
+  filtersJson: text('filters_json').notNull(),
+  status: text('status').notNull().default('pending'),
+  r2Key: text('r2_key'),
+  zipName: text('zip_name').notNull(),
+  error: text('error'),
+  photoCount: integer('photo_count').notNull().default(0),
+  processedCount: integer('processed_count').notNull().default(0),
+  nextIndex: integer('next_index').notNull().default(0),
+  multipartUploadId: text('multipart_upload_id'),
+  multipartPartsJson: text('multipart_parts_json'),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
+  expiresAt: integer('expires_at', { mode: 'timestamp' }).notNull(),
+});

@@ -10,7 +10,7 @@ import { toast } from 'sonner';
 import { getGalleryBySlugAction, updateGalleryNameAction } from '@/actions/galleries';
 import { listPhotosPaginatedAction, deletePhotoAction } from '@/actions/photos';
 import { getNextOptimisticRatingState } from '@/lib/rating';
-import { downloadGalleryZip } from '@/lib/download';
+import { downloadGallery } from '@/lib/download';
 import {
   appendUniquePhotos,
   mapGalleryPhotoDto,
@@ -55,6 +55,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
   const [galleryNameInput, setGalleryNameInput] = useState(seededGallery?.name ?? '');
   const [isSavingGalleryName, setIsSavingGalleryName] = useState(false);
   const [isDownloadingAll, setIsDownloadingAll] = useState(false);
+  const [downloadProgressLabel, setDownloadProgressLabel] = useState<string | null>(null);
   const isLoadingPhotosRef = useRef(false);
   const photosLengthRef = useRef(0);
   const photosRef = useRef(photos);
@@ -431,20 +432,38 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     }
 
     setIsDownloadingAll(true);
-    await downloadGalleryZip({
+    setDownloadProgressLabel('Starting download…');
+    await downloadGallery({
       galleryId,
+      photoCount: filteredTotalCount,
       minRating: filters.minRating ?? undefined,
       color: filters.color ?? undefined,
       searchTerm: searchTerm || undefined,
+      onProgress: (progress) => {
+        setDownloadProgressLabel(progress.label);
+      },
     })
-      .then(() => {
-        toast.success(`Downloading ${filteredTotalCount} photo${filteredTotalCount === 1 ? '' : 's'} as ZIP`);
+      .then((result) => {
+        if (result.mode === 'native') {
+          toast.success(
+            `Download started (${filteredTotalCount} photo${filteredTotalCount === 1 ? '' : 's'})`
+          );
+        } else if (result.mode === 'client-zip') {
+          toast.success(
+            `Downloaded ${filteredTotalCount} photo${filteredTotalCount === 1 ? '' : 's'} as ZIP`
+          );
+        } else {
+          toast.success(
+            `Download started (${filteredTotalCount} photo${filteredTotalCount === 1 ? '' : 's'})`
+          );
+        }
       })
       .catch((error: unknown) => {
         toast.error(getErrorMessage(error, 'Download failed'));
       })
       .finally(() => {
         setIsDownloadingAll(false);
+        setDownloadProgressLabel(null);
       });
   }
 
@@ -459,6 +478,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     setGalleryNameInput,
     isSavingGalleryName,
     isDownloadingAll,
+    downloadProgressLabel,
     sortOrder,
     searchTerm,
     filters,

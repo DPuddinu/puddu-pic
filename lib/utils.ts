@@ -15,9 +15,10 @@ export function getErrorMessage(error: unknown, fallback = 'Something went wrong
 export function galleryDownloadLabel(
   isDownloading: boolean,
   isLoading: boolean,
-  filteredTotalCount: number
+  filteredTotalCount: number,
+  progressLabel?: string | null
 ): string {
-  if (isDownloading) return 'Preparing…'
+  if (isDownloading) return progressLabel || 'Starting download…'
   if (isLoading) return 'Download'
   return `Download (${filteredTotalCount})`
 }

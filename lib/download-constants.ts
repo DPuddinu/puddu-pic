@@ -1,0 +1,6 @@
+export const NATIVE_STREAM_MAX_PHOTOS = 25;
+export const CLIENT_ZIP_MAX_PHOTOS = 100;
+export const CLIENT_ZIP_FETCH_CONCURRENCY = 4;
+export const DOWNLOAD_JOB_TTL_MS = 24 * 60 * 60 * 1000;
+export const DOWNLOAD_JOB_STALE_MS = 60 * 1000;
+export const MULTIPART_PART_SIZE_BYTES = 8 * 1024 * 1024;
