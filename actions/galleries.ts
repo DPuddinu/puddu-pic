@@ -1,9 +1,10 @@
 'use server';
 
 import { db } from '@/db';
-import { galleries, photos } from '@/db/schema';
+import { galleries, photos, galleryDownloadJobs } from '@/db/schema';
 import { eq, desc } from 'drizzle-orm';
-import { revalidatePath, revalidateTag } from 'next/cache';
+import { revalidatePath, updateTag } from 'next/cache';
+import { deleteR2Object } from '@/lib/r2';
 import { getAuth, requireAuth } from '@/lib/auth';
 import { listGalleriesWithPreviews } from '@/lib/data';
 
@@ -30,8 +31,8 @@ export async function createGalleryAction(name: string) {
     slug,
   }).returning();
 
-  revalidateTag('galleries', 'max');
-  revalidateTag(`gallery-${slug}`, 'max');
+  updateTag('galleries');
+  updateTag(`gallery-${slug}`);
   revalidatePath('/');
   revalidatePath(`/gallery/${slug}`);
   return newGallery;
@@ -75,12 +76,31 @@ export async function updateGalleryNameAction(id: string, name: string) {
     .set({ name })
     .where(eq(galleries.id, id));
   
-  revalidateTag('galleries', 'max');
+  updateTag('galleries');
   if (existing) {
-    revalidateTag(`gallery-${existing.slug}`, 'max');
+    updateTag(`gallery-${existing.slug}`);
     revalidatePath(`/gallery/${existing.slug}`);
   }
   revalidatePath('/');
+}
+
+async function deletePhotoR2Keys(photo: {
+  r2Key: string | null;
+  previewR2Key: string | null;
+  floatCacheR2Key: string | null;
+}) {
+  const r2Keys = [photo.r2Key, photo.previewR2Key, photo.floatCacheR2Key].filter(
+    (key): key is string => Boolean(key),
+  );
+  await Promise.all(
+    r2Keys.map(async (key) => {
+      try {
+        await deleteR2Object(key);
+      } catch (error) {
+        console.error('Failed to delete R2 object:', error);
+      }
+    }),
+  );
 }
 
 export async function deleteGalleryAction(id: string) {
@@ -91,11 +111,30 @@ export async function deleteGalleryAction(id: string) {
     .where(eq(galleries.id, id))
     .then(res => res[0]);
 
+  const [galleryPhotos, downloadJobs] = await Promise.all([
+    db.select().from(photos).where(eq(photos.galleryId, id)),
+    db.select().from(galleryDownloadJobs).where(eq(galleryDownloadJobs.galleryId, id)),
+  ]);
+
+  await Promise.all([
+    ...galleryPhotos.map((photo) => deletePhotoR2Keys(photo)),
+    ...downloadJobs.map(async (job) => {
+      if (!job.r2Key) return;
+      try {
+        await deleteR2Object(job.r2Key);
+      } catch (error) {
+        console.error('Failed to delete R2 object:', error);
+      }
+    }),
+  ]);
+
   await db.delete(galleries).where(eq(galleries.id, id));
-  
-  revalidateTag('galleries', 'max');
+
+  updateTag('galleries');
+  updateTag('photos');
+  updateTag(`photos-${id}`);
   if (existing) {
-    revalidateTag(`gallery-${existing.slug}`, 'max');
+    updateTag(`gallery-${existing.slug}`);
     revalidatePath(`/gallery/${existing.slug}`);
   }
   revalidatePath('/');
