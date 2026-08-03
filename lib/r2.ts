@@ -3,6 +3,7 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
   CreateMultipartUploadCommand,
   UploadPartCommand,
@@ -207,6 +208,34 @@ export async function abortR2MultipartUpload(args: { key: string; uploadId: stri
       UploadId: args.uploadId,
     })
   );
+}
+
+export async function getR2TotalSizeForKeys(keys: string[]) {
+  const uniqueKeys = [...new Set(keys)];
+  if (uniqueKeys.length === 0) {
+    return 0;
+  }
+
+  const client = getR2Client();
+  const bucketName = requireBucketName();
+
+  const sizes = await Promise.all(
+    uniqueKeys.map(async (key) => {
+      try {
+        const result = await client.send(
+          new HeadObjectCommand({
+            Bucket: bucketName,
+            Key: key,
+          })
+        );
+        return result.ContentLength ?? 0;
+      } catch {
+        return 0;
+      }
+    })
+  );
+
+  return sizes.reduce((total, size) => total + size, 0);
 }
 
 export async function getR2BucketSizeBytes() {
