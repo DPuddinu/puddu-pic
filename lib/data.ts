@@ -1,6 +1,6 @@
 import { cacheLife, cacheTag } from "next/cache";
 import { db } from "@/db";
-import { galleries, photos, ratings } from "@/db/schema";
+import { galleries, photos, ratings, galleryDownloadJobs } from "@/db/schema";
 import { eq, and, desc, asc, or, like, sql } from "drizzle-orm";
 
 function r2PublicUrl(key: string | null | undefined): string | null {
@@ -99,16 +99,37 @@ export async function getCachedGalleries() {
   return await listGalleriesWithPreviews();
 }
 
-export async function getCachedStorageUsage() {
-  "use cache";
-  cacheTag("photos", "galleries");
-  cacheLife("max");
-
-  const { getR2BucketSizeBytes } = await import("@/lib/r2");
-  const [countRows, usedBytes] = await Promise.all([
-    db.select({ count: sql<number>`count(*)` }).from(photos),
-    getR2BucketSizeBytes(),
+export async function collectReferencedR2Keys(): Promise<string[]> {
+  const [photoRows, jobRows] = await Promise.all([
+    db
+      .select({
+        r2Key: photos.r2Key,
+        previewR2Key: photos.previewR2Key,
+        floatCacheR2Key: photos.floatCacheR2Key,
+      })
+      .from(photos),
+    db.select({ r2Key: galleryDownloadJobs.r2Key }).from(galleryDownloadJobs),
   ]);
+
+  const keys = new Set<string>();
+  for (const photo of photoRows) {
+    if (photo.r2Key) keys.add(photo.r2Key);
+    if (photo.previewR2Key) keys.add(photo.previewR2Key);
+    if (photo.floatCacheR2Key) keys.add(photo.floatCacheR2Key);
+  }
+  for (const job of jobRows) {
+    if (job.r2Key) keys.add(job.r2Key);
+  }
+  return [...keys];
+}
+
+export async function computeStorageUsage() {
+  const { getR2TotalSizeForKeys } = await import("@/lib/r2");
+  const [countRows, referencedKeys] = await Promise.all([
+    db.select({ count: sql<number>`count(*)` }).from(photos),
+    collectReferencedR2Keys(),
+  ]);
+  const usedBytes = await getR2TotalSizeForKeys(referencedKeys);
   const countRow = countRows[0];
 
   return {
@@ -116,6 +137,14 @@ export async function getCachedStorageUsage() {
     usedBytes,
     limit: 10 * 1024 * 1024 * 1024,
   };
+}
+
+export async function getCachedStorageUsage() {
+  "use cache";
+  cacheTag("photos", "galleries");
+  cacheLife("max");
+
+  return await computeStorageUsage();
 }
 
 export async function getCachedPhotosPaginated(args: {

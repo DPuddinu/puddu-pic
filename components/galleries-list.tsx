@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, useOptimistic, startTransition } from 'react';
+import { useRef, useState, useOptimistic, startTransition, useEffect } from 'react';
 import { AnimatePresence, LazyMotion, domAnimation, m } from 'motion/react';
 import { usePhotoStore } from '@/lib/store';
 import { Button } from '@/components/ui/button';
@@ -82,6 +82,10 @@ export function GalleriesList({
     const sData = await getStorageUsageAction();
     setStorageUsage(sData);
   }
+
+  useEffect(() => {
+    void refreshStorage();
+  }, []);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const [editingId, setEditingId] = useState<string | null>(null);

@@ -197,6 +197,6 @@ export async function getPhotoDownloadUrlAction(photoId: string) {
 
 export async function getStorageUsageAction() {
   await requireAuth();
-  const { getCachedStorageUsage } = await import('@/lib/data');
-  return await getCachedStorageUsage();
+  const { computeStorageUsage } = await import('@/lib/data');
+  return await computeStorageUsage();
 }
