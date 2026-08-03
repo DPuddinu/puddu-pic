@@ -31,6 +31,7 @@ export async function sendPhotoAction(args: {
   });
 
   updateTag('galleries');
+  updateTag('photos');
   updateTag(`photos-${args.galleryId}`);
   revalidatePath('/');
 }
@@ -155,6 +156,7 @@ export async function deletePhotoAction(photoId: string) {
     if (photo.galleryId) {
       updateTag(`photos-${photo.galleryId}`);
       updateTag('galleries');
+      updateTag('photos');
       const gallery = await db.select({ slug: galleries.slug })
         .from(galleries)
         .where(eq(galleries.id, photo.galleryId))
