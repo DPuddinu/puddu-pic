@@ -9,6 +9,7 @@ import { decodeRasterBlobToFloat } from "@/lib/photo-editor/float-image";
 import { srgbFloatToDisplayBytes } from "@/lib/photo-editor/tonemap";
 
 const CONCURRENCY_LIMIT = 5;
+const UPLOAD_COMPLETE_DEBOUNCE_MS = 500;
 
 export { UPLOAD_ACCEPT };
 
@@ -98,6 +99,7 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
   ): Promise<void> => {
     if (!galleryId) throw new Error("No gallery selected");
     const contentType = mimeTypeForUpload(file.name, file.type);
+    const previewBlobPromise = makeRasterPreviewBlob(file);
     const { uploadUrl, key } = await getR2UploadUrlAction(file.name, contentType);
 
     const xhr = new XMLHttpRequest();
@@ -124,10 +126,9 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
     xhr.setRequestHeader("Content-Type", contentType);
     xhr.send(file);
 
-    await promise;
+    const [, previewBlob] = await Promise.all([promise, previewBlobPromise]);
 
     let previewR2Key: string | undefined;
-    const previewBlob = await makeRasterPreviewBlob(file);
     if (previewBlob) {
       const previewName = file.name.replace(/\.[^.]+$/, "") + "-preview.jpg";
       const previewUpload = await getR2UploadUrlAction(previewName, "image/jpeg");
@@ -179,6 +180,23 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
 
     const queue = [...files.entries()];
     let completedCount = 0;
+    let pendingUploadComplete = false;
+    let uploadCompleteTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const flushUploadComplete = () => {
+      if (!pendingUploadComplete) return;
+      pendingUploadComplete = false;
+      onUploadComplete?.();
+    };
+
+    const scheduleUploadComplete = () => {
+      pendingUploadComplete = true;
+      if (uploadCompleteTimer) clearTimeout(uploadCompleteTimer);
+      uploadCompleteTimer = setTimeout(() => {
+        uploadCompleteTimer = undefined;
+        flushUploadComplete();
+      }, UPLOAD_COMPLETE_DEBOUNCE_MS);
+    };
 
     const worker = async () => {
       while (queue.length > 0) {
@@ -199,7 +217,7 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
         if (fileError) {
           console.error(`Failed to upload ${file.name}:`, fileError);
         } else {
-          onUploadComplete?.();
+          scheduleUploadComplete();
         }
 
         completedCount = completedCount + 1;
@@ -209,6 +227,11 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
 
     const workers = Array.from({ length: Math.min(CONCURRENCY_LIMIT, files.length) }, worker);
     await Promise.all(workers).finally(() => {
+      if (uploadCompleteTimer) {
+        clearTimeout(uploadCompleteTimer);
+        uploadCompleteTimer = undefined;
+      }
+      flushUploadComplete();
       setIsUploading(false);
       setProgress(0);
       setUploadStats({ completed: 0, total: 0 });
