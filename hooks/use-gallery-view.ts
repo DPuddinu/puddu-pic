@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useEffectEvent, useRef, useState, useDeferredValue } from 'react';
-import { useSearchParams, usePathname, useRouter } from 'next/navigation';
+import { useSearchParams, usePathname } from 'next/navigation';
 import { useTransitionRouter } from 'next-view-transitions';
 import { useIntersection } from '@mantine/hooks';
 import { usePhotoStore } from '@/lib/store';
@@ -37,9 +37,9 @@ function resolveSeedGallery(
 
 export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: string; _id?: string; name?: string } | null) {
   const transitionRouter = useTransitionRouter();
-  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const galleryScrollYRef = useRef(0);
 
   const seededGallery = resolveSeedGallery(gallerySlug, initialGallery);
   const [gallery, setGallery] = useState<{ id?: string; _id?: string; name?: string } | null | undefined>(seededGallery);
@@ -194,6 +194,9 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
   }, [galleryId, fingerprint, sortOrder, filters.minRating, filters.color, searchTerm]);
 
   function setPhotoInUrl(photoId: string | null) {
+    if (photoId && !searchParams.get('photo')) {
+      galleryScrollYRef.current = window.scrollY;
+    }
     const params = new URLSearchParams(searchParams.toString());
     if (photoId) {
       params.set('photo', photoId);
@@ -201,7 +204,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
       params.delete('photo');
     }
     const qs = params.toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    window.history.replaceState(null, '', qs ? `${pathname}?${qs}` : pathname);
   }
 
   function loadMorePhotos() {
@@ -487,6 +490,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     filteredTotalCount,
     selectedPhotoIndex,
     photoIdFromUrl,
+    galleryScrollY: galleryScrollYRef.current,
     selectedFilenamesCsv,
     loadMoreRef,
     isGalleryLoading: Boolean(gallerySlug) && !hasFetchedGallery && gallery === undefined,

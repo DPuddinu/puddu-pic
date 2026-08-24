@@ -5,6 +5,7 @@ import { useOptimistic, useState } from 'react';
 import { usePhotoStore } from '@/lib/store';
 import { ratePhotoAction, updatePhotoColorAction } from '@/actions/photos';
 import { getNextOptimisticRatingState } from '@/lib/rating';
+import { useLockBodyScroll } from '@/hooks/use-lock-body-scroll';
 import { usePhotoModalCarousel } from '@/hooks/use-photo-modal-carousel';
 import { PhotoModalCarousel } from './photo-modal-carousel';
 import { PhotoModalChrome } from './photo-modal-chrome';
@@ -25,6 +26,7 @@ export interface PhotoModalPhoto {
 interface PhotoModalProps {
   readonly photos: readonly PhotoModalPhoto[];
   readonly initialIndex: number;
+  readonly lockScrollY: number;
   readonly isAdmin?: boolean;
   readonly galleryId?: string;
   readonly onClose: () => void;
@@ -38,6 +40,7 @@ interface PhotoModalProps {
 export function PhotoModal({
   photos,
   initialIndex,
+  lockScrollY,
   isAdmin,
   galleryId,
   onClose,
@@ -50,6 +53,7 @@ export function PhotoModal({
   const [isZoomed, setIsZoomed] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const fingerprint = usePhotoStore((state) => state.fingerprint);
+  useLockBodyScroll(lockScrollY);
 
   const [optimisticPhotos, setOptimisticPhotos] = useOptimistic(
     photos,

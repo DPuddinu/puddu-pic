@@ -33,7 +33,7 @@ export function PhotoModalChrome({
   children,
 }: PhotoModalChromeProps) {
   return (
-    <div className='fixed inset-0 z-100 flex items-center justify-center bg-black photo-modal-open group/modal'>
+    <div className='fixed inset-0 z-100 flex items-center justify-center overscroll-none bg-black photo-modal-open group/modal'>
       {isAdmin && (
         <button
           type='button'
