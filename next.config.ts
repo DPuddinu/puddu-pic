@@ -9,6 +9,7 @@ const revision =
 const withSerwist = withSerwistInit({
   swSrc: "app/sw.ts",
   swDest: "public/sw.js",
+  scope: "/edit/",
   disable: process.env.NODE_ENV === "development",
   additionalPrecacheEntries: [
     { url: "/edit", revision },

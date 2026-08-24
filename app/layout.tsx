@@ -5,6 +5,7 @@ import { ViewTransitions } from 'next-view-transitions';
 import { Navbar } from '@/components/navbar';
 import { ThemeProvider } from '@/components/providers/theme-provider';
 import { Toaster } from '@/components/ui/sonner';
+import { SwScopeGuard } from '@/components/sw-scope-guard';
 import { AdminInitializer } from '@/lib/admin-initializer';
 import { isAdmin } from '@/lib/auth';
 import './globals.css';
@@ -29,15 +30,9 @@ export const metadata: Metadata = {
     template: `%s · ${APP_NAME}`
   },
   description: APP_DESCRIPTION,
-  appleWebApp: {
-    capable: true,
-    statusBarStyle: 'default',
-    title: APP_NAME
-  },
   formatDetection: {
     telephone: false
-  },
-  manifest: '/manifest.webmanifest'
+  }
 };
 
 export const viewport: Viewport = {
@@ -67,6 +62,7 @@ export default function RootLayout({
         <ThemeProvider attribute='class' defaultTheme='system' enableSystem disableTransitionOnChange>
           <Suspense>
             <ViewTransitions>
+              <SwScopeGuard />
               <AdminBootstrap />
               <Navbar />
               {children}
