@@ -56,7 +56,6 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
               galleryNameInput={g.galleryNameInput}
               saving={g.isSavingGalleryName}
               selectedCount={g.selectedPhotoIds.size}
-              selectedFilenamesCsv={g.selectedFilenamesCsv}
               downloadDisabled={g.isDownloadingAll || g.isPhotosLoading || g.filteredTotalCount === 0}
               downloadLabel={galleryDownloadLabel(
                 g.isDownloadingAll,
@@ -66,6 +65,8 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
               )}
               filters={g.filters}
               sortOrder={g.sortOrder}
+              hasActiveFilter={g.hasActiveFilter}
+              selectionMode={g.selectionMode}
               onGalleryNameInputChange={g.setGalleryNameInput}
               onSaveGalleryName={g.handleSaveGalleryName}
               onCancelEditGalleryName={() => {
@@ -76,10 +77,11 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
                 g.setGalleryNameInput(g.gallery?.name ?? '');
                 g.setIsEditingGalleryName(true);
               }}
-              onCopySelection={g.handleCopySelectionForLightroom}
+              onCopySelection={g.handleCopySelectionString}
               onDeleteSelected={g.handleDeleteSelected}
               onUploadComplete={() => g.loadPhotos(true, { merge: true })}
               onDownloadAll={g.handleDownloadAll}
+              onToggleSelectionMode={g.handleToggleSelectionMode}
               onFiltersChange={g.setFilters}
               onSortChange={g.setSortOrder}
             />
@@ -87,6 +89,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
             <GalleryPhotoGrid
               photos={g.filteredPhotos}
               selectedPhotoIds={g.selectedPhotoIds}
+              selectionMode={g.selectionMode}
               status={g.status}
               isPhotosLoading={g.isPhotosLoading}
               searchTerm={g.searchTerm}

@@ -17,6 +17,7 @@ interface GalleryPhoto {
 interface GalleryPhotoGridProps {
   readonly photos: readonly GalleryPhoto[];
   readonly selectedPhotoIds: ReadonlySet<string>;
+  readonly selectionMode: boolean;
   readonly status: 'LoadingFirstPage' | 'CanLoadMore' | 'LoadingMore' | 'Exhausted';
   readonly isPhotosLoading: boolean;
   readonly searchTerm: string;
@@ -45,6 +46,7 @@ const photoMotion = {
 export function GalleryPhotoGrid({
   photos,
   selectedPhotoIds,
+  selectionMode,
   status,
   isPhotosLoading,
   searchTerm,
@@ -101,9 +103,10 @@ export function GalleryPhotoGrid({
                   color={photo.color}
                   caption={photo.caption}
                   filename={photo.filename}
-                  isSelected={selectedPhotoIds.has(photo.id)}
+                  isSelected={selectionMode && selectedPhotoIds.has(photo.id)}
+                  selectionMode={selectionMode}
                   onImageClick={() => onImageClick(photo.id)}
-                  onSelectClick={(e) => onSelectClick(e, photo.id)}
+                  onSelectClick={selectionMode ? (e) => onSelectClick(e, photo.id) : undefined}
                   onRateOptimistic={(newRating) => onRateOptimistic(photo.id, newRating)}
                   onRateConfirmed={(result) => onRateConfirmed(photo.id, result)}
                   onColorOptimistic={(newColor) => onColorOptimistic(photo.id, newColor)}
