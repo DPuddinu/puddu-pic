@@ -21,6 +21,7 @@ interface PhotoCardProps {
   readonly caption?: string;
   readonly filename?: string;
   readonly isSelected?: boolean;
+  readonly selectionMode?: boolean;
   readonly onImageClick?: () => void;
   readonly onSelectClick?: (e: React.SyntheticEvent) => void;
   readonly onRateOptimistic?: (newRating: number) => void;
@@ -30,7 +31,7 @@ interface PhotoCardProps {
   readonly onDeleted?: (photoId: string) => void;
 }
 
-export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, color, caption, filename, isSelected, onImageClick, onSelectClick, onRateOptimistic, onRateConfirmed, onColorOptimistic, onColorConfirmed, onDeleted }: PhotoCardProps) {
+export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, color, caption, filename, isSelected, selectionMode, onImageClick, onSelectClick, onRateOptimistic, onRateConfirmed, onColorOptimistic, onColorConfirmed, onDeleted }: PhotoCardProps) {
   const [loaded, setLoaded] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const { handleRate, handleColorSelect, handleDelete, isAdmin, fingerprint } = usePhotoActions(id, {
@@ -78,10 +79,14 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
         </button>
       )}
       <button
-        className='relative aspect-4/5 w-full bg-muted overflow-hidden cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-primary'
+        className={cn(
+          'relative aspect-4/5 w-full bg-muted overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-primary',
+          selectionMode ? 'cursor-pointer' : 'cursor-zoom-in'
+        )}
         onClick={onImageClick}
         type='button'
-        aria-label='View photo'
+        aria-label={selectionMode ? (isSelected ? 'Deselect photo' : 'Select photo') : 'View photo'}
+        aria-pressed={selectionMode ? Boolean(isSelected) : undefined}
       >
         {!loaded && <div className='absolute inset-0 skeleton' />}
         {imageUrl ? (
@@ -109,24 +114,39 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
       </button>
 
       <div className='p-4 space-y-3'>
-        <button
-          type='button'
-          className='w-full space-y-1 cursor-pointer text-left'
-          onClick={onSelectClick}
-          aria-label={isSelected ? 'Deselect photo' : 'Select photo'}
-          aria-pressed={isSelected}
-        >
-          {caption && (
-            <h3 className='font-medium text-sm line-clamp-1' title={caption}>
-              {caption}
-            </h3>
-          )}
-          {filename && (
-            <p className='text-[10px] text-muted-foreground truncate' title={filename}>
-              {filename}
-            </p>
-          )}
-        </button>
+        {selectionMode ? (
+          <button
+            type='button'
+            className='w-full space-y-1 cursor-pointer text-left'
+            onClick={onSelectClick}
+            aria-label={isSelected ? 'Deselect photo' : 'Select photo'}
+            aria-pressed={isSelected}
+          >
+            {caption && (
+              <h3 className='font-medium text-sm line-clamp-1' title={caption}>
+                {caption}
+              </h3>
+            )}
+            {filename && (
+              <p className='text-[10px] text-muted-foreground truncate' title={filename}>
+                {filename}
+              </p>
+            )}
+          </button>
+        ) : (
+          <div className='space-y-1'>
+            {caption && (
+              <h3 className='font-medium text-sm line-clamp-1' title={caption}>
+                {caption}
+              </h3>
+            )}
+            {filename && (
+              <p className='text-[10px] text-muted-foreground truncate' title={filename}>
+                {filename}
+              </p>
+            )}
+          </div>
+        )}
         <div className='flex items-center justify-between'>
           <div className='space-y-1'>
             <StarRating rating={userRating || avgRating} onRate={handleRate} interactive={!!fingerprint} size='sm' />

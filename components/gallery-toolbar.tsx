@@ -1,6 +1,6 @@
 'use client';
 
-import { Copy, Download, Pencil, Save, Trash2 } from 'lucide-react';
+import { CheckSquare, Copy, Download, Pencil, Save, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { UploadButton } from '@/components/upload-button';
 import { SortPopover, type SortOrder } from '@/components/sort-popover';
@@ -86,15 +86,17 @@ interface GalleryActionsProps {
   readonly galleryId?: string;
   readonly role: 'admin' | 'viewer';
   readonly selectedCount: number;
-  readonly selectedFilenamesCsv: string;
   readonly downloadDisabled: boolean;
   readonly downloadLabel: string;
   readonly filters: FilterState;
   readonly sortOrder: SortOrder;
+  readonly hasActiveFilter: boolean;
+  readonly selectionMode: boolean;
   readonly onCopySelection: () => void;
   readonly onDeleteSelected: () => void;
   readonly onUploadComplete: () => void;
   readonly onDownloadAll: () => void;
+  readonly onToggleSelectionMode: () => void;
   readonly onFiltersChange: (filters: FilterState) => void;
   readonly onSortChange: (order: SortOrder) => void;
 }
@@ -103,34 +105,28 @@ function GalleryActions({
   galleryId,
   role,
   selectedCount,
-  selectedFilenamesCsv,
   downloadDisabled,
   downloadLabel,
   filters,
   sortOrder,
+  hasActiveFilter,
+  selectionMode,
   onCopySelection,
   onDeleteSelected,
   onUploadComplete,
   onDownloadAll,
+  onToggleSelectionMode,
   onFiltersChange,
   onSortChange,
 }: GalleryActionsProps) {
   return (
     <div className='flex min-w-0 flex-wrap items-center gap-2'>
-      {selectedCount > 0 && (
-        <>
-          <Button variant='secondary' size='sm' className='h-9' onClick={onCopySelection}>
-            <Copy className='mr-2 size-4' />
-            <span className='hidden sm:inline'>Copy Lightroom String</span>
-            <span className='sm:hidden'>Copy</span>
-          </Button>
-          <input
-            readOnly
-            value={selectedFilenamesCsv}
-            className='h-9 w-full min-w-0 max-w-72 rounded-md border bg-background px-3 text-xs sm:w-72'
-            aria-label='Selected filenames for Lightroom'
-          />
-        </>
+      {hasActiveFilter && (
+        <Button variant='secondary' size='sm' className='h-9' onClick={onCopySelection}>
+          <Copy className='mr-2 size-4' />
+          <span className='hidden sm:inline'>Copy Selection String</span>
+          <span className='sm:hidden'>Copy</span>
+        </Button>
       )}
       {selectedCount > 0 && role === 'admin' && (
         <Button variant='destructive' size='sm' className='h-9' onClick={onDeleteSelected}>
@@ -153,6 +149,19 @@ function GalleryActions({
         <Download className='size-4' />
         <span>{downloadLabel}</span>
       </Button>
+      {role === 'admin' && (
+        <Button
+          type='button'
+          variant={selectionMode ? 'secondary' : 'outline'}
+          size='sm'
+          className='h-9 gap-2 px-3'
+          onClick={onToggleSelectionMode}
+          aria-pressed={selectionMode}
+        >
+          <CheckSquare className='size-4' />
+          <span>Select</span>
+        </Button>
+      )}
       <FilterSheet filters={filters} onFiltersChange={onFiltersChange} />
       <SortPopover value={sortOrder} onChange={onSortChange} />
     </div>
@@ -167,11 +176,12 @@ interface GalleryToolbarProps {
   readonly galleryNameInput: string;
   readonly saving: boolean;
   readonly selectedCount: number;
-  readonly selectedFilenamesCsv: string;
   readonly downloadDisabled: boolean;
   readonly downloadLabel: string;
   readonly filters: FilterState;
   readonly sortOrder: SortOrder;
+  readonly hasActiveFilter: boolean;
+  readonly selectionMode: boolean;
   readonly onGalleryNameInputChange: (value: string) => void;
   readonly onSaveGalleryName: () => void;
   readonly onCancelEditGalleryName: () => void;
@@ -180,6 +190,7 @@ interface GalleryToolbarProps {
   readonly onDeleteSelected: () => void;
   readonly onUploadComplete: () => void;
   readonly onDownloadAll: () => void;
+  readonly onToggleSelectionMode: () => void;
   readonly onFiltersChange: (filters: FilterState) => void;
   readonly onSortChange: (order: SortOrder) => void;
 }
@@ -203,15 +214,17 @@ export function GalleryToolbar(props: GalleryToolbarProps) {
         galleryId={props.galleryId}
         role={props.role}
         selectedCount={props.selectedCount}
-        selectedFilenamesCsv={props.selectedFilenamesCsv}
         downloadDisabled={props.downloadDisabled}
         downloadLabel={props.downloadLabel}
         filters={props.filters}
         sortOrder={props.sortOrder}
+        hasActiveFilter={props.hasActiveFilter}
+        selectionMode={props.selectionMode}
         onCopySelection={props.onCopySelection}
         onDeleteSelected={props.onDeleteSelected}
         onUploadComplete={props.onUploadComplete}
         onDownloadAll={props.onDownloadAll}
+        onToggleSelectionMode={props.onToggleSelectionMode}
         onFiltersChange={props.onFiltersChange}
         onSortChange={props.onSortChange}
       />

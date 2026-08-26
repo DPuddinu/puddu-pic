@@ -19,7 +19,7 @@ export function uniqueDownloadFilename(filename: string, used: Map<string, numbe
   return `${filename.slice(0, extensionIndex)} (${count})${filename.slice(extensionIndex)}`;
 }
 
-export async function listGalleryDownloadPhotos(args: {
+function galleryPhotoFilterConditions(args: {
   galleryId: string;
   minRating?: number;
   color?: string;
@@ -46,6 +46,17 @@ export async function listGalleryDownloadPhotos(args: {
     }
   }
 
+  return conditions;
+}
+
+export async function listGalleryDownloadPhotos(args: {
+  galleryId: string;
+  minRating?: number;
+  color?: string;
+  searchTerm?: string;
+}) {
+  const conditions = galleryPhotoFilterConditions(args);
+
   const results = await db
     .select({
       r2Key: photos.r2Key,
@@ -57,6 +68,20 @@ export async function listGalleryDownloadPhotos(args: {
   return results.filter(
     (photo): photo is { r2Key: string; filename: string | null } => Boolean(photo.r2Key)
   );
+}
+
+export async function listGalleryPhotoFilenames(args: {
+  galleryId: string;
+  minRating?: number;
+  color?: string;
+  searchTerm?: string;
+}) {
+  const results = await db
+    .select({ filename: photos.filename })
+    .from(photos)
+    .where(and(...galleryPhotoFilterConditions(args)));
+
+  return results.flatMap((photo) => (photo.filename ? [photo.filename] : []));
 }
 
 export async function getGalleryDownloadMeta(galleryId: string) {

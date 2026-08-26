@@ -8,7 +8,7 @@ import { usePhotoStore } from '@/lib/store';
 import { getErrorMessage, to } from '@/lib/utils';
 import { toast } from 'sonner';
 import { getGalleryBySlugAction, updateGalleryNameAction } from '@/actions/galleries';
-import { listPhotosPaginatedAction, deletePhotoAction } from '@/actions/photos';
+import { listPhotosPaginatedAction, listFilteredPhotoFilenamesAction, deletePhotoAction } from '@/actions/photos';
 import { getNextOptimisticRatingState } from '@/lib/rating';
 import { downloadGallery } from '@/lib/download';
 import {
@@ -19,6 +19,11 @@ import {
 } from '@/lib/gallery-photos';
 import type { SortOrder } from '@/components/sort-popover';
 import type { FilterState } from '@/components/filter-sheet';
+import {
+  gallerySelectionHotkey,
+  hasActiveGalleryFilter,
+  joinFilenamesCsv,
+} from '@/lib/gallery-selection';
 
 export type { GalleryPhoto };
 
@@ -50,6 +55,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
   const [status, setStatus] = useState<'LoadingFirstPage' | 'CanLoadMore' | 'LoadingMore' | 'Exhausted'>('LoadingFirstPage');
   const [filteredTotalCount, setFilteredTotalCount] = useState(0);
   const [selectedPhotoIds, setSelectedPhotoIds] = useState<Set<string>>(new Set());
+  const [selectionMode, setSelectionMode] = useState(false);
   const [deleteSelectedOpen, setDeleteSelectedOpen] = useState(false);
   const [isEditingGalleryName, setIsEditingGalleryName] = useState(false);
   const [galleryNameInput, setGalleryNameInput] = useState(seededGallery?.name ?? '');
@@ -59,6 +65,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
   const isLoadingPhotosRef = useRef(false);
   const photosLengthRef = useRef(0);
   const photosRef = useRef(photos);
+  const filteredPhotosRef = useRef<GalleryPhoto[]>([]);
   const loadGenerationRef = useRef(0);
   const [prevGallerySlug, setPrevGallerySlug] = useState(gallerySlug);
 
@@ -72,6 +79,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     setFilteredTotalCount(0);
     setStatus('LoadingFirstPage');
     setSelectedPhotoIds(new Set());
+    setSelectionMode(false);
   }
 
   const sortOrder = (searchParams.get('sort') as SortOrder) || 'newest';
@@ -213,15 +221,30 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     }
   }
 
+  function togglePhotoSelected(photoId: string) {
+    setSelectedPhotoIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(photoId)) {
+        next.delete(photoId);
+      } else {
+        next.add(photoId);
+      }
+      return next;
+    });
+  }
+
   function handlePhotoSelectClick(e: React.SyntheticEvent, photoId: string) {
     e.preventDefault();
-    const next = new Set(selectedPhotoIds);
-    if (next.has(photoId)) {
-      next.delete(photoId);
-    } else {
-      next.add(photoId);
+    togglePhotoSelected(photoId);
+  }
+
+  function handleToggleSelectionMode() {
+    if (selectionMode) {
+      setSelectionMode(false);
+      setSelectedPhotoIds(new Set());
+      return;
     }
-    setSelectedPhotoIds(next);
+    setSelectionMode(true);
   }
 
   async function handleDeleteSelected() {
@@ -364,6 +387,11 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
           p.caption?.toLowerCase().includes(lowerSearch)
         );
       });
+  const hasActiveFilter = hasActiveGalleryFilter(filters);
+
+  useEffect(() => {
+    filteredPhotosRef.current = filteredPhotos;
+  }, [filteredPhotos]);
 
   const selectedPhotoIndex = !photoIdFromUrl
     ? null
@@ -384,46 +412,50 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     }
   }, [photoIdFromUrl, filteredPhotos, status, galleryId, fingerprint, sortOrder, filters.minRating, filters.color, searchTerm]);
 
-  const selectedFilenamesCsv = filteredPhotos
-    .flatMap((photo) => (selectedPhotoIds.has(photo.id) && photo.filename ? [photo.filename] : []))
-    .join(',');
-
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'a') return;
-
-      const target = event.target;
-      if (
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement ||
-        (target instanceof HTMLElement && target.isContentEditable)
-      ) {
-        return;
-      }
+      if (!isAdmin) return;
+      const hotkey = gallerySelectionHotkey(event);
+      if (!hotkey) return;
 
       event.preventDefault();
-      setSelectedPhotoIds(new Set(filteredPhotos.map((photo) => photo.id)));
+      if (hotkey === 'select-all') {
+        setSelectionMode(true);
+        setSelectedPhotoIds(new Set(filteredPhotosRef.current.map((photo) => photo.id)));
+        return;
+      }
+      setSelectedPhotoIds(new Set());
     };
 
     globalThis.addEventListener('keydown', handleKeyDown);
     return () => {
       globalThis.removeEventListener('keydown', handleKeyDown);
     };
-  }, [filteredPhotos]);
+  }, [isAdmin]);
 
-  async function handleCopySelectionForLightroom() {
-    if (!selectedFilenamesCsv) return;
+  async function handleCopySelectionString() {
+    if (!galleryId || !hasActiveFilter) return;
     if (!navigator.clipboard) {
       toast.error('Clipboard is not available');
       return;
     }
-    const { error } = await to(navigator.clipboard.writeText(selectedFilenamesCsv));
-    if (error) {
-      toast.error('Could not copy selected filenames');
-      return;
+    try {
+      const filenames = await listFilteredPhotoFilenamesAction({
+        galleryId,
+        minRating: filters.minRating ?? undefined,
+        color: filters.color ?? undefined,
+        searchTerm: searchTerm || undefined,
+      });
+      const csv = joinFilenamesCsv(filenames);
+      if (!csv) {
+        toast.error('No filenames to copy');
+        return;
+      }
+      await navigator.clipboard.writeText(csv);
+      toast.success('Selection string copied');
+    } catch {
+      toast.error('Could not copy selection string');
     }
-    toast.success('Selected filenames copied');
   }
 
   async function handleDownloadAll() {
@@ -476,6 +508,8 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     hasFetchedGallery,
     status,
     selectedPhotoIds,
+    selectionMode,
+    hasActiveFilter,
     isEditingGalleryName,
     galleryNameInput,
     setGalleryNameInput,
@@ -491,7 +525,6 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     selectedPhotoIndex,
     photoIdFromUrl,
     galleryScrollY: galleryScrollYRef.current,
-    selectedFilenamesCsv,
     loadMoreRef,
     isGalleryLoading: Boolean(gallerySlug) && !hasFetchedGallery && gallery === undefined,
     isPhotosLoading: status === 'LoadingFirstPage',
@@ -499,7 +532,14 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     loadMorePhotos,
     setPhotoInUrl,
     handlePhotoSelectClick,
-    handlePhotoImageClick: (photoId: string) => setPhotoInUrl(photoId),
+    handlePhotoImageClick: (photoId: string) => {
+      if (selectionMode) {
+        togglePhotoSelected(photoId);
+        return;
+      }
+      setPhotoInUrl(photoId);
+    },
+    handleToggleSelectionMode,
     handleDeleteSelected,
     confirmDeleteSelected,
     deleteSelectedOpen,
@@ -512,7 +552,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     handleSaveGalleryName,
     setSortOrder,
     setFilters,
-    handleCopySelectionForLightroom,
+    handleCopySelectionString,
     handleDownloadAll,
     setIsEditingGalleryName,
   };
