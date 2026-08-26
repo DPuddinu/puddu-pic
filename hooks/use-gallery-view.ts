@@ -387,8 +387,11 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
           p.caption?.toLowerCase().includes(lowerSearch)
         );
       });
-  filteredPhotosRef.current = filteredPhotos;
   const hasActiveFilter = hasActiveGalleryFilter(filters);
+
+  useEffect(() => {
+    filteredPhotosRef.current = filteredPhotos;
+  }, [filteredPhotos]);
 
   const selectedPhotoIndex = !photoIdFromUrl
     ? null
