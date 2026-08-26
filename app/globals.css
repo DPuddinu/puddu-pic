@@ -2,13 +2,6 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-html:has(.photo-modal-open),
-html:has(.photo-modal-open) body {
-  overflow: hidden !important;
-  height: 100dvh !important;
-  overscroll-behavior: none;
-}
-
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
