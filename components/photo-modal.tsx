@@ -2,9 +2,11 @@
 
 import dynamic from 'next/dynamic';
 import { useOptimistic, useState } from 'react';
-import { usePhotoStore } from '@/lib/store';
+import { getOrCreateClientFingerprint } from '@/lib/store';
 import { ratePhotoAction, updatePhotoColorAction } from '@/actions/photos';
 import { getNextOptimisticRatingState } from '@/lib/rating';
+import { getErrorMessage, to } from '@/lib/utils';
+import { toast } from 'sonner';
 import { useLockBodyScroll } from '@/hooks/use-lock-body-scroll';
 import { usePhotoModalCarousel } from '@/hooks/use-photo-modal-carousel';
 import { PhotoModalCarousel } from './photo-modal-carousel';
@@ -52,7 +54,6 @@ export function PhotoModal({
 }: PhotoModalProps) {
   const [isZoomed, setIsZoomed] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
-  const fingerprint = usePhotoStore((state) => state.fingerprint);
   useLockBodyScroll(lockScrollY);
 
   const [optimisticPhotos, setOptimisticPhotos] = useOptimistic(
@@ -106,15 +107,22 @@ export function PhotoModal({
   const currentPhoto = optimisticPhotos[currentIndex];
 
   const handleRate = async (newRating: number) => {
-    if (!fingerprint || !currentPhoto) return;
+    if (!currentPhoto) return;
+    const clientFingerprint = getOrCreateClientFingerprint();
     setOptimisticPhotos({ type: 'rate', id: currentPhoto.id, value: newRating });
-    const result = await ratePhotoAction({
-      photoId: currentPhoto.id,
-      rating: newRating,
-      clientFingerprint: fingerprint
-    });
-    setOptimisticPhotos({ type: 'rateConfirmed', id: currentPhoto.id, value: result });
-    onPhotoRated?.(currentPhoto.id, result);
+    const { data, error } = await to(
+      ratePhotoAction({
+        photoId: currentPhoto.id,
+        rating: newRating,
+        clientFingerprint,
+      })
+    );
+    if (error || !data) {
+      toast.error(getErrorMessage(error, 'Could not save rating'));
+      return;
+    }
+    setOptimisticPhotos({ type: 'rateConfirmed', id: currentPhoto.id, value: data });
+    onPhotoRated?.(currentPhoto.id, data);
   };
 
   const handleColorSelect = async (newColor: string) => {
@@ -148,7 +156,6 @@ export function PhotoModal({
   return (
     <PhotoModalChrome
       currentPhoto={currentPhoto}
-      fingerprint={fingerprint}
       isAdmin={isAdmin}
       onClose={onClose}
       onPrev={handlePrev}

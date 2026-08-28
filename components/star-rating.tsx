@@ -1,14 +1,14 @@
-"use client";
+'use client';
 
-import { Star } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { Star } from 'lucide-react';
+import { cn } from '@/lib/utils';
 
 const RATING_COLORS = [
-  "text-red-500",      // 1 star
-  "text-orange-500",   // 2 stars
-  "text-yellow-400",   // 3 stars
-  "text-lime-500",     // 4 stars
-  "text-emerald-500",  // 5 stars
+  'text-red-500',      // 1 star
+  'text-orange-500',   // 2 stars
+  'text-yellow-400',   // 3 stars
+  'text-lime-500',     // 4 stars
+  'text-emerald-500',  // 5 stars
 ];
 
 const STAR_SIZE_CLASS = {
@@ -22,42 +22,58 @@ interface StarRatingProps {
   readonly onRate?: (rating: number) => void;
   readonly interactive?: boolean;
   readonly className?: string;
-  readonly size?: "sm" | "md" | "lg";
+  readonly size?: 'sm' | 'md' | 'lg';
 }
 
-export function StarRating({ 
-  rating, 
-  onRate, 
-  interactive = false, 
+export function StarRating({
+  rating,
+  onRate,
+  interactive = onRate !== undefined,
   className,
-  size = "md" 
+  size = 'md',
 }: StarRatingProps) {
   const iconSize = STAR_SIZE_CLASS[size];
   const roundedRating = Math.round(rating);
+  const compact = size === 'sm';
 
   return (
-    <div className={cn("flex items-center gap-1", className)}>
+    <div className={cn('flex items-center', compact ? 'gap-1' : '', className)} role='group' aria-label='Rating'>
       {[1, 2, 3, 4, 5].map((star) => {
         const isFilled = star <= roundedRating;
-        let colorClass = "text-muted-foreground/30";
+        let colorClass = 'text-muted-foreground/30';
         if (isFilled) {
-          colorClass = RATING_COLORS[roundedRating - 1] || "text-yellow-400";
+          colorClass = RATING_COLORS[roundedRating - 1] || 'text-yellow-400';
         }
-        
+
         return (
           <button
             key={star}
-            type="button"
+            type='button'
             disabled={!interactive}
-            onClick={() => onRate?.(star)}
+            title={interactive ? `Rate ${star} star${star === 1 ? '' : 's'}` : undefined}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onRate?.(star);
+            }}
             aria-label={`Rate ${star} star${star === 1 ? '' : 's'}`}
             className={cn(
-              "transition-all",
-              interactive ? "hover:scale-110 cursor-pointer" : "cursor-default",
+              'group/star relative inline-flex shrink-0 touch-manipulation items-center justify-center',
+              compact
+                ? "size-4 before:absolute before:inset-x-[-6px] before:inset-y-[-14px] before:content-['']"
+                : 'size-11',
+              interactive ? 'cursor-pointer' : 'cursor-default',
               colorClass
             )}
           >
-            <Star className={cn(iconSize, isFilled && "fill-current")} />
+            <Star
+              className={cn(
+                iconSize,
+                'pointer-events-none',
+                isFilled && 'fill-current',
+                interactive && '[@media(hover:hover)]:group-hover/star:scale-110'
+              )}
+            />
           </button>
         );
       })}

@@ -9,7 +9,6 @@ import type { PhotoModalPhoto } from './photo-modal';
 
 interface PhotoModalChromeProps {
   readonly currentPhoto: PhotoModalPhoto;
-  readonly fingerprint: string | null;
   readonly isAdmin?: boolean;
   readonly onClose: () => void;
   readonly onPrev: () => void;
@@ -22,7 +21,6 @@ interface PhotoModalChromeProps {
 
 export function PhotoModalChrome({
   currentPhoto,
-  fingerprint,
   isAdmin,
   onClose,
   onPrev,
@@ -69,9 +67,8 @@ export function PhotoModalChrome({
           <div className='flex flex-col items-center gap-2.5 p-4 bg-black/70 rounded-3xl border border-white/10 shadow-2xl'>
             <div className='flex items-center justify-between gap-3 w-full'>
               <StarRating
-                rating={currentPhoto.userRating || currentPhoto.avgRating}
+                rating={currentPhoto.userRating}
                 onRate={onRate}
-                interactive={!!fingerprint}
                 size='sm'
               />
               <div className='flex gap-3'>
