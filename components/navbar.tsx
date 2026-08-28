@@ -4,14 +4,12 @@ import { useRef } from 'react';
 import { Link, useTransitionRouter } from 'next-view-transitions';
 import { Camera, Search, LogOut, X, Pencil } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { buttonVariants } from '@/components/ui/button-variants';
 import { usePhotoStore } from '@/lib/store';
 import { adminLogout } from '@/app/admin/actions';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useSearchParamsDebounced } from '@/hooks/use-search-params-debounced';
 import { UPLOAD_ACCEPT } from '@/lib/photo-editor/raw-formats';
 import { setPendingLocalEditFile } from '@/lib/photo-editor/local-edit-handoff';
-import { cn } from '@/lib/utils';
 
 import { UploadButton } from './upload-button';
 import { ThemeToggle } from './theme-toggle';
@@ -138,12 +136,6 @@ export function Navbar() {
                 <LogOut className='size-5' />
               </Button>
             </>
-          )}
-          {!isAdmin && (
-            <Link href='/edit' className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'gap-2')}>
-              <Pencil className='size-4' />
-              <span className='hidden sm:inline'>Edit</span>
-            </Link>
           )}
         </div>
       </div>
