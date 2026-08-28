@@ -34,7 +34,7 @@ interface PhotoCardProps {
 export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, color, caption, filename, isSelected, selectionMode, onImageClick, onSelectClick, onRateOptimistic, onRateConfirmed, onColorOptimistic, onColorConfirmed, onDeleted }: PhotoCardProps) {
   const [loaded, setLoaded] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const { handleRate, handleColorSelect, handleDelete, isAdmin, fingerprint } = usePhotoActions(id, {
+  const { handleRate, handleColorSelect, handleDelete, isAdmin } = usePhotoActions(id, {
     onRateOptimistic,
     onRateConfirmed,
     onColorOptimistic,
@@ -149,7 +149,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
         )}
         <div className='flex items-center justify-between'>
           <div className='space-y-1'>
-            <StarRating rating={userRating || avgRating} onRate={handleRate} interactive={!!fingerprint} size='sm' />
+            <StarRating rating={userRating || avgRating} onRate={handleRate} size='sm' />
             <p className='text-[10px] text-muted-foreground font-medium uppercase tracking-wider'>
               {totalRatings} {totalRatings === 1 ? 'rating' : 'ratings'} · {avgRating.toFixed(1)} avg
             </p>

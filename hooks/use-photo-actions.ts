@@ -1,6 +1,6 @@
 "use client";
 
-import { usePhotoStore } from "@/lib/store";
+import { usePhotoStore, getOrCreateClientFingerprint } from "@/lib/store";
 import { ratePhotoAction, updatePhotoColorAction, deletePhotoAction } from "@/actions/photos";
 
 interface RateResult {
@@ -22,12 +22,12 @@ export function usePhotoActions(photoId: string, options?: UsePhotoActionsOption
   const isAdmin = usePhotoStore((state) => state.isAdmin);
 
   const handleRate = async (newRating: number) => {
-    if (!fingerprint) return;
+    const clientFingerprint = getOrCreateClientFingerprint();
     options?.onRateOptimistic?.(newRating);
     const result = await ratePhotoAction({
       photoId,
       rating: newRating,
-      clientFingerprint: fingerprint,
+      clientFingerprint,
     });
     options?.onRateConfirmed?.(result);
   };

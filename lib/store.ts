@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { ensureFingerprint } from "@/lib/fingerprint";
 
 interface Photo {
   id: string;
@@ -33,13 +34,7 @@ interface PhotoState {
 export const usePhotoStore = create<PhotoState>((set) => ({
   photos: [],
   isLoading: true,
-  fingerprint: typeof window !== "undefined" 
-    ? (localStorage.getItem("puddu_pic_fingerprint") || (() => {
-        const id = crypto.randomUUID();
-        localStorage.setItem("puddu_pic_fingerprint", id);
-        return id;
-      })())
-    : null,
+  fingerprint: null,
   isAdmin: false,
   pendingGallery: null,
   setPhotos: (photos) => set({ photos }),
@@ -48,3 +43,11 @@ export const usePhotoStore = create<PhotoState>((set) => ({
   setIsAdmin: (isAdmin) => set({ isAdmin }),
   setPendingGallery: (pendingGallery) => set({ pendingGallery }),
 }));
+
+export function getOrCreateClientFingerprint(): string {
+  const current = usePhotoStore.getState().fingerprint;
+  if (current) return current;
+  const next = ensureFingerprint();
+  usePhotoStore.getState().setFingerprint(next);
+  return next;
+}

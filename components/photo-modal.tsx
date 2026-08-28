@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import { useOptimistic, useState } from 'react';
-import { usePhotoStore } from '@/lib/store';
+import { getOrCreateClientFingerprint } from '@/lib/store';
 import { ratePhotoAction, updatePhotoColorAction } from '@/actions/photos';
 import { getNextOptimisticRatingState } from '@/lib/rating';
 import { useLockBodyScroll } from '@/hooks/use-lock-body-scroll';
@@ -52,7 +52,6 @@ export function PhotoModal({
 }: PhotoModalProps) {
   const [isZoomed, setIsZoomed] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
-  const fingerprint = usePhotoStore((state) => state.fingerprint);
   useLockBodyScroll(lockScrollY);
 
   const [optimisticPhotos, setOptimisticPhotos] = useOptimistic(
@@ -106,12 +105,13 @@ export function PhotoModal({
   const currentPhoto = optimisticPhotos[currentIndex];
 
   const handleRate = async (newRating: number) => {
-    if (!fingerprint || !currentPhoto) return;
+    if (!currentPhoto) return;
+    const clientFingerprint = getOrCreateClientFingerprint();
     setOptimisticPhotos({ type: 'rate', id: currentPhoto.id, value: newRating });
     const result = await ratePhotoAction({
       photoId: currentPhoto.id,
       rating: newRating,
-      clientFingerprint: fingerprint
+      clientFingerprint,
     });
     setOptimisticPhotos({ type: 'rateConfirmed', id: currentPhoto.id, value: result });
     onPhotoRated?.(currentPhoto.id, result);
@@ -148,7 +148,6 @@ export function PhotoModal({
   return (
     <PhotoModalChrome
       currentPhoto={currentPhoto}
-      fingerprint={fingerprint}
       isAdmin={isAdmin}
       onClose={onClose}
       onPrev={handlePrev}
