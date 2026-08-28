@@ -149,7 +149,7 @@ export function PhotoCard({ id, imageUrl, avgRating, userRating, totalRatings, c
         )}
         <div className='flex items-center justify-between'>
           <div className='space-y-1'>
-            <StarRating rating={userRating || avgRating} onRate={handleRate} size='sm' />
+            <StarRating rating={userRating} onRate={handleRate} size='sm' />
             <p className='text-[10px] text-muted-foreground font-medium uppercase tracking-wider'>
               {totalRatings} {totalRatings === 1 ? 'rating' : 'ratings'} · {avgRating.toFixed(1)} avg
             </p>

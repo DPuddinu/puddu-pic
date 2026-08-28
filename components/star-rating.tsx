@@ -50,23 +50,30 @@ export function StarRating({
             key={star}
             type='button'
             disabled={!interactive}
+            title={interactive ? `Rate ${star} star${star === 1 ? '' : 's'}` : undefined}
             onClick={(event) => {
+              event.preventDefault();
               event.stopPropagation();
               onRate?.(star);
             }}
             aria-label={`Rate ${star} star${star === 1 ? '' : 's'}`}
             className={cn(
-              'relative inline-flex shrink-0 touch-manipulation items-center justify-center',
+              'group/star relative inline-flex shrink-0 touch-manipulation items-center justify-center',
               compact
                 ? "size-4 before:absolute before:inset-x-[-6px] before:inset-y-[-14px] before:content-['']"
                 : 'size-11',
-              interactive
-                ? 'cursor-pointer active:scale-90 [@media(hover:hover)]:hover:scale-110'
-                : 'cursor-default',
+              interactive ? 'cursor-pointer' : 'cursor-default',
               colorClass
             )}
           >
-            <Star className={cn(iconSize, 'pointer-events-none', isFilled && 'fill-current')} />
+            <Star
+              className={cn(
+                iconSize,
+                'pointer-events-none',
+                isFilled && 'fill-current',
+                interactive && '[@media(hover:hover)]:group-hover/star:scale-110'
+              )}
+            />
           </button>
         );
       })}

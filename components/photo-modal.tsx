@@ -5,6 +5,8 @@ import { useOptimistic, useState } from 'react';
 import { getOrCreateClientFingerprint } from '@/lib/store';
 import { ratePhotoAction, updatePhotoColorAction } from '@/actions/photos';
 import { getNextOptimisticRatingState } from '@/lib/rating';
+import { getErrorMessage, to } from '@/lib/utils';
+import { toast } from 'sonner';
 import { useLockBodyScroll } from '@/hooks/use-lock-body-scroll';
 import { usePhotoModalCarousel } from '@/hooks/use-photo-modal-carousel';
 import { PhotoModalCarousel } from './photo-modal-carousel';
@@ -108,13 +110,19 @@ export function PhotoModal({
     if (!currentPhoto) return;
     const clientFingerprint = getOrCreateClientFingerprint();
     setOptimisticPhotos({ type: 'rate', id: currentPhoto.id, value: newRating });
-    const result = await ratePhotoAction({
-      photoId: currentPhoto.id,
-      rating: newRating,
-      clientFingerprint,
-    });
-    setOptimisticPhotos({ type: 'rateConfirmed', id: currentPhoto.id, value: result });
-    onPhotoRated?.(currentPhoto.id, result);
+    const { data, error } = await to(
+      ratePhotoAction({
+        photoId: currentPhoto.id,
+        rating: newRating,
+        clientFingerprint,
+      })
+    );
+    if (error || !data) {
+      toast.error(getErrorMessage(error, 'Could not save rating'));
+      return;
+    }
+    setOptimisticPhotos({ type: 'rateConfirmed', id: currentPhoto.id, value: data });
+    onPhotoRated?.(currentPhoto.id, data);
   };
 
   const handleColorSelect = async (newColor: string) => {

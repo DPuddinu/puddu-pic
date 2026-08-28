@@ -2,6 +2,8 @@
 
 import { usePhotoStore, getOrCreateClientFingerprint } from "@/lib/store";
 import { ratePhotoAction, updatePhotoColorAction, deletePhotoAction } from "@/actions/photos";
+import { getErrorMessage, to } from "@/lib/utils";
+import { toast } from "sonner";
 
 interface RateResult {
   readonly avgRating: number;
@@ -24,12 +26,18 @@ export function usePhotoActions(photoId: string, options?: UsePhotoActionsOption
   const handleRate = async (newRating: number) => {
     const clientFingerprint = getOrCreateClientFingerprint();
     options?.onRateOptimistic?.(newRating);
-    const result = await ratePhotoAction({
-      photoId,
-      rating: newRating,
-      clientFingerprint,
-    });
-    options?.onRateConfirmed?.(result);
+    const { data, error } = await to(
+      ratePhotoAction({
+        photoId,
+        rating: newRating,
+        clientFingerprint,
+      })
+    );
+    if (error || !data) {
+      toast.error(getErrorMessage(error, 'Could not save rating'));
+      return;
+    }
+    options?.onRateConfirmed?.(data);
   };
 
   const handleColorSelect = async (color: string, currentColor?: string) => {
