@@ -3,6 +3,7 @@
 import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState } from 'react';
 import { LocalEditPicker } from '@/components/photo-editor/local-edit-picker';
+import { usePhotoStore } from '@/lib/store';
 import {
   subscribePendingLocalEditFile,
   takePendingLocalEditFile,
@@ -18,6 +19,7 @@ const PhotoEditor = dynamic(() => import('@/components/photo-editor/photo-editor
 });
 
 export default function EditPage() {
+  const isAdmin = usePhotoStore((state) => state.isAdmin);
   const [file, setFile] = useState<File | null>(() => takePendingLocalEditFile());
   const [ready, setReady] = useState(() => file !== null);
   const pendingHandoffFileRef = useRef(file);
@@ -61,6 +63,7 @@ export default function EditPage() {
     setFile(null);
   }
 
+  if (!isAdmin) return null;
   if (!ready) return null;
 
   if (file) {
