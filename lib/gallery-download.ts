@@ -1,6 +1,6 @@
 import { db } from '@/db';
 import { galleries, photos } from '@/db/schema';
-import { and, eq, like, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, like, or, sql } from 'drizzle-orm';
 
 export function photoDownloadFilename(filename: string | null, r2Key: string) {
   return filename || r2Key.split('/').pop() || 'photo.jpg';
@@ -82,6 +82,35 @@ export async function listGalleryPhotoFilenames(args: {
     .where(and(...galleryPhotoFilterConditions(args)));
 
   return results.flatMap((photo) => (photo.filename ? [photo.filename] : []));
+}
+
+export async function listGalleryPhotoIds(args: {
+  galleryId: string;
+  minRating?: number;
+  color?: string;
+  searchTerm?: string;
+}) {
+  const results = await db
+    .select({ id: photos.id })
+    .from(photos)
+    .where(and(...galleryPhotoFilterConditions(args)));
+
+  return results.map((photo) => photo.id);
+}
+
+export async function listGalleryPhotoFilenamesByIds(photoIds: readonly string[]) {
+  if (photoIds.length === 0) return [];
+
+  const results = await db
+    .select({ id: photos.id, filename: photos.filename })
+    .from(photos)
+    .where(inArray(photos.id, [...photoIds]));
+
+  const byId = new Map(results.map((photo) => [photo.id, photo.filename]));
+  return photoIds.flatMap((id) => {
+    const filename = byId.get(id);
+    return filename ? [filename] : [];
+  });
 }
 
 export async function getGalleryDownloadMeta(galleryId: string) {

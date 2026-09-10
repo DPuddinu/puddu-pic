@@ -78,6 +78,9 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
                 g.setIsEditingGalleryName(true);
               }}
               onCopySelection={g.handleCopySelectionString}
+              onSelectAll={() => {
+                void g.handleSelectAll();
+              }}
               onDeleteSelected={g.handleDeleteSelected}
               onUploadComplete={() => g.loadPhotos(true, { merge: true })}
               onDownloadAll={g.handleDownloadAll}

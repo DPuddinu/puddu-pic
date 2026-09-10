@@ -1,6 +1,6 @@
 import { isAdmin } from '@/lib/auth';
 import { redirect } from 'next/navigation';
-import { GalleriesList } from '@/components/galleries-list';
+import { HomeDashboard } from '@/components/home-dashboard';
 import { getCachedGalleries, getCachedStorageUsage } from '@/lib/data';
 import { Suspense } from 'react';
 
@@ -16,7 +16,12 @@ async function HomeContent() {
     getCachedStorageUsage()
   ]);
 
-  return <GalleriesList initialGalleries={initialGalleries} initialStorageUsage={initialStorageUsage} />;
+  return (
+    <HomeDashboard
+      initialGalleries={initialGalleries}
+      initialStorageUsage={initialStorageUsage}
+    />
+  );
 }
 
 export default function Home() {

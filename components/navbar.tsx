@@ -85,7 +85,7 @@ export function Navbar() {
                 Admin
               </span>
               <Link href='/' className='hidden cursor-pointer text-sm font-medium transition-colors hover:text-primary sm:inline'>
-                Galleries
+                Home
               </Link>
             </div>
           )}

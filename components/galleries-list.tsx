@@ -51,12 +51,14 @@ function formatBytes(bytes: number) {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
-export function GalleriesList({ 
-  initialGalleries, 
-  initialStorageUsage 
-}: { 
+export function GalleriesList({
+  initialGalleries,
+  initialStorageUsage,
+  embedded = false,
+}: {
   initialGalleries?: GalleryListItem[];
   initialStorageUsage?: StorageUsage;
+  embedded?: boolean;
 }) {
   const { isAdmin, setPendingGallery } = usePhotoStore();
   const [galleries, setGalleries] = useState<GalleryListItem[] | undefined>(initialGalleries);
@@ -156,12 +158,14 @@ export function GalleriesList({
 
   return (
     <LazyMotion features={domAnimation}>
-      <div className='flex-1 bg-zinc-50 dark:bg-black p-8'>
-        <div className='container mx-auto max-w-5xl space-y-8'>
-          <div className='flex flex-col gap-2'>
-            <h1 className='text-3xl font-bold tracking-tight'>Gallery Management</h1>
-            <p className='text-muted-foreground'>Create and manage your client photo galleries.</p>
-          </div>
+      <div className={embedded ? 'space-y-8' : 'flex-1 bg-zinc-50 dark:bg-black p-8'}>
+        <div className={embedded ? 'space-y-8' : 'container mx-auto max-w-5xl space-y-8'}>
+          {!embedded && (
+            <div className='flex flex-col gap-2'>
+              <h1 className='text-3xl font-bold tracking-tight'>Gallery Management</h1>
+              <p className='text-muted-foreground'>Create and manage your client photo galleries.</p>
+            </div>
+          )}
 
           <div className='grid grid-cols-1 md:grid-cols-3 gap-6'>
             <Card className='md:col-span-2'>

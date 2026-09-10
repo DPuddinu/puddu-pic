@@ -8,7 +8,7 @@ import { usePhotoStore } from '@/lib/store';
 import { getErrorMessage, to } from '@/lib/utils';
 import { toast } from 'sonner';
 import { getGalleryBySlugAction, updateGalleryNameAction } from '@/actions/galleries';
-import { listPhotosPaginatedAction, listFilteredPhotoFilenamesAction, deletePhotoAction } from '@/actions/photos';
+import { listPhotosPaginatedAction, listFilteredPhotoIdsAction, listPhotoFilenamesByIdsAction, deletePhotoAction } from '@/actions/photos';
 import { getNextOptimisticRatingState } from '@/lib/rating';
 import { downloadGallery } from '@/lib/download';
 import {
@@ -65,7 +65,6 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
   const isLoadingPhotosRef = useRef(false);
   const photosLengthRef = useRef(0);
   const photosRef = useRef(photos);
-  const filteredPhotosRef = useRef<GalleryPhoto[]>([]);
   const loadGenerationRef = useRef(0);
   const [prevGallerySlug, setPrevGallerySlug] = useState(gallerySlug);
 
@@ -247,6 +246,22 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     setSelectionMode(true);
   }
 
+  async function handleSelectAll() {
+    if (!galleryId) return;
+    setSelectionMode(true);
+    try {
+      const ids = await listFilteredPhotoIdsAction({
+        galleryId,
+        minRating: filters.minRating ?? undefined,
+        color: filters.color ?? undefined,
+        searchTerm: searchTerm || undefined,
+      });
+      setSelectedPhotoIds(new Set(ids));
+    } catch {
+      toast.error('Could not select photos');
+    }
+  }
+
   async function handleDeleteSelected() {
     if (selectedPhotoIds.size === 0) return;
     setDeleteSelectedOpen(true);
@@ -389,10 +404,6 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
       });
   const hasActiveFilter = hasActiveGalleryFilter(filters);
 
-  useEffect(() => {
-    filteredPhotosRef.current = filteredPhotos;
-  }, [filteredPhotos]);
-
   const selectedPhotoIndex = !photoIdFromUrl
     ? null
     : (() => {
@@ -412,6 +423,10 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
     }
   }, [photoIdFromUrl, filteredPhotos, status, galleryId, fingerprint, sortOrder, filters.minRating, filters.color, searchTerm]);
 
+  const onSelectAllHotkey = useEffectEvent(() => {
+    void handleSelectAll();
+  });
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!isAdmin) return;
@@ -420,8 +435,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
 
       event.preventDefault();
       if (hotkey === 'select-all') {
-        setSelectionMode(true);
-        setSelectedPhotoIds(new Set(filteredPhotosRef.current.map((photo) => photo.id)));
+        onSelectAllHotkey();
         return;
       }
       setSelectedPhotoIds(new Set());
@@ -434,18 +448,13 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
   }, [isAdmin]);
 
   async function handleCopySelectionString() {
-    if (!galleryId || !hasActiveFilter) return;
+    if (selectedPhotoIds.size === 0) return;
     if (!navigator.clipboard) {
       toast.error('Clipboard is not available');
       return;
     }
     try {
-      const filenames = await listFilteredPhotoFilenamesAction({
-        galleryId,
-        minRating: filters.minRating ?? undefined,
-        color: filters.color ?? undefined,
-        searchTerm: searchTerm || undefined,
-      });
+      const filenames = await listPhotoFilenamesByIdsAction(Array.from(selectedPhotoIds));
       const csv = joinFilenamesCsv(filenames);
       if (!csv) {
         toast.error('No filenames to copy');
@@ -540,6 +549,7 @@ export function useGalleryView(gallerySlug?: string, initialGallery?: { id?: str
       setPhotoInUrl(photoId);
     },
     handleToggleSelectionMode,
+    handleSelectAll,
     handleDeleteSelected,
     confirmDeleteSelected,
     deleteSelectedOpen,

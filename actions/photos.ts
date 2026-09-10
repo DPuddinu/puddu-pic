@@ -6,7 +6,11 @@ import { eq, and } from 'drizzle-orm';
 import { revalidatePath, updateTag } from 'next/cache';
 import { deleteR2Object, getR2DownloadUrl } from '@/lib/r2';
 import { getCachedPhotosPaginated } from '@/lib/data';
-import { listGalleryPhotoFilenames } from '@/lib/gallery-download';
+import {
+  listGalleryPhotoFilenames,
+  listGalleryPhotoFilenamesByIds,
+  listGalleryPhotoIds,
+} from '@/lib/gallery-download';
 import { getAuth, requireAuth } from '@/lib/auth';
 import { photoDownloadFilename } from '@/lib/gallery-download';
 
@@ -191,6 +195,21 @@ export async function listFilteredPhotoFilenamesAction(args: {
 }) {
   await getAuth();
   return await listGalleryPhotoFilenames(args);
+}
+
+export async function listFilteredPhotoIdsAction(args: {
+  galleryId: string;
+  minRating?: number;
+  color?: string;
+  searchTerm?: string;
+}) {
+  await getAuth();
+  return await listGalleryPhotoIds(args);
+}
+
+export async function listPhotoFilenamesByIdsAction(photoIds: string[]) {
+  await getAuth();
+  return await listGalleryPhotoFilenamesByIds(photoIds);
 }
 
 export async function getPhotoDownloadUrlAction(photoId: string) {

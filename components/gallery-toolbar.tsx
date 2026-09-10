@@ -1,6 +1,6 @@
 'use client';
 
-import { CheckSquare, Copy, Download, Pencil, Save, Trash2 } from 'lucide-react';
+import { CheckSquare, Copy, Download, ListChecks, Pencil, Save, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { UploadButton } from '@/components/upload-button';
 import { SortPopover, type SortOrder } from '@/components/sort-popover';
@@ -93,6 +93,7 @@ interface GalleryActionsProps {
   readonly hasActiveFilter: boolean;
   readonly selectionMode: boolean;
   readonly onCopySelection: () => void;
+  readonly onSelectAll: () => void;
   readonly onDeleteSelected: () => void;
   readonly onUploadComplete: () => void;
   readonly onDownloadAll: () => void;
@@ -109,9 +110,9 @@ function GalleryActions({
   downloadLabel,
   filters,
   sortOrder,
-  hasActiveFilter,
   selectionMode,
   onCopySelection,
+  onSelectAll,
   onDeleteSelected,
   onUploadComplete,
   onDownloadAll,
@@ -121,11 +122,24 @@ function GalleryActions({
 }: GalleryActionsProps) {
   return (
     <div className='flex min-w-0 flex-wrap items-center gap-2'>
-      {hasActiveFilter && (
-        <Button variant='secondary' size='sm' className='h-9' onClick={onCopySelection}>
+      {selectionMode && (
+        <Button
+          variant='secondary'
+          size='sm'
+          className='h-9'
+          onClick={onCopySelection}
+          disabled={selectedCount === 0}
+        >
           <Copy className='mr-2 size-4' />
           <span className='hidden sm:inline'>Copy Selection String</span>
           <span className='sm:hidden'>Copy</span>
+        </Button>
+      )}
+      {selectionMode && (
+        <Button variant='outline' size='sm' className='h-9' onClick={onSelectAll}>
+          <ListChecks className='mr-2 size-4' />
+          <span className='hidden sm:inline'>Select All</span>
+          <span className='sm:hidden'>All</span>
         </Button>
       )}
       {selectedCount > 0 && role === 'admin' && (
@@ -187,6 +201,7 @@ interface GalleryToolbarProps {
   readonly onCancelEditGalleryName: () => void;
   readonly onStartEditGalleryName: () => void;
   readonly onCopySelection: () => void;
+  readonly onSelectAll: () => void;
   readonly onDeleteSelected: () => void;
   readonly onUploadComplete: () => void;
   readonly onDownloadAll: () => void;
@@ -221,6 +236,7 @@ export function GalleryToolbar(props: GalleryToolbarProps) {
         hasActiveFilter={props.hasActiveFilter}
         selectionMode={props.selectionMode}
         onCopySelection={props.onCopySelection}
+        onSelectAll={props.onSelectAll}
         onDeleteSelected={props.onDeleteSelected}
         onUploadComplete={props.onUploadComplete}
         onDownloadAll={props.onDownloadAll}
