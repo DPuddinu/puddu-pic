@@ -1,6 +1,5 @@
 'use client';
 
-import dynamic from 'next/dynamic';
 import { useOptimistic, useState } from 'react';
 import { getOrCreateClientFingerprint } from '@/lib/store';
 import { ratePhotoAction, updatePhotoColorAction } from '@/actions/photos';
@@ -11,8 +10,6 @@ import { useLockBodyScroll } from '@/hooks/use-lock-body-scroll';
 import { usePhotoModalCarousel } from '@/hooks/use-photo-modal-carousel';
 import { PhotoModalCarousel } from './photo-modal-carousel';
 import { PhotoModalChrome } from './photo-modal-chrome';
-
-const PhotoEditor = dynamic(() => import('./photo-editor/photo-editor').then((mod) => mod.PhotoEditor), { ssr: false });
 
 export interface PhotoModalPhoto {
   id: string;
@@ -29,31 +26,24 @@ interface PhotoModalProps {
   readonly photos: readonly PhotoModalPhoto[];
   readonly initialIndex: number;
   readonly lockScrollY: number;
-  readonly isAdmin?: boolean;
-  readonly galleryId?: string;
   readonly onClose: () => void;
   readonly onPhotoRated?: (photoId: string, rating: { avgRating: number; totalRatings: number; userRating: number }) => void;
   readonly onPhotoColorChanged?: (photoId: string, color: { color?: string } | null) => void;
   readonly onIndexChange?: (index: number) => void;
   readonly onNearEnd?: () => void;
-  readonly onPhotoEdited?: () => void;
 }
 
 export function PhotoModal({
   photos,
   initialIndex,
   lockScrollY,
-  isAdmin,
-  galleryId,
   onClose,
   onPhotoRated,
   onPhotoColorChanged,
   onIndexChange,
   onNearEnd,
-  onPhotoEdited,
 }: PhotoModalProps) {
   const [isZoomed, setIsZoomed] = useState(false);
-  const [isEditing, setIsEditing] = useState(false);
   useLockBodyScroll(lockScrollY);
 
   const [optimisticPhotos, setOptimisticPhotos] = useOptimistic(
@@ -92,7 +82,6 @@ export function PhotoModal({
   const { scrollRef, currentIndex, handlePrev, handleNext } = usePhotoModalCarousel({
     photoCount: optimisticPhotos.length,
     initialIndex,
-    isEditing,
     onIndexChange,
     onClose,
     onNearEnd,
@@ -136,33 +125,14 @@ export function PhotoModal({
 
   if (!currentPhoto) return null;
 
-  if (isEditing) {
-    return (
-      <PhotoEditor
-        source={{
-          kind: 'remote',
-          photoId: currentPhoto.id,
-          galleryId,
-          originalFilename: currentPhoto.filename,
-        }}
-        onClose={onClose}
-        onSaved={() => {
-          onPhotoEdited?.();
-        }}
-      />
-    );
-  }
-
   return (
     <PhotoModalChrome
       currentPhoto={currentPhoto}
-      isAdmin={isAdmin}
       onClose={onClose}
       onPrev={handlePrev}
       onNext={handleNext}
       onRate={handleRate}
       onColorSelect={handleColorSelect}
-      onEdit={() => setIsEditing(true)}
     >
       <PhotoModalCarousel
         photos={optimisticPhotos}

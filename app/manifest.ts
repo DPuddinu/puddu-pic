@@ -2,12 +2,10 @@ import type { MetadataRoute } from 'next';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    id: '/edit',
     name: 'PudduPics',
     short_name: 'PudduPics',
-    description: 'Share and edit photos with your clients',
-    start_url: '/edit',
-    scope: '/edit/',
+    description: 'Share your best pictures with your clients',
+    start_url: '/',
     display: 'standalone',
     background_color: '#0a0a0a',
     theme_color: '#0a0a0a',

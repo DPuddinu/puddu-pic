@@ -1,6 +1,6 @@
 'use client';
 
-import { X, ChevronLeft, ChevronRight, Pencil } from 'lucide-react';
+import { X, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { StarRating } from './star-rating';
 import { cn } from '@/lib/utils';
@@ -9,39 +9,25 @@ import type { PhotoModalPhoto } from './photo-modal';
 
 interface PhotoModalChromeProps {
   readonly currentPhoto: PhotoModalPhoto;
-  readonly isAdmin?: boolean;
   readonly onClose: () => void;
   readonly onPrev: () => void;
   readonly onNext: () => void;
   readonly onRate: (rating: number) => void;
   readonly onColorSelect: (color: string) => void;
-  readonly onEdit?: () => void;
   readonly children: ReactNode;
 }
 
 export function PhotoModalChrome({
   currentPhoto,
-  isAdmin,
   onClose,
   onPrev,
   onNext,
   onRate,
   onColorSelect,
-  onEdit,
   children,
 }: PhotoModalChromeProps) {
   return (
     <div className='fixed inset-0 z-100 flex items-center justify-center overscroll-none bg-black photo-modal-open group/modal'>
-      {isAdmin && (
-        <button
-          type='button'
-          onClick={onEdit}
-          aria-label='Edit photo'
-          className='absolute top-6 right-20 z-110 cursor-pointer rounded-full border border-white/10 bg-black/50 p-2.5 text-white active:scale-90 hover:bg-black/70'
-        >
-          <Pencil className='size-6' />
-        </button>
-      )}
       <button
         type='button'
         onClick={onClose}

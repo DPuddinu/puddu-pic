@@ -1,27 +1,8 @@
-import { spawnSync } from "node:child_process";
-import withSerwistInit from "@serwist/next";
 import type { NextConfig } from "next";
-
-const revision =
-  spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf-8" }).stdout?.trim() ||
-  crypto.randomUUID();
-
-const withSerwist = withSerwistInit({
-  swSrc: "app/sw.ts",
-  swDest: "public/sw.js",
-  scope: "/edit/",
-  disable: process.env.NODE_ENV === "development",
-  additionalPrecacheEntries: [
-    { url: "/edit", revision },
-    { url: "/~offline", revision },
-    { url: "/models/mediapipe/selfie_segmenter.tflite", revision },
-  ],
-});
 
 const nextConfig: NextConfig = {
   reactCompiler: true,
   cacheComponents: true,
-  serverExternalPackages: ["@huggingface/transformers", "@mediapipe/tasks-vision"],
   images: {
     formats: ["image/avif", "image/webp"],
     qualities: [75, 90],
@@ -35,24 +16,6 @@ const nextConfig: NextConfig = {
       },
     ],
   },
-  webpack: (config) => {
-    config.ignoreWarnings = [
-      ...(config.ignoreWarnings ?? []),
-      {
-        module: /@mediapipe\/tasks-vision/,
-        message: /Critical dependency: the request of a dependency is an expression/,
-      },
-      {
-        message: /Circular dependency between chunks with runtime/,
-      },
-    ];
-    config.resolve.alias = {
-      ...config.resolve.alias,
-      sharp$: false,
-      "onnxruntime-node$": false,
-    };
-    return config;
-  },
 };
 
-export default withSerwist(nextConfig);
+export default nextConfig;

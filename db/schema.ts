@@ -31,37 +31,6 @@ export const ratings = sqliteTable('ratings', {
   clientFingerprint: text('client_fingerprint').notNull(),
 });
 
-export const photoPresets = sqliteTable('photo_presets', {
-  id: text('id').primaryKey().$defaultFn(() => createId()),
-  name: text('name').notNull(),
-  settingsJson: text('settings_json').notNull(),
-  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
-  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
-});
-
-export const photoPresetFavorites = sqliteTable('photo_preset_favorites', {
-  presetId: text('preset_id').primaryKey(),
-  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
-});
-
-export const photoEdits = sqliteTable('photo_edits', {
-  photoId: text('photo_id')
-    .primaryKey()
-    .references(() => photos.id, { onDelete: 'cascade' }),
-  historyJson: text('history_json').notNull(),
-  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
-});
-
-export const photoEditSnapshots = sqliteTable('photo_edit_snapshots', {
-  id: text('id').primaryKey().$defaultFn(() => createId()),
-  photoId: text('photo_id')
-    .notNull()
-    .references(() => photos.id, { onDelete: 'cascade' }),
-  name: text('name').notNull(),
-  settingsJson: text('settings_json').notNull(),
-  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
-});
-
 export const galleryDownloadJobs = sqliteTable('gallery_download_jobs', {
   id: text('id').primaryKey().$defaultFn(() => createId()),
   galleryId: text('gallery_id')

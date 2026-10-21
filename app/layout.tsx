@@ -5,7 +5,6 @@ import { ViewTransitions } from 'next-view-transitions';
 import { Navbar } from '@/components/navbar';
 import { ThemeProvider } from '@/components/providers/theme-provider';
 import { Toaster } from '@/components/ui/sonner';
-import { SwScopeGuard } from '@/components/sw-scope-guard';
 import { AdminInitializer, FingerprintInitializer } from '@/lib/admin-initializer';
 import { isAdmin } from '@/lib/auth';
 import './globals.css';
@@ -62,7 +61,6 @@ export default function RootLayout({
         <ThemeProvider attribute='class' defaultTheme='system' enableSystem disableTransitionOnChange>
           <Suspense>
             <ViewTransitions>
-              <SwScopeGuard />
               <AdminBootstrap />
               <FingerprintInitializer />
               <Navbar />

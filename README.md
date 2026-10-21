@@ -1,6 +1,6 @@
 # PudduPic
 
-Photo gallery and editor for sharing albums. Upload and manage photos in an admin panel, browse public galleries, and edit images in the browser.
+Photo gallery for sharing albums. Upload and manage photos in an admin panel, and browse public galleries.
 
 ## Setup
 

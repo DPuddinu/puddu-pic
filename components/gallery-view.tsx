@@ -113,8 +113,6 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
           photos={g.filteredPhotos}
           initialIndex={g.selectedPhotoIndex}
           lockScrollY={g.galleryScrollY}
-          isAdmin={g.isAdmin}
-          galleryId={g.gallery.id || g.gallery._id}
           onClose={() => g.setPhotoInUrl(null)}
           onIndexChange={(index) => g.setPhotoInUrl(g.filteredPhotos[index]?.id ?? null)}
           onNearEnd={g.loadMorePhotos}
@@ -122,7 +120,6 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
           onPhotoColorChanged={(photoId, result) => {
             if (result) g.handlePhotoColorConfirmed(photoId, result);
           }}
-          onPhotoEdited={() => g.loadPhotos(true)}
         />
       )}
 

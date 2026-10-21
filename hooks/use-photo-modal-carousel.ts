@@ -13,7 +13,6 @@ function indexFromScroll(scrollLeft: number, width: number, length: number) {
 interface UsePhotoModalCarouselOptions {
   readonly photoCount: number;
   readonly initialIndex: number;
-  readonly isEditing: boolean;
   readonly onIndexChange?: (index: number) => void;
   readonly onClose: () => void;
   readonly onNearEnd?: () => void;
@@ -22,7 +21,6 @@ interface UsePhotoModalCarouselOptions {
 export function usePhotoModalCarousel({
   photoCount,
   initialIndex,
-  isEditing,
   onIndexChange,
   onClose,
   onNearEnd,
@@ -187,7 +185,6 @@ export function usePhotoModalCarousel({
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isEditing) return;
       if (e.key === 'Escape') onCloseRef.current();
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -216,7 +213,7 @@ export function usePhotoModalCarousel({
       globalThis.removeEventListener('resize', handleResize);
       globalThis.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isEditing]);
+  }, []);
 
   const handlePrev = () => goToIndexRef.current(currentIndexRef.current - 1);
   const handleNext = () => goToIndexRef.current(currentIndexRef.current + 1);
