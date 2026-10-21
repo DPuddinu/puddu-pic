@@ -1,0 +1,12 @@
+.next
+node_modules
+public
+drizzle
+.agents
+.claude
+coverage
+playwright-report
+test-results
+blob-report
+bun.lock
+package-lock.json

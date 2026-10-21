@@ -1,0 +1,45 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "oxc", "react", "nextjs", "jsx-a11y", "import", "vitest"],
+  "env": {
+    "browser": true,
+    "node": true
+  },
+  "settings": {
+    "react": {
+      "version": "19.2.4"
+    }
+  },
+  "ignorePatterns": [
+    ".next",
+    "node_modules",
+    "public",
+    "drizzle",
+    ".agents",
+    ".claude",
+    "coverage",
+    "playwright-report",
+    "test-results",
+    "blob-report"
+  ],
+  "rules": {
+    "eqeqeq": "error",
+    "typescript/no-unused-vars": "error",
+    "typescript/no-explicit-any": "error",
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "warn",
+    "nextjs/no-async-client-component": "error",
+    "nextjs/no-html-link-for-pages": "error",
+    "nextjs/no-img-element": "warn",
+    "jsx-a11y/alt-text": "error",
+    "jsx-a11y/anchor-is-valid": "error",
+    "jsx-a11y/click-events-have-key-events": "warn",
+    "jsx-a11y/no-static-element-interactions": "warn",
+    "import/no-cycle": "warn",
+    "vitest/no-focused-tests": "error",
+    "react/set-state-in-effect": "off",
+    "jsx-a11y/prefer-tag-over-role": "off",
+    "jsx-a11y/heading-has-content": "off",
+    "jsx-a11y/no-autofocus": "off"
+  }
+}

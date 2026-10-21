@@ -1,0 +1,161 @@
+'use client';
+
+import { useState, useRef } from 'react';
+import { to } from '@/shared/lib/utils';
+import { getR2UploadUrlAction } from '@/features/admin/actions/r2';
+import { sendPhotoAction } from '@/features/admin/actions/photos';
+
+const CONCURRENCY_LIMIT = 5;
+const UPLOAD_COMPLETE_DEBOUNCE_MS = 500;
+
+export const UPLOAD_ACCEPT = 'image/*,.png,.jpg,.jpeg,.webp,.avif,.gif,.heic,.heif';
+
+export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void) {
+  const [isUploading, setIsUploading] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [uploadStats, setUploadStats] = useState({ completed: 0, total: 0 });
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+
+  const uploadFile = async (
+    file: File,
+    onProgress: (loaded: number, total: number) => void,
+  ): Promise<void> => {
+    if (!galleryId) throw new Error('No gallery selected');
+    const contentType = file.type || 'application/octet-stream';
+    const { uploadUrl, key } = await getR2UploadUrlAction(file.name, contentType);
+
+    const xhr = new XMLHttpRequest();
+    const promise = new Promise<void>((resolve, reject) => {
+      xhr.upload.addEventListener('progress', (e) => {
+        if (e.lengthComputable) {
+          onProgress(e.loaded, e.total);
+        }
+      });
+
+      xhr.addEventListener('load', () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve();
+        } else {
+          reject(new Error(`Failed to upload "${file.name}": status ${xhr.status}`));
+        }
+      });
+
+      xhr.addEventListener('error', () =>
+        reject(new Error(`Network error uploading "${file.name}"`)),
+      );
+      xhr.addEventListener('abort', () => reject(new Error(`Upload of "${file.name}" aborted`)));
+    });
+
+    xhr.open('PUT', uploadUrl);
+    xhr.setRequestHeader('Content-Type', contentType);
+    xhr.send(file);
+    await promise;
+
+    await sendPhotoAction({
+      r2Key: key,
+      galleryId,
+      filename: file.name,
+    });
+  };
+
+  const handleUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files || []);
+    if (files.length === 0) return;
+
+    setIsUploading(true);
+    setProgress(0);
+    setUploadStats({ completed: 0, total: files.length });
+
+    const fileProgresses = new Map<number, { loaded: number; total: number }>();
+    files.forEach((file, index) => {
+      fileProgresses.set(index, { loaded: 0, total: file.size });
+    });
+
+    const updateAggregateProgress = () => {
+      let totalLoaded = 0;
+      let totalSize = 0;
+
+      fileProgresses.forEach((p) => {
+        totalLoaded += p.loaded;
+        totalSize += p.total;
+      });
+
+      if (totalSize > 0) {
+        setProgress(Math.round((totalLoaded / totalSize) * 100));
+      }
+    };
+
+    const queue = [...files.entries()];
+    let completedCount = 0;
+    let pendingUploadComplete = false;
+    let uploadCompleteTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const flushUploadComplete = () => {
+      if (!pendingUploadComplete) return;
+      pendingUploadComplete = false;
+      onUploadComplete?.();
+    };
+
+    const scheduleUploadComplete = () => {
+      pendingUploadComplete = true;
+      if (uploadCompleteTimer) clearTimeout(uploadCompleteTimer);
+      uploadCompleteTimer = setTimeout(() => {
+        uploadCompleteTimer = undefined;
+        flushUploadComplete();
+      }, UPLOAD_COMPLETE_DEBOUNCE_MS);
+    };
+
+    const worker = async () => {
+      while (queue.length > 0) {
+        const item = queue.shift();
+        if (!item) break;
+        const [index, file] = item;
+
+        fileProgresses.set(index, { loaded: 0, total: file.size });
+
+        const { error: fileError } = await to(
+          uploadFile(file, (loaded, total) => {
+            fileProgresses.set(index, { loaded, total });
+            updateAggregateProgress();
+          }),
+          { duration: Infinity },
+        );
+
+        if (fileError) {
+          console.error(`Failed to upload ${file.name}:`, fileError);
+        } else {
+          scheduleUploadComplete();
+        }
+
+        completedCount = completedCount + 1;
+        setUploadStats((s) => ({ ...s, completed: completedCount }));
+      }
+    };
+
+    const workers = Array.from({ length: Math.min(CONCURRENCY_LIMIT, files.length) }, worker);
+    await Promise.all(workers).finally(() => {
+      if (uploadCompleteTimer) {
+        clearTimeout(uploadCompleteTimer);
+        uploadCompleteTimer = undefined;
+      }
+      flushUploadComplete();
+      setIsUploading(false);
+      setProgress(0);
+      setUploadStats({ completed: 0, total: 0 });
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      if (folderInputRef.current) folderInputRef.current.value = '';
+    });
+  };
+
+  return {
+    isUploading,
+    progress,
+    uploadStats,
+    fileInputRef,
+    folderInputRef,
+    handleUpload,
+    startUpload: () => fileInputRef.current?.click(),
+    startFolderUpload: () => folderInputRef.current?.click(),
+  };
+}

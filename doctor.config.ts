@@ -3,7 +3,7 @@ const config = {
   ignore: {
     overrides: [
       {
-        files: ['hooks/use-gallery-view.ts'],
+        files: ['src/features/gallery/hooks/use-gallery-view.ts'],
         rules: ['react-hooks-js/set-state-in-effect'],
       },
     ],

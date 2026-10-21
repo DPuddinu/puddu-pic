@@ -6,10 +6,7 @@ Configure this CORS policy on the photo bucket (Cloudflare dashboard → R2 → 
 ```json
 [
   {
-    "AllowedOrigins": [
-      "https://puddu-pic.vercel.app",
-      "http://localhost:3000"
-    ],
+    "AllowedOrigins": ["https://puddu-pic.vercel.app", "http://localhost:3000"],
     "AllowedMethods": ["GET", "HEAD"],
     "AllowedHeaders": ["*"],
     "ExposeHeaders": ["Content-Length", "Content-Type", "Content-Disposition"],
