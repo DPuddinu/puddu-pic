@@ -47,7 +47,7 @@ export function LoginForm() {
     }
 
     setIsAdmin(true);
-    router.push('/');
+    router.push('/admin');
     router.refresh();
   }
 

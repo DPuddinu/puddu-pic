@@ -76,7 +76,7 @@ export function UploadButton({
                 className="justify-start gap-2 h-9 font-normal"
                 onClick={startUpload}
               >
-                <File className="h-4 w-4" />
+                <File className="size-4" />
                 Select Files
               </Button>
               <Button
@@ -84,7 +84,7 @@ export function UploadButton({
                 className="justify-start gap-2 h-9 font-normal"
                 onClick={startFolderUpload}
               >
-                <Folder className="h-4 w-4" />
+                <Folder className="size-4" />
                 Select Folder
               </Button>
             </div>

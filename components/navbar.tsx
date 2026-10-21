@@ -57,7 +57,7 @@ export function Navbar() {
   const handleLogout = async () => {
     await adminLogout();
     setIsAdmin(false);
-    router.push('/');
+    router.push('/admin');
   };
 
   return (
