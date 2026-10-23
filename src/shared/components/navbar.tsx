@@ -80,7 +80,7 @@ export function Navbar() {
                 Admin
               </span>
               <Link
-                href="/"
+                href="/admin"
                 className="hidden cursor-pointer text-sm font-medium transition-colors hover:text-primary sm:inline"
               >
                 Galleries
