@@ -2,6 +2,7 @@
 
 import { PhotoModal } from '@/features/gallery/components/photo-modal';
 import { Link } from 'next-view-transitions';
+import { AnimatePresence } from 'motion/react';
 import { GalleryToolbar } from '@/features/gallery/components/gallery-toolbar';
 import { GalleryPhotoGrid } from '@/features/gallery/components/gallery-photo-grid';
 import { GalleryPageSkeleton } from '@/features/gallery/components/gallery-page-skeleton';
@@ -45,7 +46,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
 
   return (
     <div className="flex-1 bg-zinc-50 dark:bg-black">
-      <main className="container mx-auto py-8 px-4">
+      <main className="container mx-auto py-8 px-4 transition-opacity duration-200 ease-out-strong starting:opacity-0">
         <div className="flex flex-col gap-8">
           <section className="space-y-4">
             <GalleryToolbar
@@ -109,21 +110,23 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
         </div>
       </main>
 
-      {g.photoIdFromUrl !== null && g.selectedPhotoIndex !== null && (
-        <PhotoModal
-          key="gallery-photo-modal"
-          photos={g.filteredPhotos}
-          initialIndex={g.selectedPhotoIndex}
-          lockScrollY={g.galleryScrollY}
-          onClose={() => g.setPhotoInUrl(null)}
-          onIndexChange={(index) => g.setPhotoInUrl(g.filteredPhotos[index]?.id ?? null)}
-          onNearEnd={g.loadMorePhotos}
-          onPhotoRated={g.handlePhotoRateConfirmed}
-          onPhotoColorChanged={(photoId, result) => {
-            if (result) g.handlePhotoColorConfirmed(photoId, result);
-          }}
-        />
-      )}
+      <AnimatePresence>
+        {g.photoIdFromUrl !== null && g.selectedPhotoIndex !== null && (
+          <PhotoModal
+            key="gallery-photo-modal"
+            photos={g.filteredPhotos}
+            initialIndex={g.selectedPhotoIndex}
+            lockScrollY={g.galleryScrollY}
+            onClose={() => g.setPhotoInUrl(null)}
+            onIndexChange={(index) => g.setPhotoInUrl(g.filteredPhotos[index]?.id ?? null)}
+            onNearEnd={g.loadMorePhotos}
+            onPhotoRated={g.handlePhotoRateConfirmed}
+            onPhotoColorChanged={(photoId, result) => {
+              if (result) g.handlePhotoColorConfirmed(photoId, result);
+            }}
+          />
+        )}
+      </AnimatePresence>
 
       <ConfirmDialog
         open={g.deleteSelectedOpen}

@@ -1,6 +1,6 @@
 'use client';
 
-import Image from 'next/image';
+import { RemoteImage } from '@/shared/components/remote-image';
 import { cn } from '@/shared/lib/utils';
 import { useModalSlideZoom } from '@/features/gallery/hooks/use-modal-slide-zoom';
 import type { PhotoModalPhoto } from './photo-modal';
@@ -47,15 +47,17 @@ export function ModalSlide({
           ref={contentRef}
           className={cn('relative size-full origin-center', touchLocked && 'will-change-transform')}
         >
-          <Image
+          <RemoteImage
             src={photo.imageUrl}
+            blurDataUrl={photo.blurDataUrl}
             alt={photo.caption || photo.filename || 'Photo'}
-            fill
             sizes={MODAL_IMAGE_SIZES}
             quality={MODAL_IMAGE_QUALITY}
             priority={priority}
-            className="object-contain object-center pointer-events-none"
             draggable={false}
+            skeleton={false}
+            tone="inverse"
+            className="pointer-events-none object-contain object-center"
           />
         </div>
       </div>

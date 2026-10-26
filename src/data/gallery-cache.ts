@@ -3,6 +3,7 @@ import 'server-only';
 import { cacheLife, cacheTag } from 'next/cache';
 import { desc, eq } from 'drizzle-orm';
 import { photoThumbKey, r2PublicUrl } from '@/data/media';
+import { isBlurDataUrl } from '@/shared/lib/blur-data-url';
 import { db } from '@/db';
 import { galleries, photos } from '@/db/schema';
 
@@ -14,6 +15,7 @@ export type GalleryListItem = {
   createdAt: string;
   photoCount: number;
   previewUrl: string | null;
+  previewBlurDataUrl: string | null;
 };
 
 export type GallerySummary = {
@@ -39,6 +41,10 @@ async function listGalleriesWithPreviews(): Promise<GalleryListItem[]> {
         createdAt: gallery.createdAt.toISOString(),
         photoCount: galleryPhotos.length,
         previewUrl: firstPhoto ? r2PublicUrl(photoThumbKey(firstPhoto)) : null,
+        previewBlurDataUrl:
+          firstPhoto?.blurDataUrl && isBlurDataUrl(firstPhoto.blurDataUrl)
+            ? firstPhoto.blurDataUrl
+            : null,
       };
     }),
   );

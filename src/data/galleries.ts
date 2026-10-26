@@ -89,13 +89,12 @@ export async function updateGalleryName(
 export async function deleteGallery(id: string): Promise<{ slug: string | null }> {
   await requireAdmin();
 
-  const existing = await db
-    .select()
-    .from(galleries)
-    .where(eq(galleries.id, id))
-    .then((res) => res[0]);
-
-  const [galleryPhotos, downloadJobs] = await Promise.all([
+  const [existing, galleryPhotos, downloadJobs] = await Promise.all([
+    db
+      .select()
+      .from(galleries)
+      .where(eq(galleries.id, id))
+      .then((res) => res[0]),
     db.select().from(photos).where(eq(photos.galleryId, id)),
     db.select().from(galleryDownloadJobs).where(eq(galleryDownloadJobs.galleryId, id)),
   ]);

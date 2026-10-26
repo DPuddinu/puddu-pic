@@ -24,6 +24,7 @@ export const photos = sqliteTable('photos', {
   color: text('color'),
   sourceKind: text('source_kind').default('raster'),
   previewR2Key: text('preview_r2_key'),
+  blurDataUrl: text('blur_data_url'),
   floatCacheR2Key: text('float_cache_r2_key'),
   avgRating: real('avg_rating').default(0),
   totalRatings: integer('total_ratings').default(0),

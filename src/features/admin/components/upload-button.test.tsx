@@ -4,11 +4,19 @@ import { UploadButton } from './upload-button';
 
 const uploadRequests: string[] = [];
 
-const { getR2UploadUrlAction, sendPhotoAction } = vi.hoisted(() => ({
+const { getR2UploadUrlAction, sendPhotoAction, createBlurDataUrl } = vi.hoisted(() => ({
   getR2UploadUrlAction:
     vi.fn<(filename: string, contentType: string) => Promise<{ uploadUrl: string; key: string }>>(),
   sendPhotoAction:
-    vi.fn<(args: { r2Key?: string; galleryId: string; filename?: string }) => Promise<void>>(),
+    vi.fn<
+      (args: {
+        r2Key?: string;
+        galleryId: string;
+        filename?: string;
+        blurDataUrl?: string;
+      }) => Promise<void>
+    >(),
+  createBlurDataUrl: vi.fn<(file: Blob) => Promise<string | undefined>>(),
 }));
 
 vi.mock('@/features/admin/actions/r2', () => ({
@@ -17,6 +25,10 @@ vi.mock('@/features/admin/actions/r2', () => ({
 
 vi.mock('@/features/admin/actions/photos', () => ({
   sendPhotoAction,
+}));
+
+vi.mock('@/shared/lib/blur-data-url', () => ({
+  createBlurDataUrl,
 }));
 
 class FakeUploadRequest {
@@ -45,6 +57,8 @@ beforeEach(() => {
   uploadRequests.length = 0;
   getR2UploadUrlAction.mockReset();
   sendPhotoAction.mockReset();
+  createBlurDataUrl.mockReset();
+  createBlurDataUrl.mockResolvedValue(undefined);
   getR2UploadUrlAction.mockResolvedValue({
     uploadUrl: 'https://uploads.test/put',
     key: 'photos/sample.jpg',
@@ -74,4 +88,24 @@ test('uploads a photo through the mocked presign and save actions', async () => 
   expect(uploadRequests).toEqual(['https://uploads.test/put']);
   expect(onUploadComplete).toHaveBeenCalled();
   expect(screen.getByRole('button', { name: 'Upload' })).toBeTruthy();
+});
+
+test('saves the tiny jpeg generated during upload', async () => {
+  createBlurDataUrl.mockResolvedValue('data:image/jpeg;base64,tiny');
+  render(<UploadButton galleryId="gallery-1" />);
+
+  const input = document.querySelector('input[type="file"]');
+  if (!(input instanceof HTMLInputElement)) throw new Error('File input missing');
+  const file = new File(['photo'], 'sample.jpg', { type: 'image/jpeg' });
+  Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+  fireEvent.change(input);
+
+  await waitFor(() => {
+    expect(sendPhotoAction).toHaveBeenCalledWith({
+      r2Key: 'photos/sample.jpg',
+      galleryId: 'gallery-1',
+      filename: 'sample.jpg',
+      blurDataUrl: 'data:image/jpeg;base64,tiny',
+    });
+  });
 });

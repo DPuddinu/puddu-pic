@@ -4,6 +4,7 @@ import { useState, useRef } from 'react';
 import { to } from '@/shared/lib/utils';
 import { getR2UploadUrlAction } from '@/features/admin/actions/r2';
 import { sendPhotoAction } from '@/features/admin/actions/photos';
+import { createBlurDataUrl } from '@/shared/lib/blur-data-url';
 
 const CONCURRENCY_LIMIT = 5;
 const UPLOAD_COMPLETE_DEBOUNCE_MS = 500;
@@ -23,6 +24,7 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
   ): Promise<void> => {
     if (!galleryId) throw new Error('No gallery selected');
     const contentType = file.type || 'application/octet-stream';
+    const blurDataUrlPromise = createBlurDataUrl(file);
     const { uploadUrl, key } = await getR2UploadUrlAction(file.name, contentType);
 
     const xhr = new XMLHttpRequest();
@@ -52,10 +54,12 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
     xhr.send(file);
     await promise;
 
+    const blurDataUrl = await blurDataUrlPromise;
     await sendPhotoAction({
       r2Key: key,
       galleryId,
       filename: file.name,
+      ...(blurDataUrl ? { blurDataUrl } : {}),
     });
   };
 

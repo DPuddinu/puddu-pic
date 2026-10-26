@@ -19,6 +19,7 @@ export async function sendPhotoAction(args: {
   filename?: string;
   sourceKind?: 'raw' | 'raster';
   previewR2Key?: string;
+  blurDataUrl?: string;
 }) {
   const photo = await createPhoto(args);
   updateTag('galleries');

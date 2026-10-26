@@ -16,9 +16,21 @@ describe('gallery-photos helpers', () => {
       color: 'red',
       caption: null,
       filename: 'a.jpg',
+      blurDataUrl: 'data:image/jpeg;base64,tiny',
     });
     expect(mapped.imageUrl).toBe('https://example.com/a.jpg');
+    expect(mapped.blurDataUrl).toBe('data:image/jpeg;base64,tiny');
     expect(mapped.color).toBe('red');
+    expect(
+      mapGalleryPhotoDto({
+        id: 'bad',
+        url: 'https://example.com/b.jpg',
+        avgRating: 0,
+        userRating: 0,
+        totalRatings: 0,
+        blurDataUrl: 'not-an-image',
+      }).blurDataUrl,
+    ).toBeUndefined();
 
     const first = mergeFirstPagePhotos(
       [{ ...mapped, id: 'b' }],

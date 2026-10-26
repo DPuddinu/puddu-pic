@@ -4,7 +4,10 @@ import { useEffect, useEffectEvent, useRef, useState, useDeferredValue } from 'r
 import { useSearchParams, usePathname } from 'next/navigation';
 import { useTransitionRouter } from 'next-view-transitions';
 import { useIntersection } from '@mantine/hooks';
-import { usePhotoStore } from '@/shared/lib/store';
+import {
+  useClientSession,
+  type PendingGallery,
+} from '@/shared/components/providers/client-session';
 import { getErrorMessage, to } from '@/shared/lib/utils';
 import { toast } from 'sonner';
 import {
@@ -36,32 +39,88 @@ export type { GalleryPhoto };
 
 const ITEMS_PER_PAGE = 12;
 
+type GallerySeed = { id?: string; _id?: string; name?: string } | null | undefined;
+
 function resolveSeedGallery(
   gallerySlug: string | undefined,
-  initialGallery: { id?: string; _id?: string; name?: string } | null | undefined,
+  initialGallery: GallerySeed,
+  pendingGallery: PendingGallery | null,
 ) {
   if (initialGallery !== undefined) return initialGallery;
   if (!gallerySlug) return undefined;
-  const pending = usePhotoStore.getState().pendingGallery;
-  if (pending?.slug !== gallerySlug) return undefined;
-  return { id: pending.id, _id: pending.id, name: pending.name };
+  if (pendingGallery?.slug !== gallerySlug) return undefined;
+  return { id: pendingGallery.id, _id: pendingGallery.id, name: pendingGallery.name };
+}
+
+function seededGalleryView(
+  gallerySlug: string | undefined,
+  initialGallery: GallerySeed,
+  pendingGallery: PendingGallery | null,
+) {
+  const gallery = resolveSeedGallery(gallerySlug, initialGallery, pendingGallery);
+  const galleryLoadState: 'done' | 'loading' =
+    gallery !== undefined || !gallerySlug ? 'done' : 'loading';
+  return {
+    gallery,
+    galleryLoadState,
+    galleryNameInput: gallery?.name ?? '',
+  };
+}
+
+function readGalleryQuery(searchParams: { get(name: string): string | null }) {
+  const sortOrder = (searchParams.get('sort') as SortOrder) || 'newest';
+  const searchTerm = searchParams.get('fileName') || '';
+  const photoIdFromUrl = searchParams.get('photo');
+  const ratingParam = searchParams.get('rating');
+  const colorParam = searchParams.get('color');
+  const filters: FilterState = {
+    minRating: ratingParam ? Number.parseInt(ratingParam, 10) : null,
+    color: colorParam || null,
+  };
+  return { sortOrder, searchTerm, photoIdFromUrl, filters };
+}
+
+function visibleGalleryPhotos(
+  photos: GalleryPhoto[],
+  deferredSearchTerm: string,
+  photoIdFromUrl: string | null,
+) {
+  const filteredPhotos = deferredSearchTerm
+    ? photos.filter((photo) => {
+        const lowerSearch = deferredSearchTerm.toLowerCase();
+        return (
+          photo.filename?.toLowerCase().includes(lowerSearch) ||
+          photo.caption?.toLowerCase().includes(lowerSearch)
+        );
+      })
+    : photos;
+  if (!photoIdFromUrl) return { filteredPhotos, selectedPhotoIndex: null };
+  const index = filteredPhotos.findIndex((photo) => photo.id === photoIdFromUrl);
+  return { filteredPhotos, selectedPhotoIndex: index === -1 ? null : index };
+}
+
+function galleryViewIsLoading(
+  gallerySlug: string | undefined,
+  hasFetchedGallery: boolean,
+  gallery: GallerySeed,
+) {
+  return Boolean(gallerySlug) && !hasFetchedGallery && gallery === undefined;
 }
 
 export function useGalleryView(
   gallerySlug?: string,
   initialGallery?: { id?: string; _id?: string; name?: string } | null,
 ) {
+  const { isAdmin, fingerprint, pendingGallery } = useClientSession();
   const transitionRouter = useTransitionRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const galleryScrollYRef = useRef(0);
 
-  const seededGallery = resolveSeedGallery(gallerySlug, initialGallery);
-  const [gallery, setGallery] = useState<
-    { id?: string; _id?: string; name?: string } | null | undefined
-  >(seededGallery);
+  const seededGallery = seededGalleryView(gallerySlug, initialGallery, pendingGallery);
+  const [gallery, setGallery] = useState<GallerySeed>(seededGallery.gallery);
   const [galleryLoadState, setGalleryLoadState] = useState<'idle' | 'loading' | 'done'>(
-    seededGallery !== undefined || !gallerySlug ? 'done' : 'loading',
+    seededGallery.galleryLoadState,
   );
   const [photos, setPhotos] = useState<GalleryPhoto[]>([]);
   const [status, setStatus] = useState<
@@ -72,7 +131,7 @@ export function useGalleryView(
   const [selectionMode, setSelectionMode] = useState(false);
   const [deleteSelectedOpen, setDeleteSelectedOpen] = useState(false);
   const [isEditingGalleryName, setIsEditingGalleryName] = useState(false);
-  const [galleryNameInput, setGalleryNameInput] = useState(seededGallery?.name ?? '');
+  const [galleryNameInput, setGalleryNameInput] = useState(seededGallery.galleryNameInput);
   const [isSavingGalleryName, setIsSavingGalleryName] = useState(false);
   const [isDownloadingAll, setIsDownloadingAll] = useState(false);
   const [downloadProgressLabel, setDownloadProgressLabel] = useState<string | null>(null);
@@ -84,11 +143,11 @@ export function useGalleryView(
   const [prevGallerySlug, setPrevGallerySlug] = useState(gallerySlug);
 
   if (prevGallerySlug !== gallerySlug) {
-    const nextSeed = resolveSeedGallery(gallerySlug, initialGallery);
+    const nextSeed = seededGalleryView(gallerySlug, initialGallery, pendingGallery);
     setPrevGallerySlug(gallerySlug);
-    setGallery(nextSeed);
-    setGalleryNameInput(nextSeed?.name ?? '');
-    setGalleryLoadState(nextSeed !== undefined || !gallerySlug ? 'done' : 'loading');
+    setGallery(nextSeed.gallery);
+    setGalleryNameInput(nextSeed.galleryNameInput);
+    setGalleryLoadState(nextSeed.galleryLoadState);
     setPhotos([]);
     setFilteredTotalCount(0);
     setStatus('LoadingFirstPage');
@@ -96,18 +155,9 @@ export function useGalleryView(
     setSelectionMode(false);
   }
 
-  const sortOrder = (searchParams.get('sort') as SortOrder) || 'newest';
-  const searchTerm = searchParams.get('fileName') || '';
-  const photoIdFromUrl = searchParams.get('photo');
-  const ratingParam = searchParams.get('rating');
-  const colorParam = searchParams.get('color');
+  const { sortOrder, searchTerm, photoIdFromUrl, filters } = readGalleryQuery(searchParams);
   const deferredSearchTerm = useDeferredValue(searchTerm);
-  const filters: FilterState = {
-    minRating: ratingParam ? Number.parseInt(ratingParam, 10) : null,
-    color: colorParam || null,
-  };
 
-  const { isAdmin, fingerprint } = usePhotoStore();
   const galleryId = gallery?.id || gallery?._id;
   const hasFetchedGallery = galleryLoadState === 'done';
 
@@ -407,27 +457,16 @@ export function useGalleryView(
     searchTerm,
   ]);
 
-  const filteredPhotos = !deferredSearchTerm
-    ? photos
-    : photos.filter((p) => {
-        const lowerSearch = deferredSearchTerm.toLowerCase();
-        return (
-          p.filename?.toLowerCase().includes(lowerSearch) ||
-          p.caption?.toLowerCase().includes(lowerSearch)
-        );
-      });
+  const { filteredPhotos, selectedPhotoIndex } = visibleGalleryPhotos(
+    photos,
+    deferredSearchTerm,
+    photoIdFromUrl,
+  );
   const hasActiveFilter = hasActiveGalleryFilter(filters);
 
   useEffect(() => {
     filteredPhotosRef.current = filteredPhotos;
   }, [filteredPhotos]);
-
-  const selectedPhotoIndex = !photoIdFromUrl
-    ? null
-    : (() => {
-        const index = filteredPhotos.findIndex((photo) => photo.id === photoIdFromUrl);
-        return index === -1 ? null : index;
-      })();
 
   // react-doctor-disable-next-line react-hooks-js/set-state-in-effect
   useEffect(() => {
@@ -565,7 +604,7 @@ export function useGalleryView(
     photoIdFromUrl,
     galleryScrollY: galleryScrollYRef.current,
     loadMoreRef,
-    isGalleryLoading: Boolean(gallerySlug) && !hasFetchedGallery && gallery === undefined,
+    isGalleryLoading: galleryViewIsLoading(gallerySlug, hasFetchedGallery, gallery),
     isPhotosLoading: status === 'LoadingFirstPage',
     loadPhotos,
     loadMorePhotos,

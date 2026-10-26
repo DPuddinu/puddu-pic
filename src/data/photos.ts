@@ -8,6 +8,7 @@ import { db } from '@/db';
 import { galleries, photos, ratings } from '@/db/schema';
 import { listGalleryPhotoFilenames } from '@/data/downloads';
 import { photoDownloadFilename } from '@/data/downloads';
+import { isBlurDataUrl } from '@/shared/lib/blur-data-url';
 
 export type { PhotoPage };
 
@@ -79,6 +80,7 @@ export async function createPhoto(args: {
   filename?: string;
   sourceKind?: 'raw' | 'raster';
   previewR2Key?: string;
+  blurDataUrl?: string;
 }) {
   await requireAdmin();
 
@@ -89,6 +91,7 @@ export async function createPhoto(args: {
     filename: args.filename,
     sourceKind: args.sourceKind ?? 'raster',
     previewR2Key: args.previewR2Key,
+    blurDataUrl: args.blurDataUrl && isBlurDataUrl(args.blurDataUrl) ? args.blurDataUrl : null,
     avgRating: 0,
     totalRatings: 0,
   });

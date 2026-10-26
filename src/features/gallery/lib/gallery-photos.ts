@@ -1,6 +1,9 @@
+import { isBlurDataUrl } from '@/shared/lib/blur-data-url';
+
 export type GalleryPhoto = {
   id: string;
   imageUrl: string;
+  blurDataUrl?: string;
   avgRating: number;
   userRating: number;
   totalRatings: number;
@@ -12,6 +15,7 @@ export type GalleryPhoto = {
 export interface GalleryPhotoDto {
   readonly id: string;
   readonly url?: string | null;
+  readonly blurDataUrl?: string | null;
   readonly avgRating: number;
   readonly userRating: number;
   readonly totalRatings: number;
@@ -24,6 +28,8 @@ export function mapGalleryPhotoDto(photo: GalleryPhotoDto): GalleryPhoto {
   return {
     id: photo.id,
     imageUrl: photo.url ?? '',
+    blurDataUrl:
+      photo.blurDataUrl && isBlurDataUrl(photo.blurDataUrl) ? photo.blurDataUrl : undefined,
     avgRating: photo.avgRating,
     userRating: photo.userRating,
     totalRatings: photo.totalRatings,

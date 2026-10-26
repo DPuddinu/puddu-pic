@@ -3,14 +3,14 @@
 import { useState } from 'react';
 import { useTransitionRouter } from 'next-view-transitions';
 import { Button } from '@/shared/ui/button';
-import { usePhotoStore } from '@/shared/lib/store';
+import { useClientSession } from '@/shared/components/providers/client-session';
 import { Input } from '@/shared/ui/input';
 import { toast } from 'sonner';
 
 export function LoginForm() {
   const [isLoading, setIsLoading] = useState(false);
   const router = useTransitionRouter();
-  const setIsAdmin = usePhotoStore((state) => state.setIsAdmin);
+  const { setIsAdmin } = useClientSession();
 
   async function handleSubmit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault();

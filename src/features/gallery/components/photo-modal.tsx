@@ -1,7 +1,9 @@
 'use client';
 
 import { useOptimistic, useState } from 'react';
-import { getOrCreateClientFingerprint } from '@/shared/lib/store';
+import { useIsPresent } from 'motion/react';
+import { useClientSession } from '@/shared/components/providers/client-session';
+import { ensureFingerprint } from '@/shared/lib/fingerprint';
 import { ratePhotoAction, updatePhotoColorAction } from '@/features/admin/actions/photos';
 import { getNextOptimisticRatingState } from '@/features/gallery/lib/rating';
 import { getErrorMessage, to } from '@/shared/lib/utils';
@@ -14,6 +16,7 @@ import { PhotoModalChrome } from './photo-modal-chrome';
 export interface PhotoModalPhoto {
   id: string;
   imageUrl: string;
+  blurDataUrl?: string;
   avgRating: number;
   userRating: number;
   totalRatings: number;
@@ -46,6 +49,7 @@ export function PhotoModal({
   onIndexChange,
   onNearEnd,
 }: PhotoModalProps) {
+  const { fingerprint } = useClientSession();
   const [isZoomed, setIsZoomed] = useState(false);
   useLockBodyScroll(lockScrollY);
 
@@ -86,12 +90,14 @@ export function PhotoModal({
     },
   );
 
+  const isPresent = useIsPresent();
+
   const { scrollRef, currentIndex, handlePrev, handleNext } = usePhotoModalCarousel({
     photoCount: optimisticPhotos.length,
     initialIndex,
-    onIndexChange,
+    onIndexChange: isPresent ? onIndexChange : undefined,
     onClose,
-    onNearEnd,
+    onNearEnd: isPresent ? onNearEnd : undefined,
   });
 
   const [prevCurrentIndex, setPrevCurrentIndex] = useState(currentIndex);
@@ -104,7 +110,7 @@ export function PhotoModal({
 
   const handleRate = async (newRating: number) => {
     if (!currentPhoto) return;
-    const clientFingerprint = getOrCreateClientFingerprint();
+    const clientFingerprint = fingerprint ?? ensureFingerprint();
     setOptimisticPhotos({ type: 'rate', id: currentPhoto.id, value: newRating });
     const { data, error } = await to(
       ratePhotoAction({

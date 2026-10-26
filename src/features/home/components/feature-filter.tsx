@@ -9,6 +9,7 @@ import { StarRating } from '@/features/gallery/components/star-rating';
 import { SELECTION_COLORS, type SelectionColorName } from '@/features/gallery/lib/selection-colors';
 import { HOME_ROLL } from '@/features/home/lib/home-photos';
 import { cn } from '@/shared/lib/utils';
+import { Reveal } from '@/shared/components/reveal';
 
 type Sort = 'newest' | 'best';
 
@@ -63,7 +64,7 @@ export function FeatureFilter() {
 
   return (
     <section className="mx-auto max-w-7xl px-4 py-24 sm:px-6 md:py-32">
-      <div className="grid gap-6 lg:grid-cols-12 lg:items-end lg:gap-10">
+      <Reveal className="grid gap-6 lg:grid-cols-12 lg:items-end lg:gap-10">
         <h2 className="font-display text-[clamp(2.25rem,4.4vw,3.75rem)] leading-[1] font-bold tracking-[-0.03em] text-balance font-stretch-expanded lg:col-span-7">
           Four hundred photos down to the twenty for the album.
         </h2>
@@ -71,9 +72,13 @@ export function FeatureFilter() {
           Filter by stars or colour, search by filename, sort the best to the top. When the pile
           looks right, copy the list of filenames and send it back to your photographer.
         </p>
-      </div>
+      </Reveal>
 
-      <div className="mt-12 flex flex-wrap items-center gap-x-6 gap-y-4 border-y border-foreground/10 py-4">
+      <Reveal
+        className="mt-12 flex flex-wrap items-center gap-x-6 gap-y-4 border-y border-foreground/10 py-4"
+        delay={0.08}
+        y={16}
+      >
         <label className="relative flex min-w-48 flex-1 items-center sm:max-w-64">
           <span className="sr-only">Search by filename</span>
           <Search
@@ -148,10 +153,51 @@ export function FeatureFilter() {
           )}
           {`Copy ${visible.length} filename${visible.length === 1 ? '' : 's'}`}
         </button>
-      </div>
+      </Reveal>
 
       <LazyMotion features={domAnimation}>
-        <div className="mt-8 min-h-64">
+        <Reveal className="mt-8 min-h-64" delay={0.16} amount={0.15}>
+          <ul className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+            <AnimatePresence mode="popLayout" initial={false}>
+              {visible.map((photo) => {
+                const dot = SELECTION_COLORS.find((c) => c.name === photo.color);
+                return (
+                  <m.li
+                    key={photo.id}
+                    layout
+                    initial={{ opacity: 0, scale: 0.94 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.94 }}
+                    transition={itemTransition}
+                  >
+                    <div className="relative aspect-4/5 overflow-hidden rounded-[3px] bg-muted">
+                      <Image
+                        src={photo.src}
+                        alt={photo.alt}
+                        fill
+                        sizes="(min-width: 1024px) 200px, 30vw"
+                        className="object-cover"
+                      />
+                    </div>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <span className="truncate font-mono text-[11px] text-muted-foreground">
+                        {photo.filename}
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        <span className="flex items-center gap-0.5 text-[11px] font-medium tabular-nums">
+                          {photo.rating}
+                          <Star className="size-3 fill-current" aria-label="stars" />
+                        </span>
+                        {dot && (
+                          <span aria-hidden className={cn('size-2 rounded-full', dot.class)} />
+                        )}
+                      </span>
+                    </div>
+                  </m.li>
+                );
+              })}
+            </AnimatePresence>
+          </ul>
           {visible.length === 0 ? (
             <div className="flex min-h-64 flex-col items-center justify-center gap-3 text-center">
               <p className="text-muted-foreground">Nothing on this roll matches.</p>
@@ -163,49 +209,7 @@ export function FeatureFilter() {
                 Clear filters
               </button>
             </div>
-          ) : (
-            <ul className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-              <AnimatePresence mode="popLayout" initial={false}>
-                {visible.map((photo) => {
-                  const dot = SELECTION_COLORS.find((c) => c.name === photo.color);
-                  return (
-                    <m.li
-                      key={photo.id}
-                      layout
-                      initial={{ opacity: 0, scale: 0.94 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.94 }}
-                      transition={itemTransition}
-                    >
-                      <div className="relative aspect-4/5 overflow-hidden rounded-[3px] bg-muted">
-                        <Image
-                          src={photo.src}
-                          alt={photo.alt}
-                          fill
-                          sizes="(min-width: 1024px) 200px, 30vw"
-                          className="object-cover"
-                        />
-                      </div>
-                      <div className="mt-2 flex items-center justify-between gap-2">
-                        <span className="truncate font-mono text-[11px] text-muted-foreground">
-                          {photo.filename}
-                        </span>
-                        <span className="flex shrink-0 items-center gap-1.5">
-                          <span className="flex items-center gap-0.5 text-[11px] font-medium tabular-nums">
-                            {photo.rating}
-                            <Star className="size-3 fill-current" aria-label="stars" />
-                          </span>
-                          {dot && (
-                            <span aria-hidden className={cn('size-2 rounded-full', dot.class)} />
-                          )}
-                        </span>
-                      </div>
-                    </m.li>
-                  );
-                })}
-              </AnimatePresence>
-            </ul>
-          )}
+          ) : null}
           {hasFilter && visible.length > 0 && (
             <p className="mt-6 text-sm text-muted-foreground tabular-nums">
               Showing {visible.length} of {HOME_ROLL.length}.{' '}
@@ -218,7 +222,7 @@ export function FeatureFilter() {
               </button>
             </p>
           )}
-        </div>
+        </Reveal>
       </LazyMotion>
     </section>
   );

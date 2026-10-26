@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { usePhotoStore } from '@/shared/lib/store';
+import { ClientSessionProvider } from '@/shared/components/providers/client-session';
 import { GalleriesList } from './galleries-list';
 
 const { createGalleryAction, updateGalleryNameAction, deleteGalleryAction, getStorageUsageAction } =
@@ -33,6 +33,7 @@ vi.mock('next/image', () => ({
 vi.mock('motion/react', () => ({
   AnimatePresence: ({ children }: { children: ReactNode }) => children,
   LazyMotion: ({ children }: { children: ReactNode }) => children,
+  MotionConfig: ({ children }: { children: ReactNode }) => children,
   domAnimation: {},
   m: {
     div: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -63,8 +64,11 @@ beforeEach(() => {
   deleteGalleryAction.mockReset();
   getStorageUsageAction.mockReset();
   getStorageUsageAction.mockResolvedValue(storage);
-  usePhotoStore.setState({ isAdmin: true });
 });
+
+function renderAdmin(ui: ReactNode) {
+  return render(<ClientSessionProvider isAdmin>{ui}</ClientSessionProvider>);
+}
 
 test('creates a gallery through the mocked action', async () => {
   createGalleryAction.mockImplementation(async (name) => ({
@@ -73,7 +77,7 @@ test('creates a gallery through the mocked action', async () => {
     slug: 'wedding',
   }));
 
-  render(<GalleriesList initialGalleries={[]} initialStorageUsage={storage} />);
+  renderAdmin(<GalleriesList initialGalleries={[]} initialStorageUsage={storage} />);
   fireEvent.change(screen.getByPlaceholderText('Gallery name...'), {
     target: { value: 'Wedding' },
   });
@@ -86,7 +90,7 @@ test('creates a gallery through the mocked action', async () => {
 
 test('renames a gallery through the mocked action', async () => {
   updateGalleryNameAction.mockResolvedValue();
-  render(
+  renderAdmin(
     <GalleriesList
       initialGalleries={[
         { id: 'gallery-1', name: 'Spring', slug: 'spring', photoCount: 1, previewUrl: null },
@@ -110,7 +114,7 @@ test('renames a gallery through the mocked action', async () => {
 
 test('deletes a gallery through the mocked action', async () => {
   deleteGalleryAction.mockResolvedValue();
-  render(
+  renderAdmin(
     <GalleriesList
       initialGalleries={[
         { id: 'gallery-1', name: 'Spring', slug: 'spring', photoCount: 1, previewUrl: null },

@@ -5,7 +5,7 @@ import { ViewTransitions } from 'next-view-transitions';
 import { Navbar } from '@/shared/components/navbar';
 import { ThemeProvider } from '@/shared/components/providers/theme-provider';
 import { Toaster } from '@/shared/ui/sonner';
-import { AdminInitializer, FingerprintInitializer } from '@/shared/lib/admin-initializer';
+import { ClientSessionProvider } from '@/shared/components/providers/client-session';
 import { verifySession } from '@/data/session';
 import './globals.css';
 
@@ -47,9 +47,9 @@ export const viewport: Viewport = {
   ],
 };
 
-async function AdminBootstrap() {
-  const admin = (await verifySession()).isAdmin;
-  return <AdminInitializer isAdmin={admin} />;
+async function SessionBoundary({ children }: Readonly<{ children: React.ReactNode }>) {
+  const { isAdmin } = await verifySession();
+  return <ClientSessionProvider isAdmin={isAdmin}>{children}</ClientSessionProvider>;
 }
 
 export default function RootLayout({
@@ -72,11 +72,11 @@ export default function RootLayout({
         >
           <Suspense>
             <ViewTransitions>
-              <AdminBootstrap />
-              <FingerprintInitializer />
-              <Navbar />
-              {children}
-              <Toaster position="top-right" closeButton />
+              <SessionBoundary>
+                <Navbar />
+                {children}
+                <Toaster position="top-right" closeButton />
+              </SessionBoundary>
             </ViewTransitions>
           </Suspense>
         </ThemeProvider>

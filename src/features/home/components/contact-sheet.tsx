@@ -2,7 +2,15 @@
 
 import Image from 'next/image';
 import { useId, useState } from 'react';
-import { AnimatePresence, LazyMotion, domAnimation, m, useReducedMotion } from 'motion/react';
+import {
+  AnimatePresence,
+  LazyMotion,
+  domAnimation,
+  m,
+  useReducedMotion,
+  useScroll,
+  useTransform,
+} from 'motion/react';
 import { SELECTION_COLORS, type SelectionColorName } from '@/features/gallery/lib/selection-colors';
 import { HOME_ROLL, type HomePhoto } from '@/features/home/lib/home-photos';
 import { MARK_TEXT_CLASS } from '@/features/home/lib/mark-colors';
@@ -124,6 +132,9 @@ export function ContactSheet({ className }: { className?: string }) {
   const [pencil, setPencil] = useState<SelectionColorName>('red');
   const [touched, setTouched] = useState(false);
   const pencilLabelId = useId();
+  const reduceMotion = useReducedMotion();
+  const { scrollY } = useScroll();
+  const sheetY = useTransform(scrollY, [0, 600], reduceMotion ? [0, 0] : [0, -40]);
 
   const markedCount = Object.values(marks).filter(Boolean).length;
 
@@ -140,7 +151,10 @@ export function ContactSheet({ className }: { className?: string }) {
   return (
     <LazyMotion features={domAnimation}>
       <figure className={cn('w-full', className)}>
-        <div className="space-y-3 rounded-sm bg-[oklch(0.96_0.004_85)] p-3 shadow-[0_1px_2px_oklch(0_0_0/0.06),0_12px_32px_-12px_oklch(0_0_0/0.25)] sm:p-5 dark:bg-[oklch(0.22_0.004_85)]">
+        <m.div
+          style={{ y: sheetY }}
+          className="space-y-3 rounded-sm bg-[oklch(0.96_0.004_85)] p-3 shadow-[0_1px_2px_oklch(0_0_0/0.06),0_12px_32px_-12px_oklch(0_0_0/0.25)] sm:p-5 dark:bg-[oklch(0.22_0.004_85)]"
+        >
           {STRIPS.map((strip, stripIndex) => (
             <div
               key={strip[0].id}
@@ -162,7 +176,7 @@ export function ContactSheet({ className }: { className?: string }) {
               <Sprockets />
             </div>
           ))}
-        </div>
+        </m.div>
 
         <figcaption className="mt-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 text-sm">
           <div className="flex items-center gap-3">

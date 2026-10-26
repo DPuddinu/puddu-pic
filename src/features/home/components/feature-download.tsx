@@ -10,14 +10,40 @@ import {
   m,
   useMotionValue,
   useReducedMotion,
+  useScroll,
+  useTransform,
   type AnimationPlaybackControls,
+  type MotionValue,
 } from 'motion/react';
-import { HOME_ROLL } from '@/features/home/lib/home-photos';
+import { HOME_ROLL, type HomePhoto } from '@/features/home/lib/home-photos';
+import { Reveal } from '@/shared/components/reveal';
 import { cn } from '@/shared/lib/utils';
 
 const PICKS = HOME_ROLL.filter((p) => p.color === 'red' || p.color === 'yellow');
 
 type Phase = 'idle' | 'running' | 'done';
+
+function FannedPick({
+  photo,
+  index,
+  spread,
+}: {
+  readonly photo: HomePhoto;
+  readonly index: number;
+  readonly spread: MotionValue<number>;
+}) {
+  const x = useTransform(spread, [0, 1], [`${index * -75}%`, '0%']);
+  const rotate = useTransform(spread, [0, 1], [0, index % 2 === 0 ? -2 : 2]);
+
+  return (
+    <m.div
+      style={{ zIndex: PICKS.length - index, x, rotate }}
+      className="relative aspect-4/5 w-1/4 max-w-36 overflow-hidden rounded-[3px] bg-muted shadow-[0_8px_24px_-12px_oklch(0_0_0/0.5)] outline-4 outline-background"
+    >
+      <Image src={photo.src} alt={photo.alt} fill sizes="144px" className="object-cover" />
+    </m.div>
+  );
+}
 
 export function FeatureDownload() {
   const reduceMotion = useReducedMotion();
@@ -25,6 +51,10 @@ export function FeatureDownload() {
   const controlsRef = useRef<AnimationPlaybackControls | null>(null);
   const [phase, setPhase] = useState<Phase>('idle');
   const [done, setDone] = useState(0);
+  const fanRef = useRef<HTMLDivElement>(null);
+  const { scrollYProgress } = useScroll({ target: fanRef, offset: ['start 0.95', 'start 0.45'] });
+  const staticSpread = useMotionValue(1);
+  const fanProgress = reduceMotion ? staticSpread : scrollYProgress;
 
   const start = () => {
     if (phase === 'running') return;
@@ -53,7 +83,7 @@ export function FeatureDownload() {
   return (
     <section className="border-t border-foreground/10">
       <div className="mx-auto grid max-w-7xl gap-14 px-4 py-24 sm:px-6 md:py-32 lg:grid-cols-12 lg:gap-10">
-        <div className="lg:col-span-5">
+        <Reveal className="lg:col-span-5">
           <h2 className="font-display text-[clamp(2.25rem,4.4vw,3.75rem)] leading-[1] font-bold tracking-[-0.03em] text-balance font-stretch-expanded">
             Take them home, full size.
           </h2>
@@ -62,29 +92,16 @@ export function FeatureDownload() {
             Small sets are zipped right in your browser; big ones are packed on the server first, so
             even the whole wedding comes down in one file.
           </p>
-        </div>
+        </Reveal>
 
         <div className="lg:col-span-6 lg:col-start-7 lg:pt-4">
-          <div className="flex -space-x-6">
-            {PICKS.map((photo, i) => (
-              <div
-                key={photo.id}
-                style={{ zIndex: PICKS.length - i }}
-                className={cn(
-                  'relative aspect-4/5 w-1/4 max-w-36 overflow-hidden rounded-[3px] bg-muted shadow-[0_8px_24px_-12px_oklch(0_0_0/0.5)] outline-4 outline-background',
-                  i % 2 === 0 ? '-rotate-2' : 'rotate-2',
-                )}
-              >
-                <Image
-                  src={photo.src}
-                  alt={photo.alt}
-                  fill
-                  sizes="144px"
-                  className="object-cover"
-                />
-              </div>
-            ))}
-          </div>
+          <LazyMotion features={domAnimation}>
+            <div ref={fanRef} className="flex -space-x-6">
+              {PICKS.map((photo, i) => (
+                <FannedPick key={photo.id} photo={photo} index={i} spread={fanProgress} />
+              ))}
+            </div>
+          </LazyMotion>
 
           <div className="mt-10 max-w-md">
             <button

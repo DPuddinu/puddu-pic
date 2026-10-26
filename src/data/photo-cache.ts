@@ -72,6 +72,7 @@ export async function getCachedPhotosPaginated(args: {
       return {
         id: photo.id,
         url: r2PublicUrl(photoDisplayKey(photo)),
+        blurDataUrl: photo.blurDataUrl,
         avgRating: photo.avgRating ?? 0,
         userRating,
         totalRatings: photo.totalRatings ?? 0,

@@ -1,6 +1,7 @@
 'use client';
 
-import { usePhotoStore, getOrCreateClientFingerprint } from '@/shared/lib/store';
+import { useClientSession } from '@/shared/components/providers/client-session';
+import { ensureFingerprint } from '@/shared/lib/fingerprint';
 import {
   ratePhotoAction,
   updatePhotoColorAction,
@@ -24,11 +25,10 @@ interface UsePhotoActionsOptions {
 }
 
 export function usePhotoActions(photoId: string, options?: UsePhotoActionsOptions) {
-  const fingerprint = usePhotoStore((state) => state.fingerprint);
-  const isAdmin = usePhotoStore((state) => state.isAdmin);
+  const { fingerprint, isAdmin } = useClientSession();
 
   const handleRate = async (newRating: number) => {
-    const clientFingerprint = getOrCreateClientFingerprint();
+    const clientFingerprint = fingerprint ?? ensureFingerprint();
     options?.onRateOptimistic?.(newRating);
     const { data, error } = await to(
       ratePhotoAction({

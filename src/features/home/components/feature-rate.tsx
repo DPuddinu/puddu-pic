@@ -1,8 +1,17 @@
 'use client';
 
 import Image from 'next/image';
-import { useState } from 'react';
-import { AnimatePresence, LazyMotion, domAnimation, m } from 'motion/react';
+import { useRef, useState } from 'react';
+import {
+  AnimatePresence,
+  LazyMotion,
+  domAnimation,
+  m,
+  useReducedMotion,
+  useScroll,
+  useTransform,
+} from 'motion/react';
+import { Reveal } from '@/shared/components/reveal';
 import { StarRating } from '@/features/gallery/components/star-rating';
 import { SELECTION_COLORS, type SelectionColorName } from '@/features/gallery/lib/selection-colors';
 import { HOME_FEATURE_PHOTO, HOME_ROLL } from '@/features/home/lib/home-photos';
@@ -18,19 +27,29 @@ export function FeatureRate() {
   const average = all.reduce((sum, r) => sum + r, 0) / all.length;
   const activeColor = SELECTION_COLORS.find((c) => c.name === color);
 
+  const reduceMotion = useReducedMotion();
+  const frameRef = useRef<HTMLDivElement>(null);
+  const { scrollYProgress } = useScroll({ target: frameRef, offset: ['start end', 'end start'] });
+  const photoY = useTransform(scrollYProgress, [0, 1], reduceMotion ? ['0%', '0%'] : ['-6%', '6%']);
+
   return (
     <section className="dark bg-film text-foreground">
       <div className="mx-auto grid max-w-7xl items-center gap-12 px-4 py-24 sm:px-6 md:py-32 lg:grid-cols-12 lg:gap-16">
         <LazyMotion features={domAnimation}>
-          <div className="relative mx-auto w-full max-w-sm lg:col-span-5 lg:max-w-none">
-            <div className="relative aspect-2/3 overflow-hidden rounded-sm bg-neutral-900">
-              <Image
-                src={HOME_FEATURE_PHOTO.src}
-                alt={HOME_FEATURE_PHOTO.alt}
-                fill
-                sizes="(min-width: 1024px) 40vw, 90vw"
-                className="object-cover"
-              />
+          <Reveal className="relative mx-auto w-full max-w-sm lg:col-span-5 lg:max-w-none">
+            <div
+              ref={frameRef}
+              className="relative aspect-2/3 overflow-hidden rounded-sm bg-neutral-900"
+            >
+              <m.div style={{ y: photoY }} className="absolute inset-x-0 -inset-y-[8%]">
+                <Image
+                  src={HOME_FEATURE_PHOTO.src}
+                  alt={HOME_FEATURE_PHOTO.alt}
+                  fill
+                  sizes="(min-width: 1024px) 40vw, 90vw"
+                  className="object-cover"
+                />
+              </m.div>
               <AnimatePresence>
                 {activeColor && (
                   <m.span
@@ -52,10 +71,10 @@ export function FeatureRate() {
               <span>{HOME_FEATURE_PHOTO.filename}</span>
               <span className="tabular-nums">1 / {HOME_ROLL.length}</span>
             </div>
-          </div>
+          </Reveal>
         </LazyMotion>
 
-        <div className="lg:col-span-6 lg:col-start-7">
+        <Reveal className="lg:col-span-6 lg:col-start-7" delay={0.12}>
           <h2 className="font-display text-[clamp(2.25rem,4.4vw,3.75rem)] leading-[1] font-bold tracking-[-0.03em] text-balance font-stretch-expanded">
             Star it. Tag it. Come back to it.
           </h2>
@@ -100,7 +119,7 @@ export function FeatureRate() {
               </div>
             </div>
           </div>
-        </div>
+        </Reveal>
       </div>
     </section>
   );

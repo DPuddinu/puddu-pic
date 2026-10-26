@@ -3,7 +3,7 @@
 import { Link, useTransitionRouter } from 'next-view-transitions';
 import { Camera, Search, LogOut, X } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
-import { usePhotoStore } from '@/shared/lib/store';
+import { useClientSession } from '@/shared/components/providers/client-session';
 import { adminLogout } from '@/features/admin/actions/session';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useSearchParamsDebounced } from '@/features/gallery/hooks/use-search-params-debounced';
@@ -37,7 +37,7 @@ function SearchInput({
 }
 
 export function Navbar() {
-  const { isAdmin, setIsAdmin } = usePhotoStore();
+  const { isAdmin, setIsAdmin } = useClientSession();
   const router = useTransitionRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -98,7 +98,13 @@ export function Navbar() {
         <div className="flex shrink-0 items-center gap-2">
           <ThemeToggle />
           {isGalleryPage && (
-            <Button variant="ghost" size="icon" className="md:hidden" onClick={toggleSearch}>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="md:hidden"
+              onClick={toggleSearch}
+              aria-label={isSearchOpen ? 'Close search' : 'Search photos'}
+            >
               {isSearchOpen ? <X className="size-5" /> : <Search className="size-5" />}
             </Button>
           )}

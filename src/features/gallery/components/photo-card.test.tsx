@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { usePhotoStore } from '@/shared/lib/store';
+import { ClientSessionProvider } from '@/shared/components/providers/client-session';
 import { PhotoCard } from './photo-card';
 
 const { ratePhotoAction, updatePhotoColorAction, deletePhotoAction, getPhotoDownloadUrlAction } =
@@ -27,8 +28,12 @@ vi.mock('@/features/admin/actions/photos', () => ({
 }));
 
 vi.mock('next/image', () => ({
-  default: function MockImage({ alt }: { alt: string }) {
-    return <span role="img" aria-label={alt} />;
+  default: function MockImage({ alt, onError }: { alt: string; onError?: () => void }) {
+    return (
+      <button type="button" aria-label={alt} onClick={() => onError?.()}>
+        {alt}
+      </button>
+    );
   },
 }));
 
@@ -46,14 +51,21 @@ beforeEach(() => {
   updatePhotoColorAction.mockReset();
   deletePhotoAction.mockReset();
   getPhotoDownloadUrlAction.mockReset();
-  usePhotoStore.setState({ isAdmin: true, fingerprint: 'client-1' });
   ratePhotoAction.mockResolvedValue({ avgRating: 3, totalRatings: 1, userRating: 3 });
   updatePhotoColorAction.mockResolvedValue({ color: 'red' });
   deletePhotoAction.mockResolvedValue();
 });
 
+function renderCard(ui: ReactNode) {
+  return render(
+    <ClientSessionProvider isAdmin fingerprint="client-1">
+      {ui}
+    </ClientSessionProvider>,
+  );
+}
+
 test('rates, recolors, and deletes a photo through mocked actions', async () => {
-  render(<PhotoCard {...photo} />);
+  renderCard(<PhotoCard {...photo} />);
 
   fireEvent.click(screen.getByRole('button', { name: 'Rate 3 stars' }));
   await waitFor(() => {
@@ -75,4 +87,17 @@ test('rates, recolors, and deletes a photo through mocked actions', async () => 
     expect(deletePhotoAction).toHaveBeenCalledWith('photo-1');
   });
   expect(getPhotoDownloadUrlAction).not.toHaveBeenCalled();
+});
+
+test('replaces the photo with a retry when loading fails', () => {
+  renderCard(<PhotoCard {...photo} />);
+
+  fireEvent.click(screen.getByRole('button', { name: 'sample.jpg' }));
+  expect(screen.getByRole('button', { name: 'View photo' })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'sample.jpg' }));
+
+  expect(screen.queryByRole('button', { name: 'View photo' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Retry photo' })).toBeTruthy();
+  expect(screen.queryByText('Could not load this photo')).toBeNull();
 });

@@ -1,19 +1,229 @@
 'use client';
 
-import Image from 'next/image';
 import { Trash2, Check, Download } from 'lucide-react';
 import { useState } from 'react';
 import { StarRating } from './star-rating';
 import { usePhotoActions } from '@/features/admin/hooks/use-photo-actions';
 import { ConfirmDialog } from '@/shared/components/confirm-dialog';
+import { RemoteImage, useRemoteImageFailure } from '@/shared/components/remote-image';
 import { cn, to } from '@/shared/lib/utils';
 import { SELECTION_COLORS } from '@/features/gallery/lib/selection-colors';
 import { getPhotoDownloadUrlAction } from '@/features/admin/actions/photos';
 import { triggerDownload } from '@/features/gallery/lib/download';
 
+function photoAlt(caption: string | undefined, filename: string | undefined) {
+  return caption || filename || 'Photo';
+}
+
+function PhotoDownloadButton({
+  onDownload,
+}: {
+  readonly onDownload: (event: React.MouseEvent) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onDownload}
+      className="absolute left-2 top-2 z-10 cursor-pointer rounded-full bg-black/60 p-1.5 text-white transition-opacity hover:bg-black/80"
+      title="Download photo"
+      aria-label="Download photo"
+    >
+      <Download className="size-4" />
+    </button>
+  );
+}
+
+function PhotoDeleteButton({
+  isAdmin,
+  onDelete,
+}: {
+  readonly isAdmin: boolean;
+  readonly onDelete: () => void;
+}) {
+  if (!isAdmin) return null;
+  return (
+    <button
+      type="button"
+      onClick={(event) => {
+        event.stopPropagation();
+        onDelete();
+      }}
+      className="absolute right-2 top-2 z-10 cursor-pointer rounded-full bg-destructive/90 p-1.5 text-destructive-foreground transition-opacity"
+      title="Delete photo"
+      aria-label="Delete photo"
+    >
+      <Trash2 className="size-4" />
+    </button>
+  );
+}
+
+function PhotoCaptionText({
+  caption,
+  filename,
+}: {
+  readonly caption?: string;
+  readonly filename?: string;
+}) {
+  return (
+    <>
+      {caption ? (
+        <h3 className="font-medium text-sm line-clamp-1" title={caption}>
+          {caption}
+        </h3>
+      ) : null}
+      {filename ? (
+        <p className="text-[10px] text-muted-foreground truncate" title={filename}>
+          {filename}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function PhotoCardCaption({
+  caption,
+  filename,
+  selectionMode,
+  isSelected,
+  onSelectClick,
+}: {
+  readonly caption?: string;
+  readonly filename?: string;
+  readonly selectionMode?: boolean;
+  readonly isSelected?: boolean;
+  readonly onSelectClick?: (event: React.SyntheticEvent) => void;
+}) {
+  if (selectionMode) {
+    return (
+      <button
+        type="button"
+        className="w-full space-y-1 cursor-pointer text-left"
+        onClick={onSelectClick}
+        aria-label={isSelected ? 'Deselect photo' : 'Select photo'}
+        aria-pressed={isSelected}
+      >
+        <PhotoCaptionText caption={caption} filename={filename} />
+      </button>
+    );
+  }
+
+  return (
+    <div className="space-y-1">
+      <PhotoCaptionText caption={caption} filename={filename} />
+    </div>
+  );
+}
+
+function photoOpenLabel(selectionMode: boolean | undefined, isSelected: boolean | undefined) {
+  if (!selectionMode) return 'View photo';
+  if (isSelected) return 'Deselect photo';
+  return 'Select photo';
+}
+
+function PhotoCardFrame({
+  imageUrl,
+  blurDataUrl,
+  caption,
+  filename,
+  failed,
+  isSelected,
+  selectionMode,
+  onFailedChange,
+  onImageClick,
+}: {
+  readonly imageUrl: string;
+  readonly blurDataUrl?: string;
+  readonly caption?: string;
+  readonly filename?: string;
+  readonly failed: boolean;
+  readonly isSelected?: boolean;
+  readonly selectionMode?: boolean;
+  readonly onFailedChange: (failed: boolean) => void;
+  readonly onImageClick?: () => void;
+}) {
+  return (
+    <div className="relative z-0 aspect-4/5 w-full overflow-hidden bg-muted transition-[scale] duration-160 ease-out-strong active:scale-[0.98]">
+      {imageUrl ? (
+        <RemoteImage
+          src={imageUrl}
+          blurDataUrl={blurDataUrl}
+          alt={photoAlt(caption, filename)}
+          sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
+          className={cn('object-cover group-hover:scale-103', isSelected && 'opacity-80')}
+          onFailedChange={onFailedChange}
+        />
+      ) : null}
+      {failed ? null : (
+        <button
+          className={cn(
+            'absolute inset-0 outline-none focus-visible:ring-2 focus-visible:ring-primary',
+            selectionMode ? 'cursor-pointer' : 'cursor-zoom-in',
+          )}
+          onClick={onImageClick}
+          type="button"
+          aria-label={photoOpenLabel(selectionMode, isSelected)}
+          aria-pressed={selectionMode ? Boolean(isSelected) : undefined}
+        />
+      )}
+      {isSelected ? (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-primary/20 transition-opacity duration-150 ease-out-strong starting:opacity-0">
+          <div className="rounded-full bg-primary p-2 text-white transition-[scale] duration-150 ease-out-strong starting:scale-90">
+            <Check className="size-6" />
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function PhotoColorMarks({
+  color,
+  onSelect,
+}: {
+  readonly color?: string;
+  readonly onSelect: (name: string, current: string | undefined) => void;
+}) {
+  return (
+    <div className="flex gap-1">
+      {SELECTION_COLORS.map((swatch) => (
+        <button
+          key={swatch.name}
+          type="button"
+          onClick={() => onSelect(swatch.name, color)}
+          className={cn(
+            'size-3 cursor-pointer rounded-full transition-[scale,opacity,box-shadow] duration-160 ease-out-strong hover:scale-125 active:scale-90',
+            swatch.class,
+            color === swatch.name
+              ? 'ring-2 ring-offset-2 ring-primary scale-110'
+              : 'opacity-40 hover:opacity-100',
+          )}
+          title={`Mark as ${swatch.name}`}
+          aria-label={`Mark as ${swatch.name}`}
+        />
+      ))}
+    </div>
+  );
+}
+
+function PhotoRatingSummary({
+  totalRatings,
+  avgRating,
+}: {
+  readonly totalRatings: number;
+  readonly avgRating: number;
+}) {
+  const ratingLabel = totalRatings === 1 ? 'rating' : 'ratings';
+  return (
+    <p className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">
+      {totalRatings} {ratingLabel} · {avgRating.toFixed(1)} avg
+    </p>
+  );
+}
+
 interface PhotoCardProps {
   readonly id: string;
   readonly imageUrl: string;
+  readonly blurDataUrl?: string;
   readonly avgRating: number;
   readonly userRating: number;
   readonly totalRatings: number;
@@ -38,6 +248,7 @@ interface PhotoCardProps {
 export function PhotoCard({
   id,
   imageUrl,
+  blurDataUrl,
   avgRating,
   userRating,
   totalRatings,
@@ -54,8 +265,8 @@ export function PhotoCard({
   onColorConfirmed,
   onDeleted,
 }: PhotoCardProps) {
-  const [loaded, setLoaded] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const { failed, onFailedChange } = useRemoteImageFailure(imageUrl);
   const { handleRate, handleColorSelect, handleDelete, isAdmin } = usePhotoActions(id, {
     onRateOptimistic,
     onRateConfirmed,
@@ -79,125 +290,34 @@ export function PhotoCard({
         isSelected && 'ring-2 ring-primary ring-offset-2',
       )}
     >
-      <button
-        type="button"
-        onClick={handleDownload}
-        className="absolute left-2 top-2 z-10 cursor-pointer rounded-full bg-black/60 p-1.5 text-white transition-opacity hover:bg-black/80"
-        title="Download photo"
-        aria-label="Download photo"
-      >
-        <Download className="size-4" />
-      </button>
-      {isAdmin && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            setDeleteOpen(true);
-          }}
-          className="absolute right-2 top-2 z-10 cursor-pointer rounded-full bg-destructive/90 p-1.5 text-destructive-foreground transition-opacity"
-          title="Delete photo"
-          aria-label="Delete photo"
-        >
-          <Trash2 className="size-4" />
-        </button>
-      )}
-      <button
-        className={cn(
-          'relative aspect-4/5 w-full bg-muted overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-primary',
-          selectionMode ? 'cursor-pointer' : 'cursor-zoom-in',
-        )}
-        onClick={onImageClick}
-        type="button"
-        aria-label={selectionMode ? (isSelected ? 'Deselect photo' : 'Select photo') : 'View photo'}
-        aria-pressed={selectionMode ? Boolean(isSelected) : undefined}
-      >
-        {!loaded && <div className="absolute inset-0 skeleton" />}
-        {imageUrl ? (
-          <Image
-            src={imageUrl}
-            alt="Client Photo"
-            fill
-            sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-            quality={90}
-            onLoad={() => setLoaded(true)}
-            className={cn(
-              'object-cover transition-[opacity,transform] duration-300 group-hover:scale-105',
-              loaded ? 'opacity-100' : 'opacity-0',
-              isSelected && 'opacity-80',
-            )}
-          />
-        ) : null}
-        {isSelected && (
-          <div className="absolute inset-0 flex items-center justify-center bg-primary/20">
-            <div className="rounded-full bg-primary p-2 text-white">
-              <Check className="size-6" />
-            </div>
-          </div>
-        )}
-      </button>
+      <PhotoDownloadButton onDownload={handleDownload} />
+      <PhotoDeleteButton isAdmin={isAdmin} onDelete={() => setDeleteOpen(true)} />
+      <PhotoCardFrame
+        imageUrl={imageUrl}
+        blurDataUrl={blurDataUrl}
+        caption={caption}
+        filename={filename}
+        failed={failed}
+        isSelected={isSelected}
+        selectionMode={selectionMode}
+        onFailedChange={onFailedChange}
+        onImageClick={onImageClick}
+      />
 
       <div className="p-4 space-y-3">
-        {selectionMode ? (
-          <button
-            type="button"
-            className="w-full space-y-1 cursor-pointer text-left"
-            onClick={onSelectClick}
-            aria-label={isSelected ? 'Deselect photo' : 'Select photo'}
-            aria-pressed={isSelected}
-          >
-            {caption && (
-              <h3 className="font-medium text-sm line-clamp-1" title={caption}>
-                {caption}
-              </h3>
-            )}
-            {filename && (
-              <p className="text-[10px] text-muted-foreground truncate" title={filename}>
-                {filename}
-              </p>
-            )}
-          </button>
-        ) : (
-          <div className="space-y-1">
-            {caption && (
-              <h3 className="font-medium text-sm line-clamp-1" title={caption}>
-                {caption}
-              </h3>
-            )}
-            {filename && (
-              <p className="text-[10px] text-muted-foreground truncate" title={filename}>
-                {filename}
-              </p>
-            )}
-          </div>
-        )}
+        <PhotoCardCaption
+          caption={caption}
+          filename={filename}
+          selectionMode={selectionMode}
+          isSelected={isSelected}
+          onSelectClick={onSelectClick}
+        />
         <div className="flex items-center justify-between">
           <div className="space-y-1">
             <StarRating rating={userRating} onRate={handleRate} size="sm" />
-            <p className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">
-              {totalRatings} {totalRatings === 1 ? 'rating' : 'ratings'} · {avgRating.toFixed(1)}{' '}
-              avg
-            </p>
+            <PhotoRatingSummary totalRatings={totalRatings} avgRating={avgRating} />
           </div>
-
-          <div className="flex gap-1">
-            {SELECTION_COLORS.map((c) => (
-              <button
-                key={c.name}
-                type="button"
-                onClick={() => handleColorSelect(c.name, color)}
-                className={cn(
-                  'size-3 cursor-pointer rounded-full transition-[transform,opacity] hover:scale-125',
-                  c.class,
-                  color === c.name
-                    ? 'ring-2 ring-offset-2 ring-primary scale-110'
-                    : 'opacity-40 hover:opacity-100',
-                )}
-                title={`Mark as ${c.name}`}
-                aria-label={`Mark as ${c.name}`}
-              />
-            ))}
-          </div>
+          <PhotoColorMarks color={color} onSelect={handleColorSelect} />
         </div>
       </div>
 

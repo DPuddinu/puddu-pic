@@ -6,6 +6,7 @@ import { ChevronDown, Link2 } from 'lucide-react';
 import { AnimatePresence, LazyMotion, domAnimation, m, useReducedMotion } from 'motion/react';
 import { HOME_ROLL } from '@/features/home/lib/home-photos';
 import { cn } from '@/shared/lib/utils';
+import { Reveal } from '@/shared/components/reveal';
 
 const PREVIEW = HOME_ROLL.slice(0, 6);
 const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
@@ -15,8 +16,8 @@ export function FeatureShare() {
   const reduceMotion = useReducedMotion();
 
   return (
-    <section className="mx-auto grid max-w-7xl gap-12 px-4 pt-12 pb-24 sm:px-6 md:pt-16 md:pb-32 lg:grid-cols-12 lg:gap-10">
-      <div className="lg:col-span-6 lg:pt-6">
+    <section className="mx-auto grid max-w-7xl gap-8 px-4 pt-10 pb-16 sm:px-6 md:grid-cols-2 md:items-start md:gap-10 md:pt-16 md:pb-28 lg:grid-cols-12 lg:gap-10 lg:pb-32">
+      <Reveal className="min-w-0 lg:col-span-6 lg:pt-6">
         <h2 className="font-display text-[clamp(2.25rem,4.4vw,3.75rem)] leading-[1] font-bold tracking-[-0.03em] text-balance font-stretch-expanded">
           One link. No app, no account, no password.
         </h2>
@@ -25,11 +26,11 @@ export function FeatureShare() {
           laptop a week later; it goes straight to your photos, and anyone you forward it to sees
           the same gallery.
         </p>
-      </div>
+      </Reveal>
 
       <LazyMotion features={domAnimation}>
-        <div className="lg:col-span-5 lg:col-start-8">
-          <div className="max-w-md rounded-2xl rounded-bl-sm bg-muted px-5 py-4">
+        <Reveal className="min-w-0 lg:col-span-5 lg:col-start-8" delay={0.12}>
+          <div className="rounded-2xl rounded-bl-sm bg-muted px-4 py-3.5 sm:px-5 sm:py-4">
             <p className="text-[15px] leading-relaxed">
               They’re ready! Have a look and mark the ones you want for the album.
             </p>
@@ -62,7 +63,7 @@ export function FeatureShare() {
                 exit={{ opacity: 0, transition: { duration: 0.15 } }}
                 transition={{ duration: 0.3, ease: EASE_OUT }}
                 style={{ transformOrigin: 'top left' }}
-                className="mt-4 max-w-md overflow-hidden rounded-xl border border-foreground/10 bg-background shadow-[0_16px_40px_-20px_oklch(0_0_0/0.35)]"
+                className="mt-3 overflow-hidden rounded-xl border border-foreground/10 bg-background shadow-[0_16px_40px_-20px_oklch(0_0_0/0.35)] sm:mt-4"
               >
                 <div className="flex items-baseline justify-between px-4 pt-4 pb-3">
                   <p className="font-display font-bold tracking-[-0.02em] font-stretch-expanded">
@@ -85,7 +86,7 @@ export function FeatureShare() {
                         src={photo.src}
                         alt={photo.alt}
                         fill
-                        sizes="150px"
+                        sizes="(min-width: 768px) 18vw, 30vw"
                         className="object-cover"
                       />
                     </m.div>
@@ -94,7 +95,7 @@ export function FeatureShare() {
               </m.div>
             )}
           </AnimatePresence>
-        </div>
+        </Reveal>
       </LazyMotion>
     </section>
   );

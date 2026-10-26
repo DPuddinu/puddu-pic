@@ -85,6 +85,21 @@ export function UploadButton({
           </PopoverContent>
         </Popover>
       </div>
+      {isUploading && (
+        <div
+          role="progressbar"
+          aria-label="Upload progress"
+          aria-valuenow={progress}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          className="h-1 w-full overflow-hidden rounded-full bg-secondary transition-opacity duration-200 starting:opacity-0"
+        >
+          <div
+            className="h-full origin-left bg-primary transition-[scale] duration-300 ease-linear"
+            style={{ scale: `${progress / 100} 1` }}
+          />
+        </div>
+      )}
     </div>
   );
 }
