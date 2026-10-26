@@ -1,30 +1,21 @@
 'use client';
 
 import { usePhotoUpload, UPLOAD_ACCEPT } from '@/features/admin/hooks/use-photo-upload';
+import { useSharedPhotoUpload } from '@/features/admin/components/photo-upload-provider';
 import { Button } from '@/shared/ui/button';
 import { Loader2, Upload, File, Folder } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
 
-export function UploadButton({
-  galleryId,
-  onUploadComplete,
-}: {
-  galleryId?: string;
-  onUploadComplete?: () => void;
-}) {
-  const {
-    isUploading,
-    progress,
-    uploadStats,
-    fileInputRef,
-    folderInputRef,
-    handleUpload,
-    startUpload,
-    startFolderUpload,
-  } = usePhotoUpload(galleryId, onUploadComplete);
-
-  if (!galleryId) return null;
-
+function UploadControls({
+  isUploading,
+  progress,
+  uploadStats,
+  fileInputRef,
+  folderInputRef,
+  handleUpload,
+  startUpload,
+  startFolderUpload,
+}: ReturnType<typeof usePhotoUpload>) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <div className="flex items-center gap-2">
@@ -102,4 +93,28 @@ export function UploadButton({
       )}
     </div>
   );
+}
+
+function OwnedUploadButton({
+  galleryId,
+  onUploadComplete,
+}: {
+  galleryId?: string;
+  onUploadComplete?: () => void;
+}) {
+  const upload = usePhotoUpload(galleryId, onUploadComplete);
+  if (!galleryId) return null;
+  return <UploadControls {...upload} />;
+}
+
+export function UploadButton({
+  galleryId,
+  onUploadComplete,
+}: {
+  galleryId?: string;
+  onUploadComplete?: () => void;
+}) {
+  const shared = useSharedPhotoUpload();
+  if (shared) return <UploadControls {...shared} />;
+  return <OwnedUploadButton galleryId={galleryId} onUploadComplete={onUploadComplete} />;
 }

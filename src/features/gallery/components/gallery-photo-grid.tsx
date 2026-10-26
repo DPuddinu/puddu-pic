@@ -23,6 +23,7 @@ interface GalleryPhotoGridProps {
   readonly status: 'LoadingFirstPage' | 'CanLoadMore' | 'LoadingMore' | 'Exhausted';
   readonly isPhotosLoading: boolean;
   readonly searchTerm: string;
+  readonly emptyDetail?: string;
   readonly galleryId?: string;
   readonly loadMoreRef: (node: HTMLDivElement | null) => void;
   readonly onImageClick: (photoId: string) => void;
@@ -71,6 +72,7 @@ export function GalleryPhotoGrid({
   status,
   isPhotosLoading,
   searchTerm,
+  emptyDetail,
   galleryId,
   loadMoreRef,
   onImageClick,
@@ -103,7 +105,7 @@ export function GalleryPhotoGrid({
     return (
       <div className="flex flex-col items-center justify-center py-20 text-center">
         <p className="text-muted-foreground">
-          {searchTerm ? 'No photos match your search' : 'This gallery is empty'}
+          {searchTerm ? 'No photos match your search' : (emptyDetail ?? 'This gallery is empty')}
         </p>
       </div>
     );

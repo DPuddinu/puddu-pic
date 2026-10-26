@@ -8,8 +8,15 @@ import { createBlurDataUrl } from '@/shared/lib/blur-data-url';
 
 const CONCURRENCY_LIMIT = 5;
 const UPLOAD_COMPLETE_DEBOUNCE_MS = 500;
+const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.avif', '.gif', '.heic', '.heif'];
 
 export const UPLOAD_ACCEPT = 'image/*,.png,.jpg,.jpeg,.webp,.avif,.gif,.heic,.heif';
+
+export function isUploadableImage(file: File) {
+  if (file.type.startsWith('image/')) return true;
+  const name = file.name.toLowerCase();
+  return IMAGE_EXTENSIONS.some((extension) => name.endsWith(extension));
+}
 
 export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void) {
   const [isUploading, setIsUploading] = useState(false);
@@ -17,6 +24,7 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
   const [uploadStats, setUploadStats] = useState({ completed: 0, total: 0 });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const uploadingRef = useRef(false);
 
   const uploadFile = async (
     file: File,
@@ -63,10 +71,12 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
     });
   };
 
-  const handleUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files || []);
+  const uploadFiles = async (incoming: readonly File[]) => {
+    if (uploadingRef.current) return;
+    const files = incoming.filter(isUploadableImage);
     if (files.length === 0) return;
 
+    uploadingRef.current = true;
     setIsUploading(true);
     setProgress(0);
     setUploadStats({ completed: 0, total: files.length });
@@ -138,18 +148,26 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
     };
 
     const workers = Array.from({ length: Math.min(CONCURRENCY_LIMIT, files.length) }, worker);
-    await Promise.all(workers).finally(() => {
+    try {
+      await Promise.all(workers);
+    } finally {
       if (uploadCompleteTimer) {
         clearTimeout(uploadCompleteTimer);
         uploadCompleteTimer = undefined;
       }
       flushUploadComplete();
+      uploadingRef.current = false;
       setIsUploading(false);
       setProgress(0);
       setUploadStats({ completed: 0, total: 0 });
       if (fileInputRef.current) fileInputRef.current.value = '';
       if (folderInputRef.current) folderInputRef.current.value = '';
-    });
+    }
+  };
+
+  const handleUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files || []);
+    void uploadFiles(files);
   };
 
   return {
@@ -159,6 +177,7 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
     fileInputRef,
     folderInputRef,
     handleUpload,
+    uploadFiles,
     startUpload: () => fileInputRef.current?.click(),
     startFolderUpload: () => folderInputRef.current?.click(),
   };

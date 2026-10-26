@@ -6,6 +6,8 @@ import { AnimatePresence } from 'motion/react';
 import { GalleryToolbar } from '@/features/gallery/components/gallery-toolbar';
 import { GalleryPhotoGrid } from '@/features/gallery/components/gallery-photo-grid';
 import { GalleryPageSkeleton } from '@/features/gallery/components/gallery-page-skeleton';
+import { GalleryDropZone } from '@/features/gallery/components/gallery-drop-zone';
+import { PhotoUploadProvider } from '@/features/admin/components/photo-upload-provider';
 import { ConfirmDialog } from '@/shared/components/confirm-dialog';
 import { useGalleryView } from '@/features/gallery/hooks/use-gallery-view';
 import { galleryDownloadLabel } from '@/shared/lib/utils';
@@ -44,14 +46,17 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
     return <GalleryPageSkeleton galleryName={g.gallery?.name} />;
   }
 
-  return (
-    <div className="flex-1 bg-zinc-50 dark:bg-black">
+  const galleryId = g.gallery.id || g.gallery._id;
+  const refreshPhotos = () => g.loadPhotos(true, { merge: true });
+
+  const galleryPage = (
+    <div className="flex flex-1 flex-col bg-zinc-50 dark:bg-black">
       <main className="container mx-auto py-8 px-4 transition-opacity duration-200 ease-out-strong starting:opacity-0">
         <div className="flex flex-col gap-8">
           <section className="space-y-4">
             <GalleryToolbar
               galleryName={g.gallery.name}
-              galleryId={g.gallery.id || g.gallery._id}
+              galleryId={galleryId}
               role={g.isAdmin ? 'admin' : 'viewer'}
               editMode={g.isEditingGalleryName ? 'editing' : 'viewing'}
               galleryNameInput={g.galleryNameInput}
@@ -82,7 +87,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
               }}
               onCopySelection={g.handleCopySelectionString}
               onDeleteSelected={g.handleDeleteSelected}
-              onUploadComplete={() => g.loadPhotos(true, { merge: true })}
+              onUploadComplete={refreshPhotos}
               onDownloadAll={g.handleDownloadAll}
               onToggleSelectionMode={g.handleToggleSelectionMode}
               onFiltersChange={g.setFilters}
@@ -96,6 +101,7 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
               status={g.status}
               isPhotosLoading={g.isPhotosLoading}
               searchTerm={g.searchTerm}
+              emptyDetail={g.isAdmin ? 'Drop images here to upload.' : undefined}
               galleryId={g.gallery.id}
               loadMoreRef={g.loadMoreRef}
               onImageClick={g.handlePhotoImageClick}
@@ -138,5 +144,13 @@ export function GalleryView({ gallerySlug, initialGallery }: GalleryViewProps) {
         }}
       />
     </div>
+  );
+
+  if (!g.isAdmin || !galleryId) return galleryPage;
+
+  return (
+    <PhotoUploadProvider galleryId={galleryId} onUploadComplete={refreshPhotos}>
+      <GalleryDropZone>{galleryPage}</GalleryDropZone>
+    </PhotoUploadProvider>
   );
 }
