@@ -10,6 +10,7 @@ import { cn, to } from '@/shared/lib/utils';
 import { SELECTION_COLORS } from '@/features/gallery/lib/selection-colors';
 import { getPhotoDownloadUrlAction } from '@/features/admin/actions/photos';
 import { triggerDownload } from '@/features/gallery/lib/download';
+import { getDisplayRating } from '@/features/gallery/lib/rating';
 
 function photoAlt(caption: string | undefined, filename: string | undefined) {
   return caption || filename || 'Photo';
@@ -314,7 +315,11 @@ export function PhotoCard({
         />
         <div className="flex items-center justify-between">
           <div className="space-y-1">
-            <StarRating rating={userRating} onRate={handleRate} size="sm" />
+            <StarRating
+              rating={getDisplayRating({ avgRating, userRating })}
+              onRate={handleRate}
+              size="sm"
+            />
             <PhotoRatingSummary totalRatings={totalRatings} avgRating={avgRating} />
           </div>
           <PhotoColorMarks color={color} onSelect={handleColorSelect} />

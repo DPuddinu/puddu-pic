@@ -6,6 +6,7 @@ import { LazyMotion, MotionConfig, domAnimation, m } from 'motion/react';
 import { StarRating } from './star-rating';
 import { cn } from '@/shared/lib/utils';
 import { SELECTION_COLORS } from '@/features/gallery/lib/selection-colors';
+import { getDisplayRating } from '@/features/gallery/lib/rating';
 import type { PhotoModalPhoto } from './photo-modal';
 
 const EASE_OUT_STRONG = [0.23, 1, 0.32, 1] as const;
@@ -86,7 +87,14 @@ export function PhotoModalChrome({
             >
               <div className="flex flex-col items-center gap-2.5 p-4 bg-black/70 rounded-3xl border border-white/10 shadow-2xl">
                 <div className="flex items-center justify-between gap-3 w-full">
-                  <StarRating rating={currentPhoto.userRating} onRate={onRate} size="sm" />
+                  <StarRating
+                    rating={getDisplayRating({
+                      avgRating: currentPhoto.avgRating,
+                      userRating: currentPhoto.userRating,
+                    })}
+                    onRate={onRate}
+                    size="sm"
+                  />
                   <div className="flex gap-3">
                     {SELECTION_COLORS.map((c) => (
                       <button

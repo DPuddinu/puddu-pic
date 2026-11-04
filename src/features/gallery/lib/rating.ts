@@ -4,6 +4,10 @@ export interface RatingState {
   readonly userRating: number;
 }
 
+export function getDisplayRating(state: Pick<RatingState, 'avgRating' | 'userRating'>): number {
+  return state.userRating > 0 ? state.userRating : state.avgRating;
+}
+
 export function getNextOptimisticRatingState(
   current: RatingState,
   nextRating: number,

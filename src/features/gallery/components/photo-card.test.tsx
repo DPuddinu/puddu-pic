@@ -89,6 +89,15 @@ test('rates, recolors, and deletes a photo through mocked actions', async () => 
   expect(getPhotoDownloadUrlAction).not.toHaveBeenCalled();
 });
 
+test('fills stars from the average when the visitor has not voted', () => {
+  renderCard(<PhotoCard {...photo} avgRating={5} totalRatings={1} userRating={0} />);
+
+  const filled = screen.getAllByRole('button').filter((button) => {
+    return button.querySelector('svg')?.getAttribute('class')?.includes('fill-current');
+  });
+  expect(filled).toHaveLength(5);
+});
+
 test('replaces the photo with a retry when loading fails', () => {
   renderCard(<PhotoCard {...photo} />);
 
