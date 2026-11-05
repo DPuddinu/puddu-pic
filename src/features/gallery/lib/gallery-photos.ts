@@ -56,3 +56,12 @@ export function appendUniquePhotos(
   const unique = page.filter((photo) => !existingIds.has(photo.id));
   return [...previous, ...unique];
 }
+
+export function photosToLoadAfterDelete(
+  deletedCount: number,
+  filteredTotalCount: number,
+  loadedCount: number,
+): number {
+  const unloaded = filteredTotalCount - loadedCount;
+  return Math.min(deletedCount, Math.max(0, unloaded));
+}

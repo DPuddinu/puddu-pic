@@ -25,6 +25,7 @@ import {
   appendUniquePhotos,
   mapGalleryPhotoDto,
   mergeFirstPagePhotos,
+  photosToLoadAfterDelete,
   type GalleryPhoto,
 } from '@/features/gallery/lib/gallery-photos';
 import type { SortOrder } from '@/features/gallery/components/sort-popover';
@@ -161,7 +162,10 @@ export function useGalleryView(
   const galleryId = gallery?.id || gallery?._id;
   const hasFetchedGallery = galleryLoadState === 'done';
 
-  async function loadPhotos(isFirstPage: boolean = false, options?: { merge?: boolean }) {
+  async function loadPhotos(
+    isFirstPage: boolean = false,
+    options?: { merge?: boolean; offset?: number; limit?: number },
+  ) {
     if (!galleryId) return;
     if (!isFirstPage && isLoadingPhotosRef.current) return;
 
@@ -180,11 +184,12 @@ export function useGalleryView(
       });
     }
 
-    const offset = isFirstPage ? 0 : photosLengthRef.current;
+    const offset = isFirstPage ? 0 : (options?.offset ?? photosLengthRef.current);
     const limit =
-      isFirstPage && merge
+      options?.limit ??
+      (isFirstPage && merge
         ? Math.max(ITEMS_PER_PAGE, photosLengthRef.current + ITEMS_PER_PAGE)
-        : ITEMS_PER_PAGE;
+        : ITEMS_PER_PAGE);
 
     await listPhotosPaginatedAction({
       galleryId,
@@ -218,6 +223,24 @@ export function useGalleryView(
           isLoadingPhotosRef.current = false;
         }
       });
+  }
+
+  function applyPhotosRemoval(removedIds: ReadonlySet<string>) {
+    const nextPhotos = photosRef.current.filter((photo) => !removedIds.has(photo.id));
+    photosRef.current = nextPhotos;
+    photosLengthRef.current = nextPhotos.length;
+    setPhotos(nextPhotos);
+  }
+
+  function backfillPhotosAfterDelete(deletedCount: number) {
+    const toLoad = photosToLoadAfterDelete(
+      deletedCount,
+      filteredTotalCount,
+      photosRef.current.length + deletedCount,
+    );
+    if (toLoad <= 0) return;
+    const offset = photosRef.current.length;
+    void loadPhotos(false, { offset, limit: toLoad });
   }
 
   useEffect(() => {
@@ -318,10 +341,12 @@ export function useGalleryView(
 
   async function confirmDeleteSelected() {
     const ids = Array.from(selectedPhotoIds);
+    const removedIds = new Set(selectedPhotoIds);
     setDeleteSelectedOpen(false);
-    setPhotos((prev) => prev.filter((photo) => !selectedPhotoIds.has(photo.id)));
+    applyPhotosRemoval(removedIds);
     setFilteredTotalCount((prev) => Math.max(0, prev - ids.length));
     setSelectedPhotoIds(new Set());
+    backfillPhotosAfterDelete(ids.length);
     const { error } = await to(Promise.all(ids.map((id) => deletePhotoAction(id))));
     if (error) {
       toast.error('Could not delete photos');
@@ -371,7 +396,7 @@ export function useGalleryView(
   }
 
   function handlePhotoDeleted(photoId: string) {
-    setPhotos((prev) => prev.filter((photo) => photo.id !== photoId));
+    applyPhotosRemoval(new Set([photoId]));
     setFilteredTotalCount((prev) => Math.max(0, prev - 1));
     setSelectedPhotoIds((prev) => {
       if (!prev.has(photoId)) return prev;
@@ -379,6 +404,7 @@ export function useGalleryView(
       next.delete(photoId);
       return next;
     });
+    backfillPhotosAfterDelete(1);
   }
 
   async function handleSaveGalleryName() {
@@ -605,7 +631,9 @@ export function useGalleryView(
     galleryScrollY: galleryScrollYRef.current,
     loadMoreRef,
     isGalleryLoading: galleryViewIsLoading(gallerySlug, hasFetchedGallery, gallery),
-    isPhotosLoading: status === 'LoadingFirstPage',
+    isPhotosLoading:
+      status === 'LoadingFirstPage' ||
+      (photos.length === 0 && filteredTotalCount > 0 && status === 'LoadingMore'),
     loadPhotos,
     loadMorePhotos,
     setPhotoInUrl,

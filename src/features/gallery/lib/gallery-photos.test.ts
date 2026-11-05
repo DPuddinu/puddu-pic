@@ -3,6 +3,7 @@ import {
   appendUniquePhotos,
   mapGalleryPhotoDto,
   mergeFirstPagePhotos,
+  photosToLoadAfterDelete,
 } from '@/features/gallery/lib/gallery-photos';
 
 describe('gallery-photos helpers', () => {
@@ -50,5 +51,13 @@ describe('gallery-photos helpers', () => {
       ],
     );
     expect(appended.map((p) => p.id)).toEqual(['a', 'c']);
+  });
+
+  it('computes backfill count after delete', () => {
+    expect(photosToLoadAfterDelete(12, 24, 12)).toBe(12);
+    expect(photosToLoadAfterDelete(12, 14, 12)).toBe(2);
+    expect(photosToLoadAfterDelete(3, 24, 12)).toBe(3);
+    expect(photosToLoadAfterDelete(12, 12, 12)).toBe(0);
+    expect(photosToLoadAfterDelete(5, 10, 10)).toBe(0);
   });
 });
