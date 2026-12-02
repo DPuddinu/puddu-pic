@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -62,8 +63,16 @@ impl PhotoIndex {
         self.photos.is_empty()
     }
 
+    pub fn position_of(&self, id: PhotoId) -> Option<usize> {
+        self.photos.binary_search_by_key(&id.0, |m| m.id.0).ok()
+    }
+
     pub fn get(&self, id: PhotoId) -> Option<&PhotoMeta> {
-        self.photos.get(id.0 as usize)
+        self.position_of(id).and_then(|i| self.photos.get(i))
+    }
+
+    pub fn get_mut(&mut self, id: PhotoId) -> Option<&mut PhotoMeta> {
+        self.position_of(id).and_then(|i| self.photos.get_mut(i))
     }
 
     pub fn get_index(&self, index: usize) -> Option<&PhotoMeta> {
@@ -75,16 +84,55 @@ impl PhotoIndex {
     }
 
     pub fn set_rating(&mut self, id: PhotoId, rating: Option<u8>) {
-        if let Some(meta) = self.photos.get_mut(id.0 as usize) {
+        if let Some(meta) = self.get_mut(id) {
             meta.rating = rating;
             meta.rating_loaded = true;
         }
     }
 
     pub fn set_cull(&mut self, id: PhotoId, cull: Option<CullMark>) {
-        if let Some(meta) = self.photos.get_mut(id.0 as usize) {
+        if let Some(meta) = self.get_mut(id) {
             meta.cull = cull;
         }
+    }
+
+    pub fn toggle_keep(&mut self, id: PhotoId) -> Option<CullMark> {
+        let meta = self.get_mut(id)?;
+        meta.cull = if meta.cull == Some(CullMark::Kept) {
+            None
+        } else {
+            Some(CullMark::Kept)
+        };
+        meta.cull
+    }
+
+    pub fn kept_count(&self) -> usize {
+        self.photos
+            .iter()
+            .filter(|m| m.cull == Some(CullMark::Kept))
+            .count()
+    }
+
+    pub fn kept_jobs(&self) -> Vec<(PhotoId, PathBuf)> {
+        self.photos
+            .iter()
+            .filter(|m| m.cull == Some(CullMark::Kept))
+            .map(|m| (m.id, m.path.clone()))
+            .collect()
+    }
+
+    pub fn clear_cull_marks(&mut self) {
+        for meta in &mut self.photos {
+            meta.cull = None;
+        }
+    }
+
+    pub fn remove_ids(&mut self, ids: &[PhotoId]) {
+        if ids.is_empty() {
+            return;
+        }
+        let drop_set: HashSet<PhotoId> = ids.iter().copied().collect();
+        self.photos.retain(|m| !drop_set.contains(&m.id));
     }
 
     pub fn next_unmarked_pair(&self, from: usize) -> Option<(usize, usize)> {

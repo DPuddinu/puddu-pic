@@ -1,12 +1,12 @@
-# Phase 05 — Scrematura (keep) · termina (move / copy)
+# Phase 05 — Culling (keep) · termina (move / copy)
 
-**Goal:** Mark keepers (e.g. Space), then **Termina scrematura** with three outcomes: new refinement pass · **Move** · **Copy** (distinct). Default destination folder created beside source at scrematura start; user can pick another.
+**Goal:** Mark keepers (e.g. Space), then **End culling** with three outcomes: new refinement pass · **Move** · **Copy** (distinct). Default destination folder created beside source at culling start; user can pick another.
 
 **Depends on:** [`02-review-nav.md`](./02-review-nav.md), [`04-ab-compare.md`](./04-ab-compare.md) for shared flags · **Charter:** [`00-performance-charter.md`](./00-performance-charter.md)
 
 ## Scope
 
-- Scrematura mode: toggle keep on current photo; filmstrip badges.
+- culling mode: toggle keep on current photo; filmstrip badges.
 - On mode enter: ensure default dest dir exists (`{source}_selects` or similar — exact name TBD).
 - Termina dialog/actions: refine · move selected · copy selected.
 - Move vs copy are separate code paths and buttons (no combined “export”).
@@ -23,7 +23,7 @@
 ### State
 
 ```text
-ScrematuraSession {
+cullingSession {
   source_root,
   dest_root,          # default created at start; overridable
   kept: BitVec or Roaring-ish flags by PhotoId,
@@ -67,17 +67,17 @@ Proposal: if dest exists, suffix `_1`, `_2`, … rather than overwrite. Never si
 ## Implementation outline
 
 1. Keep toggle + filmstrip indicator.
-2. Default dest creation at scrematura start.
+2. Default dest creation at culling start.
 3. Termina UI: three actions.
 4. `core::cull::{copy_many, move_many}` with progress + cancel.
 5. Tests on temp dirs with fake files.
 
 ## Done when
 
-- [ ] Space toggles keep; badges visible.
-- [ ] Move and Copy are distinct and both work to chosen dest.
-- [ ] Bulk op progress without UI hang on hundreds of files.
-- [ ] Collision policy documented.
+- [x] Space toggles keep; badges visible.
+- [x] Move and Copy are distinct and both work to chosen dest.
+- [x] Bulk op progress without UI hang on hundreds of files.
+- [x] Collision policy documented (`_1`, `_2`, … suffix; never overwrite).
 
 ## Open questions
 

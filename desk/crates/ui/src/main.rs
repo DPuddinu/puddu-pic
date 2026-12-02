@@ -1,5 +1,8 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use gpui::{
     App, Application, Bounds, Context, FocusHandle, Focusable, KeyBinding, ObjectFit, RenderImage,
@@ -8,8 +11,8 @@ use gpui::{
 };
 use image::{Frame, RgbaImage};
 use puddupic_core::{
-    CullMark, PhotoId, PhotoIndex, Raster, decode_fit, load_thumb, read_rating, scan_dir,
-    write_rating,
+    CullMark, PhotoId, PhotoIndex, Raster, copy_many, decode_fit, default_selects_dir, load_thumb,
+    move_many, read_rating, scan_dir, write_rating,
 };
 use smallvec::smallvec;
 
@@ -27,6 +30,7 @@ actions!(
         Rate3,
         Rate4,
         Rate5,
+        ToggleKeep,
         ToggleCompare,
         ExitCompare
     ]
@@ -87,9 +91,24 @@ struct CompareSession {
     preview_gen: u64,
 }
 
+struct CullRunState {
+    is_move: bool,
+    done: Arc<AtomicUsize>,
+    total: usize,
+    cancel: Arc<AtomicBool>,
+}
+
+struct CullSession {
+    dest_dir: PathBuf,
+    pass: u32,
+    pool: Option<HashSet<PhotoId>>,
+    running: Option<CullRunState>,
+}
+
 struct AppState {
     mode: Mode,
     index: PhotoIndex,
+    visible: Vec<usize>,
     cursor: usize,
     strip_offset: usize,
     status: SharedString,
@@ -107,6 +126,7 @@ struct AppState {
     folder_label: SharedString,
     rate_gen: HashMap<PhotoId, u64>,
     compare: Option<CompareSession>,
+    cull: Option<CullSession>,
 }
 
 impl AppState {
@@ -114,6 +134,7 @@ impl AppState {
         Self {
             mode: Mode::Review,
             index: PhotoIndex::new(),
+            visible: Vec::new(),
             cursor: 0,
             strip_offset: 0,
             status: "No folder open".into(),
@@ -131,7 +152,39 @@ impl AppState {
             folder_label: "Open a folder…".into(),
             rate_gen: HashMap::new(),
             compare: None,
+            cull: None,
         }
+    }
+
+    fn rebuild_visible(&mut self) {
+        let pool = self.cull.as_ref().and_then(|c| c.pool.as_ref());
+        self.visible = (0..self.index.len())
+            .filter(|&i| {
+                pool.is_none_or(|set| {
+                    self.index
+                        .get_index(i)
+                        .is_some_and(|m| set.contains(&m.id))
+                })
+            })
+            .collect();
+        if self.visible.is_empty() {
+            self.cursor = 0;
+            self.strip_offset = 0;
+        } else {
+            self.cursor = self.cursor.min(self.visible.len() - 1);
+            let max_off = self.visible.len().saturating_sub(FILMSTRIP_VISIBLE);
+            self.strip_offset = self.strip_offset.min(max_off);
+        }
+    }
+
+    fn visible_meta(&self, vis_pos: usize) -> Option<&puddupic_core::PhotoMeta> {
+        let raw_idx = *self.visible.get(vis_pos)?;
+        self.index.get_index(raw_idx)
+    }
+
+    fn visible_pos_of(&self, id: PhotoId) -> Option<usize> {
+        let raw_idx = self.index.position_of(id)?;
+        self.visible.binary_search(&raw_idx).ok()
     }
 
     fn queue_all_drops(&mut self) {
@@ -193,7 +246,256 @@ impl DeskRoot {
 
     fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         self.state.mode = mode;
+        if mode == Mode::Scrematura {
+            self.ensure_cull_session(cx);
+        }
         cx.notify();
+    }
+
+    fn ensure_cull_session(&mut self, cx: &mut Context<Self>) {
+        if self.state.cull.is_some() {
+            return;
+        }
+        let Some(root) = self.state.index.root() else {
+            return;
+        };
+        let dest_dir = default_selects_dir(root);
+        let dir_to_create = dest_dir.clone();
+        cx.background_spawn(async move {
+            let _ = std::fs::create_dir_all(&dir_to_create);
+        })
+        .detach();
+        self.state.cull = Some(CullSession {
+            dest_dir,
+            pass: 1,
+            pool: None,
+            running: None,
+        });
+    }
+
+    fn change_cull_dest(&mut self, cx: &mut Context<Self>) {
+        if self
+            .state
+            .cull
+            .as_ref()
+            .is_some_and(|c| c.running.is_some())
+        {
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        if let Some(session) = self.state.cull.as_mut() {
+            session.dest_dir = path;
+        }
+        cx.notify();
+    }
+
+    fn toggle_keep(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.state.visible_meta(self.state.cursor).map(|m| m.id) else {
+            return;
+        };
+        self.state.index.toggle_keep(id);
+        cx.notify();
+    }
+
+    fn refine_cull_pass(&mut self, cx: &mut Context<Self>) {
+        if self
+            .state
+            .cull
+            .as_ref()
+            .is_some_and(|c| c.running.is_some())
+        {
+            return;
+        }
+        let kept_ids: HashSet<PhotoId> = self
+            .state
+            .index
+            .kept_jobs()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        self.state.index.clear_cull_marks();
+        if let Some(session) = self.state.cull.as_mut() {
+            session.pass += 1;
+            if !kept_ids.is_empty() {
+                session.pool = Some(kept_ids);
+            }
+        }
+        self.state.cursor = 0;
+        self.state.strip_offset = 0;
+        self.state.rebuild_visible();
+        self.state.status = format!(
+            "Pass {} · {} photos",
+            self.state.cull.as_ref().map_or(1, |c| c.pass),
+            self.state.visible.len()
+        )
+        .into();
+        self.refresh_media(cx);
+        cx.notify();
+    }
+
+    fn reset_cull_pool(&mut self, cx: &mut Context<Self>) {
+        if self
+            .state
+            .cull
+            .as_ref()
+            .is_some_and(|c| c.running.is_some())
+        {
+            return;
+        }
+        if let Some(session) = self.state.cull.as_mut() {
+            session.pool = None;
+        }
+        self.state.cursor = 0;
+        self.state.strip_offset = 0;
+        self.state.rebuild_visible();
+        self.refresh_media(cx);
+        cx.notify();
+    }
+
+    fn start_cull_transfer(&mut self, is_move: bool, cx: &mut Context<Self>) {
+        if self
+            .state
+            .cull
+            .as_ref()
+            .is_some_and(|c| c.running.is_some())
+        {
+            return;
+        }
+        let Some(dest_dir) = self.state.cull.as_ref().map(|c| c.dest_dir.clone()) else {
+            return;
+        };
+        let jobs = self.state.index.kept_jobs();
+        if jobs.is_empty() {
+            self.state.status = "No kept photos (Space to mark)".into();
+            cx.notify();
+            return;
+        }
+
+        let total = jobs.len();
+        let done = Arc::new(AtomicUsize::new(0));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let folder_gen = self.state.folder_gen;
+
+        if let Some(session) = self.state.cull.as_mut() {
+            session.running = Some(CullRunState {
+                is_move,
+                done: Arc::clone(&done),
+                total,
+                cancel: Arc::clone(&cancel),
+            });
+        }
+        self.state.status = if is_move {
+            format!("Moving 0/{total}…").into()
+        } else {
+            format!("Copying 0/{total}…").into()
+        };
+        cx.notify();
+
+        let done_poll = Arc::clone(&done);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(60))
+                    .await;
+                let cont = this
+                    .update(cx, |this, cx| {
+                        if this.state.folder_gen != folder_gen {
+                            return false;
+                        }
+                        let Some(run) = this.state.cull.as_ref().and_then(|c| c.running.as_ref())
+                        else {
+                            return false;
+                        };
+                        let d = done_poll.load(Ordering::Relaxed);
+                        this.state.status = if run.is_move {
+                            format!("Moving {d}/{}…", run.total).into()
+                        } else {
+                            format!("Copying {d}/{}…", run.total).into()
+                        };
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !cont {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let on_progress = |p: puddupic_core::CullProgress| {
+                        done.store(p.done, Ordering::Relaxed);
+                    };
+                    if is_move {
+                        move_many(jobs, &dest_dir, &cancel, on_progress)
+                    } else {
+                        copy_many(jobs, &dest_dir, &cancel, on_progress)
+                    }
+                })
+                .await;
+
+            this.update(cx, |this, cx| {
+                if this.state.folder_gen != folder_gen {
+                    return;
+                }
+                if let Some(session) = this.state.cull.as_mut() {
+                    session.running = None;
+                }
+                match result {
+                    Ok(outcome) => {
+                        let count = outcome.succeeded_ids.len();
+                        let err_count = outcome.errors.len();
+                        if is_move && !outcome.succeeded_ids.is_empty() {
+                            for id in &outcome.succeeded_ids {
+                                if let Some(img) = this.state.thumbs.remove(id) {
+                                    this.state.pending_drops.push(img);
+                                }
+                                if let Some(img) = this.state.previews.remove(id) {
+                                    this.state.pending_drops.push(img);
+                                }
+                            }
+                            if let Some(pool) =
+                                this.state.cull.as_mut().and_then(|c| c.pool.as_mut())
+                            {
+                                for id in &outcome.succeeded_ids {
+                                    pool.remove(id);
+                                }
+                            }
+                            this.state.index.remove_ids(&outcome.succeeded_ids);
+                            this.state.rebuild_visible();
+                            this.refresh_media(cx);
+                        }
+                        let verb = if is_move { "Moved" } else { "Copied" };
+                        this.state.status = if outcome.cancelled {
+                            format!("{verb} {count} (cancelled)").into()
+                        } else if err_count > 0 {
+                            format!("{verb} {count}, {err_count} errors").into()
+                        } else {
+                            format!("{verb} {count} photos").into()
+                        };
+                    }
+                    Err(err) => {
+                        this.state.status = format!("Transfer failed: {err}").into();
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn cancel_cull_transfer(&mut self, cx: &mut Context<Self>) {
+        if let Some(run) = self.state.cull.as_ref().and_then(|c| c.running.as_ref()) {
+            run.cancel.store(true, Ordering::Relaxed);
+            self.state.status = "Cancelling…".into();
+            cx.notify();
+        }
     }
 
     fn open_folder(&mut self, cx: &mut Context<Self>) {
@@ -211,6 +513,8 @@ impl DeskRoot {
         self.state.queue_all_drops();
         self.state.rate_gen.clear();
         self.state.compare = None;
+        self.state.cull = None;
+        self.state.visible.clear();
         cx.notify();
 
         cx.spawn(async move |this, cx| {
@@ -230,6 +534,10 @@ impl DeskRoot {
                         this.state.index = index;
                         this.state.cursor = 0;
                         this.state.strip_offset = 0;
+                        this.state.rebuild_visible();
+                        if this.state.mode == Mode::Scrematura {
+                            this.ensure_cull_session(cx);
+                        }
                         this.state.folder_label = name.into();
                         this.state.status = if count == 0 {
                             "No JPEG/PNG files".into()
@@ -250,7 +558,7 @@ impl DeskRoot {
     }
 
     fn ensure_cursor_in_strip(&mut self) {
-        let len = self.state.index.len();
+        let len = self.state.visible.len();
         if len == 0 {
             self.state.strip_offset = 0;
             return;
@@ -265,10 +573,10 @@ impl DeskRoot {
     }
 
     fn select_index(&mut self, index: usize, reveal_in_strip: bool, cx: &mut Context<Self>) {
-        if self.state.index.is_empty() {
+        if self.state.visible.is_empty() {
             return;
         }
-        let max = self.state.index.len() - 1;
+        let max = self.state.visible.len() - 1;
         let clamped = index.min(max);
         if let Some(session) = self.state.compare.as_ref() {
             let slot = match session.selected {
@@ -276,7 +584,7 @@ impl DeskRoot {
                 Some(CompareSlot::B) if !session.locked_b => CompareSlot::B,
                 _ => return,
             };
-            let Some(new_id) = self.state.index.get_index(clamped).map(|m| m.id) else {
+            let Some(new_id) = self.state.visible_meta(clamped).map(|m| m.id) else {
                 return;
             };
             let cached = self.state.touch_preview(new_id);
@@ -310,7 +618,7 @@ impl DeskRoot {
     }
 
     fn scroll_strip(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let len = self.state.index.len();
+        let len = self.state.visible.len();
         let max_offset = len.saturating_sub(FILMSTRIP_VISIBLE);
         let next = if delta >= 0 {
             (self.state.strip_offset + delta as usize).min(max_offset)
@@ -325,35 +633,40 @@ impl DeskRoot {
     }
 
     fn step_compare(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let len = self.state.index.len();
+        let len = self.state.visible.len();
         if len == 0 {
             return;
         }
-        let Some(session) = self.state.compare.as_ref() else {
+        let Some((id_a_cur, id_b_cur, locked_a, locked_b)) = self
+            .state
+            .compare
+            .as_ref()
+            .map(|s| (s.a, s.b, s.locked_a, s.locked_b))
+        else {
             return;
         };
-        if session.locked_a && session.locked_b {
+        if locked_a && locked_b {
             return;
         }
-        let cur_a = session.a.0 as isize;
-        let cur_b = session.b.0 as isize;
+        let cur_a = self.state.visible_pos_of(id_a_cur).unwrap_or(0) as isize;
+        let cur_b = self.state.visible_pos_of(id_b_cur).unwrap_or(0) as isize;
         let max_idx = (len - 1) as isize;
 
-        let next_a = if session.locked_a {
+        let next_a = if locked_a {
             cur_a
         } else {
             (cur_a + delta).clamp(0, max_idx)
         };
-        let next_b = if session.locked_b {
+        let next_b = if locked_b {
             cur_b
         } else {
             (cur_b + delta).clamp(0, max_idx)
         };
 
-        let Some(id_a) = self.state.index.get_index(next_a as usize).map(|m| m.id) else {
+        let Some(id_a) = self.state.visible_meta(next_a as usize).map(|m| m.id) else {
             return;
         };
-        let Some(id_b) = self.state.index.get_index(next_b as usize).map(|m| m.id) else {
+        let Some(id_b) = self.state.visible_meta(next_b as usize).map(|m| m.id) else {
             return;
         };
         let preview_a = self.state.touch_preview(id_a);
@@ -368,7 +681,7 @@ impl DeskRoot {
             session.preview_a = preview_a;
             session.preview_b = preview_b;
         }
-        self.state.cursor = if !self.state.compare.as_ref().is_some_and(|s| s.locked_a) {
+        self.state.cursor = if !locked_a {
             next_a as usize
         } else {
             next_b as usize
@@ -384,10 +697,10 @@ impl DeskRoot {
             self.step_compare(1, cx);
             return;
         }
-        if self.state.index.is_empty() {
+        if self.state.visible.is_empty() {
             return;
         }
-        let next = (self.state.cursor + 1).min(self.state.index.len() - 1);
+        let next = (self.state.cursor + 1).min(self.state.visible.len() - 1);
         if next != self.state.cursor {
             self.select_index(next, true, cx);
         }
@@ -414,8 +727,8 @@ impl DeskRoot {
         if self.state.compare.is_some() {
             return;
         }
-        if !self.state.index.is_empty() {
-            self.select_index(self.state.index.len() - 1, true, cx);
+        if !self.state.visible.is_empty() {
+            self.select_index(self.state.visible.len() - 1, true, cx);
         }
     }
 
@@ -434,34 +747,32 @@ impl DeskRoot {
             self.exit_compare(cx);
             return;
         }
-        if self.state.index.len() < 2 {
+        if self.state.visible.len() < 2 {
             self.state.status = "Need at least 2 photos to compare".into();
             cx.notify();
             return;
         }
-        let a = self.state.cursor.min(self.state.index.len() - 2);
+        let a = self.state.cursor.min(self.state.visible.len() - 2);
         let b = a + 1;
         self.start_compare(a, b, cx);
     }
 
     fn exit_compare(&mut self, cx: &mut Context<Self>) {
         if let Some(session) = self.state.compare.take() {
-            self.state.cursor = session.a.0 as usize;
+            self.state.cursor = self.state.visible_pos_of(session.a).unwrap_or(0);
         }
-        self.state.status = format!("{} photos", self.state.index.len()).into();
+        self.state.status = format!("{} photos", self.state.visible.len()).into();
         self.refresh_media(cx);
         cx.notify();
     }
 
     fn start_compare(&mut self, a: usize, b: usize, cx: &mut Context<Self>) {
-        let Some(meta_a) = self.state.index.get_index(a) else {
+        let Some(id_a) = self.state.visible_meta(a).map(|m| m.id) else {
             return;
         };
-        let Some(meta_b) = self.state.index.get_index(b) else {
+        let Some(id_b) = self.state.visible_meta(b).map(|m| m.id) else {
             return;
         };
-        let id_a = meta_a.id;
-        let id_b = meta_b.id;
         self.state.cursor = a;
         self.ensure_cursor_in_strip();
         self.state.compare = Some(CompareSession {
@@ -588,7 +899,10 @@ impl DeskRoot {
             return;
         }
         let folder_gen = self.state.folder_gen;
-        let Some(meta) = self.state.index.get_index_mut(self.state.cursor) else {
+        let Some(&raw_idx) = self.state.visible.get(self.state.cursor) else {
+            return;
+        };
+        let Some(meta) = self.state.index.get_index_mut(raw_idx) else {
             return;
         };
         let id = meta.id;
@@ -629,7 +943,7 @@ impl DeskRoot {
 
     fn request_rating(&mut self, cx: &mut Context<Self>) {
         let folder_gen = self.state.folder_gen;
-        let Some(meta) = self.state.index.get_index(self.state.cursor) else {
+        let Some(meta) = self.state.visible_meta(self.state.cursor) else {
             return;
         };
         if meta.rating_loaded {
@@ -661,7 +975,7 @@ impl DeskRoot {
 
     fn request_preview(&mut self, cx: &mut Context<Self>) {
         let (id, path) = {
-            let Some(meta) = self.state.index.get_index(self.state.cursor) else {
+            let Some(meta) = self.state.visible_meta(self.state.cursor) else {
                 self.state.preview = None;
                 return;
             };
@@ -705,10 +1019,10 @@ impl DeskRoot {
     }
 
     fn prefetch_neighbors(&mut self, cx: &mut Context<Self>) {
-        if self.state.index.is_empty() || self.state.preview_prefetching.len() >= 2 {
+        if self.state.visible.is_empty() || self.state.preview_prefetching.len() >= 2 {
             return;
         }
-        let len = self.state.index.len();
+        let len = self.state.visible.len();
         let cursor = self.state.cursor;
         let candidates = [cursor + 1, cursor.saturating_sub(1), cursor + 2];
         let folder_gen = self.state.folder_gen;
@@ -720,7 +1034,7 @@ impl DeskRoot {
             if idx >= len || idx == cursor {
                 continue;
             }
-            let Some(meta) = self.state.index.get_index(idx) else {
+            let Some(meta) = self.state.visible_meta(idx) else {
                 continue;
             };
             let id = meta.id;
@@ -753,7 +1067,7 @@ impl DeskRoot {
     }
 
     fn pump_thumbs(&mut self, cx: &mut Context<Self>) {
-        let len = self.state.index.len();
+        let len = self.state.visible.len();
         if len == 0 {
             return;
         }
@@ -783,7 +1097,7 @@ impl DeskRoot {
             if self.state.thumbs_in_flight.len() >= MAX_THUMBS_IN_FLIGHT {
                 break;
             }
-            let Some(meta) = self.state.index.get_index(idx) else {
+            let Some(meta) = self.state.visible_meta(idx) else {
                 continue;
             };
             let id = meta.id;
@@ -830,14 +1144,15 @@ impl DeskRoot {
             return;
         }
         self.state.thumb_order.push_back(id);
-        let len = self.state.index.len();
+        let len = self.state.visible.len();
         let strip_offset = self.state.strip_offset;
         let mut checked = 0;
         let total = self.state.thumb_order.len();
         while self.state.thumb_order.len() > THUMB_MEM_CAP && checked < total {
             checked += 1;
             if let Some(old) = self.state.thumb_order.pop_front() {
-                if !in_visible_window(old, self.state.cursor, strip_offset, len) {
+                let vis_pos = self.state.visible_pos_of(old);
+                if !vis_pos.is_some_and(|p| in_visible_window(p, self.state.cursor, strip_offset, len)) {
                     if let Some(old_img) = self.state.thumbs.remove(&old) {
                         self.state.pending_drops.push(old_img);
                     }
@@ -863,7 +1178,7 @@ impl Render for DeskRoot {
 
         let mode = self.state.mode;
         let status = self.state.status.clone();
-        let photo_count = self.state.index.len();
+        let photo_count = self.state.visible.len();
         let cursor = self.state.cursor;
         let preview = self.state.preview.clone();
         let folder_label = self.state.folder_label.clone();
@@ -883,33 +1198,43 @@ impl Render for DeskRoot {
             .compare
             .as_ref()
             .and_then(|s| s.preview_b.clone());
-        let current_thumb = self
-            .state
-            .index
-            .get_index(cursor)
-            .and_then(|m| self.state.thumbs.get(&m.id).cloned());
+        let current_meta = self.state.visible_meta(cursor);
+        let current_thumb = current_meta.and_then(|m| self.state.thumbs.get(&m.id).cloned());
+        let current_kept = current_meta.is_some_and(|m| m.cull == Some(CullMark::Kept));
+        let current_name = current_meta
+            .and_then(|m| m.path.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_default();
+        let rating = current_meta.and_then(|m| m.rating);
         let thumb_a = compare_a.and_then(|id| self.state.thumbs.get(&id).cloned());
         let thumb_b = compare_b.and_then(|id| self.state.thumbs.get(&id).cloned());
         let (start, end) = visible_range(self.state.strip_offset, photo_count);
         let thumbs: Vec<(usize, PhotoId, Option<Arc<RenderImage>>, Option<CullMark>)> =
             (start..end)
-                .filter_map(|idx| {
-                    let meta = self.state.index.get_index(idx)?;
+                .filter_map(|vis_idx| {
+                    let meta = self.state.visible_meta(vis_idx)?;
                     Some((
-                        idx,
+                        vis_idx,
                         meta.id,
                         self.state.thumbs.get(&meta.id).cloned(),
                         meta.cull,
                     ))
                 })
                 .collect();
-        let current_name = self
-            .state
-            .index
-            .get_index(cursor)
-            .and_then(|m| m.path.file_name().map(|n| n.to_string_lossy().into_owned()))
-            .unwrap_or_default();
-        let rating = self.state.index.get_index(cursor).and_then(|m| m.rating);
+        let kept_count = self.state.index.kept_count();
+        let cull_ui = self.state.cull.as_ref().map(|c| CullSidebarInfo {
+            pass: c.pass,
+            kept_count,
+            narrowed: c.pool.is_some(),
+            dest_label: c
+                .dest_dir
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| c.dest_dir.display().to_string()),
+            running: c
+                .running
+                .as_ref()
+                .map(|r| (r.is_move, r.done.load(Ordering::Relaxed), r.total)),
+        });
         let name_a = compare_a
             .and_then(|id| self.state.index.get(id))
             .and_then(|m| m.path.file_name().map(|n| n.to_string_lossy().into_owned()))
@@ -938,6 +1263,7 @@ impl Render for DeskRoot {
             .on_action(cx.listener(|this, _: &Rate3, _, cx| this.rate_current(3, cx)))
             .on_action(cx.listener(|this, _: &Rate4, _, cx| this.rate_current(4, cx)))
             .on_action(cx.listener(|this, _: &Rate5, _, cx| this.rate_current(5, cx)))
+            .on_action(cx.listener(|this, _: &ToggleKeep, _, cx| this.toggle_keep(cx)))
             .on_action(cx.listener(|this, _: &ToggleCompare, _, cx| this.toggle_compare(cx)))
             .on_action(cx.listener(|this, _: &ExitCompare, _, cx| this.exit_compare(cx)))
             .child(header(mode, photo_count, cursor, &current_name, status, cx))
@@ -947,7 +1273,7 @@ impl Render for DeskRoot {
                     .min_h_0()
                     .flex()
                     .flex_row()
-                    .child(sidebar(folder_label, comparing, cx))
+                    .child(sidebar(folder_label, mode, comparing, cull_ui, cx))
                     .child(if comparing {
                         compare_stage(
                             preview_a,
@@ -963,7 +1289,8 @@ impl Render for DeskRoot {
                         )
                         .into_any_element()
                     } else {
-                        stage(preview, current_thumb, current_name, rating).into_any_element()
+                        stage(preview, current_thumb, current_name, rating, current_kept)
+                            .into_any_element()
                     }),
             )
             .child(filmstrip(thumbs, cursor, compare_a, compare_b, cx))
@@ -1028,14 +1355,26 @@ fn header(
         )
 }
 
+struct CullSidebarInfo {
+    pass: u32,
+    kept_count: usize,
+    narrowed: bool,
+    dest_label: String,
+    running: Option<(bool, usize, usize)>,
+}
+
 fn sidebar(
     folder_label: SharedString,
+    mode: Mode,
     comparing: bool,
+    cull: Option<CullSidebarInfo>,
     cx: &mut Context<DeskRoot>,
 ) -> impl IntoElement {
     div()
         .w(px(220.))
         .h_full()
+        .flex()
+        .flex_col()
         .bg(rgb(0x252525))
         .border_r_1()
         .border_color(rgb(0x333333))
@@ -1059,15 +1398,143 @@ fn sidebar(
                 .child(folder_label)
                 .on_click(cx.listener(|this, _, _, cx| this.open_folder(cx))),
         )
+        .when(mode == Mode::Scrematura, |el| {
+            let Some(cull) = cull else {
+                return el;
+            };
+            let is_running = cull.running.is_some();
+            el.child(
+                div()
+                    .mt_5()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0x888888))
+                            .child(format!("PASS {} · {} KEPT", cull.pass, cull.kept_count)),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0x888888))
+                            .child("DESTINATION"),
+                    )
+                    .child(
+                        div()
+                            .id("cull-dest")
+                            .px_2()
+                            .py_2()
+                            .rounded_sm()
+                            .bg(rgb(0x2f2f2f))
+                            .border_1()
+                            .border_color(rgb(0x3a3a3a))
+                            .cursor_pointer()
+                            .hover(|el| el.bg(rgb(0x383838)))
+                            .text_xs()
+                            .child(format!("📁 {}", cull.dest_label))
+                            .on_click(cx.listener(|this, _, _, cx| this.change_cull_dest(cx))),
+                    )
+                    .child(
+                        div()
+                            .mt_2()
+                            .text_xs()
+                            .text_color(rgb(0x888888))
+                            .child("END CULLING"),
+                    )
+                    .child(
+                        div()
+                            .id("cull-refine")
+                            .px_2()
+                            .py_2()
+                            .rounded_sm()
+                            .bg(rgb(0x333333))
+                            .when(!is_running, |b| b.cursor_pointer().hover(|h| h.bg(rgb(0x3d3d3d))))
+                            .child("New pass")
+                            .on_click(cx.listener(|this, _, _, cx| this.refine_cull_pass(cx))),
+                    )
+                    .when(cull.narrowed, |p| {
+                        p.child(
+                            div()
+                                .id("cull-show-all")
+                                .px_2()
+                                .py_1()
+                                .rounded_sm()
+                                .bg(rgb(0x2c2c2c))
+                                .cursor_pointer()
+                                .hover(|h| h.bg(rgb(0x363636)))
+                                .text_xs()
+                                .text_color(rgb(0xaaaaaa))
+                                .child("Show all photos")
+                                .on_click(cx.listener(|this, _, _, cx| this.reset_cull_pool(cx))),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("cull-copy")
+                            .px_2()
+                            .py_2()
+                            .rounded_sm()
+                            .bg(rgb(0x2d4a3e))
+                            .when(!is_running, |b| b.cursor_pointer().hover(|h| h.bg(rgb(0x365b4c))))
+                            .child("Copy selected")
+                            .on_click(cx.listener(|this, _, _, cx| this.start_cull_transfer(false, cx))),
+                    )
+                    .child(
+                        div()
+                            .id("cull-move")
+                            .px_2()
+                            .py_2()
+                            .rounded_sm()
+                            .bg(rgb(0xe67e22))
+                            .text_color(rgb(0x111111))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .when(!is_running, |b| b.cursor_pointer().hover(|h| h.bg(rgb(0xf39c12))))
+                            .child("Move selected")
+                            .on_click(cx.listener(|this, _, _, cx| this.start_cull_transfer(true, cx))),
+                    )
+                    .when_some(cull.running, |el, (is_move, done, total)| {
+                        el.child(
+                            div()
+                                .mt_2()
+                                .p_2()
+                                .rounded_sm()
+                                .bg(rgb(0x1e1e1e))
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(div().text_xs().child(format!(
+                                    "{} {done}/{total}",
+                                    if is_move { "Moving" } else { "Copying" }
+                                )))
+                                .child(
+                                    div()
+                                        .id("cull-cancel")
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_sm()
+                                        .bg(rgb(0x5a2a2a))
+                                        .cursor_pointer()
+                                        .text_xs()
+                                        .child("Cancel")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cancel_cull_transfer(cx)
+                                        })),
+                                ),
+                        )
+                    }),
+            )
+        })
         .child(
             div()
-                .mt_3()
+                .mt_auto()
                 .text_xs()
                 .text_color(rgb(0x666666))
                 .child(if comparing {
                     "Click pane + thumb · 🔒 lock · ←/→ or Q/E · Esc"
                 } else {
-                    "Ctrl+O · ←/→ or Q/E · 1–5 · C compare"
+                    "Ctrl+O · ←/→ or Q/E · Space keep · 1–5 · C compare"
                 }),
         )
 }
@@ -1077,6 +1544,7 @@ fn stage(
     fallback_thumb: Option<Arc<RenderImage>>,
     current_name: String,
     rating: Option<u8>,
+    kept: bool,
 ) -> impl IntoElement {
     div()
         .flex_1()
@@ -1094,8 +1562,23 @@ fn stage(
         .child(
             div()
                 .flex_shrink_0()
-                .text_color(rgb(0xe67e22))
-                .child(stars_label(rating)),
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(div().text_color(rgb(0xe67e22)).child(stars_label(rating)))
+                .when(kept, |el| {
+                    el.child(
+                        div()
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .bg(rgb(0xe67e22))
+                            .text_color(rgb(0x111111))
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("✓ Kept"),
+                    )
+                }),
         )
 }
 
@@ -1364,16 +1847,16 @@ fn visible_range(strip_offset: usize, len: usize) -> (usize, usize) {
     (start, end)
 }
 
-fn in_visible_window(id: PhotoId, cursor: usize, strip_offset: usize, len: usize) -> bool {
+fn in_visible_window(vis_pos: usize, cursor: usize, strip_offset: usize, len: usize) -> bool {
     if len == 0 {
         return false;
     }
-    let idx = id.0 as usize;
     let cursor_start = cursor.saturating_sub(THUMB_PREFETCH_HALF);
     let cursor_end = (cursor + THUMB_PREFETCH_HALF + 1).min(len);
     let strip_start = strip_offset.min(len.saturating_sub(1));
     let strip_end = (strip_start + FILMSTRIP_VISIBLE).min(len);
-    (idx >= cursor_start && idx < cursor_end) || (idx >= strip_start && idx < strip_end)
+    (vis_pos >= cursor_start && vis_pos < cursor_end)
+        || (vis_pos >= strip_start && vis_pos < strip_end)
 }
 
 fn raster_to_render_image(raster: Raster) -> Arc<RenderImage> {
@@ -1401,6 +1884,7 @@ fn main() {
             KeyBinding::new("3", Rate3, Some("Desk")),
             KeyBinding::new("4", Rate4, Some("Desk")),
             KeyBinding::new("5", Rate5, Some("Desk")),
+            KeyBinding::new("space", ToggleKeep, Some("Desk")),
             KeyBinding::new("c", ToggleCompare, Some("Desk")),
             KeyBinding::new("c", ToggleCompare, Some("Compare")),
             KeyBinding::new("escape", ExitCompare, Some("Compare")),
