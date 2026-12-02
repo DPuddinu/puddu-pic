@@ -1,0 +1,74 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Category standard</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1440px; height: 900px; overflow: hidden;
+    font: 12px/1.35 system-ui, sans-serif;
+    background: #1e1e1e; color: #f0f0f0;
+    display: grid; grid-template-rows: 48px 1fr 110px;
+  }
+  header {
+    display: flex; align-items: center; gap: 8px;
+    padding: 0 12px; background: #2a2a2a; border-bottom: 1px solid #333;
+  }
+  .brand { font-weight: 600; }
+  .tab { padding: 8px 12px; color: #aaa; border-radius: 4px; }
+  .tab.on { background: #e67e22; color: #111; font-weight: 600; }
+  .meta { margin-left: auto; color: #888; }
+  main { display: grid; grid-template-columns: 220px 1fr; min-height: 0; }
+  nav { background: #252525; border-right: 1px solid #333; padding: 12px; }
+  nav h2 { font-size: 10px; color: #888; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 8px; }
+  nav li { list-style: none; padding: 8px; border-radius: 4px; color: #ccc; }
+  nav li.on { background: #333; color: #fff; }
+  .stage {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 16px; background: #181818;
+  }
+  .preview {
+    width: 860px; height: 560px; background: #2a2a2a;
+    display: flex; align-items: center; justify-content: center; color: #666;
+  }
+  .stars { color: #e67e22; font-size: 18px; letter-spacing: 4px; }
+  footer {
+    display: flex; gap: 4px; align-items: center;
+    padding: 8px; background: #2a2a2a; border-top: 1px solid #333;
+  }
+  .th { width: 96px; height: 72px; background: #333; flex: 0 0 auto; }
+  .th.on { outline: 2px solid #e67e22; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">PudduPic Desk</div>
+    <div class="tab on">Library</div>
+    <div class="tab">Cull</div>
+    <div class="tab">Export</div>
+    <div class="tab">Upload</div>
+    <div class="meta">2847 photos · Roma_2026-03</div>
+  </header>
+  <main>
+    <nav>
+      <h2>Folder</h2>
+      <ul>
+        <li class="on">Roma_2026-03</li>
+        <li>Selects</li>
+        <li>Compressed</li>
+      </ul>
+    </nav>
+    <section class="stage">
+      <div class="preview">Preview</div>
+      <div class="stars">★ ★ ★ ★ ☆</div>
+    </section>
+  </main>
+  <footer>
+    <div class="th"></div><div class="th on"></div><div class="th"></div>
+    <div class="th"></div><div class="th"></div><div class="th"></div>
+    <div class="th"></div><div class="th"></div>
+  </footer>
+</body>
+</html>
+

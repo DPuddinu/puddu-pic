@@ -1,0 +1,96 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Exhibition Print Viewing</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1440px; height: 900px; overflow: hidden;
+    font: 12px/1.35 system-ui, sans-serif;
+    background: #1a1a1a; color: #cfc8bb;
+    display: grid;
+    grid-template-rows: 40px 1fr 88px;
+  }
+  header {
+    display: flex; align-items: center; gap: 16px;
+    padding: 0 16px; border-bottom: 1px solid #2c2c2c;
+  }
+  .brand { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #e8e4dc; }
+  .modes { display: flex; gap: 4px; margin-left: 24px; }
+  .modes span {
+    padding: 6px 12px; border-radius: 4px; color: #7a756c;
+  }
+  .modes .on { background: #c43c2c; color: #fff; }
+  .meta { margin-left: auto; font-variant-numeric: tabular-nums; color: #8a847a; }
+  main {
+    display: grid; grid-template-columns: 1fr 160px;
+    min-height: 0; background: #141414;
+  }
+  .print {
+    display: flex; align-items: center; justify-content: center;
+    padding: 24px; min-width: 0;
+  }
+  .print .frame {
+    width: 920px; height: 620px; background: #2a2926;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 0 0 1px #333, 0 24px 80px rgba(0,0,0,.55);
+    color: #6a655c; font-size: 13px;
+  }
+  aside {
+    border-left: 1px solid #2c2c2c; padding: 20px 14px;
+    display: flex; flex-direction: column; gap: 18px;
+  }
+  aside h2 { font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: #8a847a; font-weight: 600; }
+  .label { font-size: 11px; color: #e8e4dc; }
+  .stars { display: flex; gap: 6px; font-size: 16px; color: #c43c2c; }
+  .keep {
+    margin-top: auto; padding: 10px; border: 1px solid #3d6b4f;
+    color: #3d6b4f; text-align: center; font-size: 11px; letter-spacing: 0.06em;
+  }
+  footer {
+    display: flex; align-items: center; gap: 6px;
+    padding: 10px 12px; border-top: 1px solid #2c2c2c; background: #161616;
+  }
+  .thumb {
+    width: 72px; height: 54px; background: #2a2926; flex: 0 0 auto;
+    opacity: .45; border: 1px solid transparent;
+  }
+  .thumb.on { opacity: 1; border-color: #c43c2c; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">PudduPic Desk</div>
+    <div class="modes">
+      <span class="on">Review</span>
+      <span>Scrematura</span>
+      <span>Compress</span>
+      <span>Upload</span>
+    </div>
+    <div class="meta">142 / 2847 · DSC_0142.JPG · Roma_2026-03</div>
+  </header>
+  <main>
+    <section class="print"><div class="frame">Active print · fullscreen review</div></section>
+    <aside>
+      <div>
+        <h2>Wall label</h2>
+        <p class="label">DSC_0142.JPG</p>
+        <p class="label" style="margin-top:6px;color:#8a847a">Keys 1–5 rate · same key clears</p>
+      </div>
+      <div>
+        <h2>Rating</h2>
+        <div class="stars">★ ★ ★ ★ ☆</div>
+      </div>
+      <div class="keep">KEEP · Space</div>
+    </aside>
+  </main>
+  <footer>
+    <div class="thumb"></div><div class="thumb"></div><div class="thumb on"></div>
+    <div class="thumb"></div><div class="thumb"></div><div class="thumb"></div>
+    <div class="thumb"></div><div class="thumb"></div><div class="thumb"></div>
+    <div class="thumb"></div><div class="thumb"></div><div class="thumb"></div>
+  </footer>
+</body>
+</html>
+

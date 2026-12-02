@@ -1,0 +1,147 @@
+{
+  "title": "Choose the visual world",
+  "question": "The roll assigned Exhibition Print Viewing. Keep it, take an alternate, or re-roll.",
+  "options": [
+    {
+      "id": "assigned",
+      "kind": "assigned",
+      "label": "Exhibition Print Viewing",
+      "kicker": "THE ROLL",
+      "lineage": "gallery print rail — one hung print under soft light",
+      "thesis": "Cull happens like viewing a hung print: the photo owns the room; marks live on the wall label.",
+      "palette": ["#1a1a1a", "#e8e4dc", "#cfc8bb", "#c43c2c", "#3d6b4f"],
+      "materials": ["matte gallery wall", "print light", "wall-label typography"],
+      "viewport": "Dark shell; mode strip; ~90% work area is one photo; thin filmstrip; rating/selection as wall labels.",
+      "risk": "Can feel sparse if chrome is under-labeled for first-run.",
+      "raised": [
+        { "from": "variable-font-specimen", "raise": "Hierarchy by scale alone: the print is monumental, UI labels stay tiny monospace/system." },
+        { "from": "digital-design-canon-monochrome-product-marketing", "raise": "Every chrome region proves the task with live shoot facts (index, filename, rating), never empty decoration." },
+        { "from": "wayfinding-cartography-signage-midnight-transit-diagram", "raise": "Active mode burns brightest; idle modes mute to wall grey." }
+      ],
+      "html": ".impeccable/mocks/decision/assigned.html",
+      "comp": ".impeccable/mocks/decision/assigned.webp"
+    },
+    {
+      "id": "model-pick",
+      "kind": "pick",
+      "label": "Contact Sheet",
+      "kicker": "IMPECCABLE’S PICK",
+      "lineage": "proof sheets with grease-pencil marks",
+      "thesis": "The desk is a proof sheet: dense frames, grease-pencil keep/kill, then pull the keepers.",
+      "palette": ["#f2ead8", "#1f1c18", "#a33327", "#5a564e"],
+      "materials": ["photographic paper", "grease pencil", "frame edges"],
+      "viewport": "Cream work surface; dense thumbnail grid leading; fullscreen as a drill-in; red circle / black X language.",
+      "risk": "Also the direction most cull-tool runs land on — familiar, less surprising.",
+      "html": ".impeccable/mocks/decision/model-pick.html",
+      "comp": ".impeccable/mocks/decision/model-pick.webp"
+    },
+    {
+      "id": "challenger-slide-rack",
+      "kind": "challenger",
+      "catalogId": "rw-timetable-slide-rack",
+      "label": "Light-Table Slide Rack",
+      "verdict": "wins",
+      "lineage": "pocket timetable as raked tinted slides on a lit goldenrod bed",
+      "thesis": "Review rides a lit bed: one frame opaque and reversed; selection is a filled cell mark; rank by weight not size.",
+      "palette": ["#d4a84b", "#2b3038", "#f5f0e6", "#c43c2c", "#3d6b4f"],
+      "materials": ["lit goldenrod bed", "tinted glass slides", "fixed mark cells"],
+      "viewport": "Warm lit work bed; active photo as opaque plate; filmstrip as slide rack; filled/hollow marks for keep.",
+      "case": "Beats the roll on photographer identification and on mark-in-cell clarity for 500–3000 frames.",
+      "risk": "Warm ground fights ‘darkroom’ expectation if over-saturated.",
+      "html": ".impeccable/mocks/decision/challenger-slide-rack.html",
+      "comp": ".impeccable/mocks/decision/challenger-slide-rack.webp",
+      "hero": "https://impeccable.style/worlds/cards/rw-timetable-slide-rack-hero.webp",
+      "board": "https://impeccable.style/worlds/cards/rw-timetable-slide-rack.webp"
+    },
+    {
+      "id": "challenger-ticket-wallet",
+      "kind": "challenger",
+      "catalogId": "vernacular-ephemera-jet-age-ticket-wallet",
+      "label": "Ticket Wallet States",
+      "verdict": "competitive",
+      "lineage": "jet-age airline ticket wallet with carbon and VOID stamps",
+      "thesis": "Ratings and culls stamp the frame: void clears a vote; used/kept stay visible as cancelled paper, never silent deletes.",
+      "palette": ["#0b1f3a", "#c8102e", "#f7f5f0", "#6b3fa0"],
+      "materials": ["coupon stock", "carbon numerals", "VOID stamp"],
+      "viewport": "Crisp navy/red shell; active photo; stamped rating field; VOID when same key clears the vote.",
+      "case": "Holds clarity on rating clear/re-press and move vs copy as distinct stamped actions.",
+      "risk": "Travel ephemera can read novelty if stamps decorate instead of state.",
+      "html": ".impeccable/mocks/decision/challenger-ticket-wallet.html",
+      "comp": ".impeccable/mocks/decision/challenger-ticket-wallet.webp",
+      "hero": "https://impeccable.style/worlds/cards/vernacular-ephemera-jet-age-ticket-wallet-hero.webp",
+      "board": "https://impeccable.style/worlds/cards/vernacular-ephemera-jet-age-ticket-wallet.webp"
+    },
+    {
+      "id": "challenger-crouwel",
+      "kind": "challenger",
+      "catalogId": "crouwel-grid-specimen",
+      "label": "Construction Grid",
+      "verdict": "competitive",
+      "lineage": "Wim Crouwel gridded type specimen",
+      "thesis": "3000 frames live on a visible construction grid; the filmstrip is cell math, not a casual strip.",
+      "palette": ["#ffffff", "#1a1a1a", "#2f6fed", "#d0d7e2"],
+      "materials": ["graph-paper hairlines", "cell assembly", "one accent plane"],
+      "viewport": "White/neutral shell; faint grid; photo snapped to cells; blue accent only on selection plane.",
+      "case": "Holds density discipline for max~3000; loses on photographer ritual identification.",
+      "risk": "Can feel too graphic-design, not shoot-desk.",
+      "html": ".impeccable/mocks/decision/challenger-crouwel.html",
+      "comp": ".impeccable/mocks/decision/challenger-crouwel.webp",
+      "hero": "https://impeccable.style/worlds/cards/crouwel-grid-specimen-hero.webp",
+      "board": "https://impeccable.style/worlds/cards/crouwel-grid-specimen.webp"
+    },
+    {
+      "id": "challenger-type-specimen",
+      "kind": "challenger",
+      "catalogId": "variable-font-specimen",
+      "label": "Type Specimen",
+      "verdict": "declined",
+      "lineage": "interactive variable-font specimen",
+      "palette": ["#f7f7f5", "#111111", "#e85d04"],
+      "materials": ["paper white", "ink black"],
+      "case": "Loses identification and clarity for a photo cull desk.",
+      "kept": "Monumental scale contrast; chrome stays whisper-small."
+    },
+    {
+      "id": "challenger-mono-marketing",
+      "kind": "challenger",
+      "catalogId": "digital-design-canon-monochrome-product-marketing",
+      "label": "Monochrome Product",
+      "verdict": "declined",
+      "lineage": "near-black on near-white product marketing",
+      "palette": ["#fafafa", "#111111", "#2563eb"],
+      "materials": ["neutral scale", "soft radial grounds"],
+      "case": "Clarity without photographer scene — reads generic SaaS.",
+      "kept": "Every region proves the task with real shoot facts."
+    },
+    {
+      "id": "challenger-transit",
+      "kind": "challenger",
+      "catalogId": "wayfinding-cartography-signage-midnight-transit-diagram",
+      "label": "Transit Diagram",
+      "verdict": "declined",
+      "lineage": "midnight enamel rail diagram",
+      "palette": ["#0a1628", "#e10600", "#f5f5f0"],
+      "materials": ["enamel", "line inks"],
+      "case": "Mode-as-colored-lines would costume navigation on an Operate screen.",
+      "kept": "Active destination burns brightest; idle mutes."
+    }
+  ],
+  "reroll": {
+    "registers": ["safer", "bolder"]
+  },
+  "buildPath": {
+    "value": "code",
+    "toggle": false
+  },
+  "canon": true,
+  "canonCard": {
+    "kind": "canon",
+    "label": "Category standard photo desk",
+    "thesis": "Dark cull tool executed cleanly: top toolbar, big preview, bottom filmstrip, orange accent — Photo Mechanic / Lightroom-library craft level.",
+    "palette": ["#1e1e1e", "#2a2a2a", "#f0f0f0", "#e67e22"],
+    "materials": ["dark UI chrome", "filmstrip", "system controls"],
+    "viewport": "Dark app; modes as tabs; large preview; filmstrip; star rating; orange primary.",
+    "html": ".impeccable/mocks/decision/canon.html",
+    "comp": ".impeccable/mocks/decision/canon.webp"
+  }
+}

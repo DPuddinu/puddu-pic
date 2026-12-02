@@ -1,0 +1,76 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Light-Table Slide Rack</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1440px; height: 900px; overflow: hidden;
+    font: 12px/1.3 "Segoe UI", system-ui, sans-serif;
+    background: #d4a84b; color: #2b3038;
+    display: grid; grid-template-rows: 40px 1fr 100px;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px;
+    padding: 0 14px; background: #c4983f; border-bottom: 1px solid #b58936;
+  }
+  .modes span { padding: 5px 10px; color: #5a4a28; }
+  .modes .on { background: #2b3038; color: #f5f0e6; }
+  .meta { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .bed {
+    margin: 16px; background: linear-gradient(180deg, #e0b85a, #c99840);
+    display: grid; grid-template-columns: 1fr 180px; gap: 12px; padding: 16px;
+    box-shadow: inset 0 0 40px rgba(0,0,0,.12);
+  }
+  .plate {
+    background: #f5f0e6; color: #2b3038;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; letter-spacing: 0.04em;
+  }
+  .marks { display: flex; flex-direction: column; gap: 10px; justify-content: center; }
+  .cell {
+    height: 36px; border: 2px solid #2b3038; background: transparent;
+    display: flex; align-items: center; padding: 0 10px; gap: 8px;
+  }
+  .cell.filled { background: #2b3038; color: #f5f0e6; }
+  .cell .dot { width: 10px; height: 10px; border: 2px solid currentColor; border-radius: 50%; }
+  .cell.filled .dot { background: #3d6b4f; border-color: #3d6b4f; }
+  .strike { color: #c43c2c; font-weight: 700; }
+  footer {
+    display: flex; gap: 6px; align-items: center; padding: 10px 14px;
+    background: #c4983f; border-top: 1px solid #b58936;
+    transform: skewX(-6deg); margin: 0 20px 12px; transform-origin: left;
+  }
+  .slide {
+    width: 86px; height: 64px; background: rgba(43,48,56,.35);
+    border: 1px solid #2b3038; flex: 0 0 auto;
+    transform: skewX(6deg);
+  }
+  .slide.on { background: #f5f0e6; }
+</style>
+</head>
+<body>
+  <header>
+    <strong>PudduPic Desk</strong>
+    <div class="modes">
+      <span class="on">Review</span><span>Scrematura</span><span>Compress</span><span>Upload</span>
+    </div>
+    <div class="meta">142 / 2847 · lit bed</div>
+  </header>
+  <section class="bed">
+    <div class="plate">DSC_0142 · OPAQUE PLATE</div>
+    <div class="marks">
+      <div class="cell filled"><span class="dot"></span> KEEP</div>
+      <div class="cell"><span class="dot"></span> RATING ★★★★☆</div>
+      <div class="cell"><span class="strike">✕</span> cleared vote</div>
+    </div>
+  </section>
+  <footer>
+    <div class="slide"></div><div class="slide on"></div><div class="slide"></div>
+    <div class="slide"></div><div class="slide"></div><div class="slide"></div>
+    <div class="slide"></div><div class="slide"></div><div class="slide"></div>
+  </footer>
+</body>
+</html>
+

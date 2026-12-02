@@ -1,0 +1,77 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Contact Sheet</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1440px; height: 900px; overflow: hidden;
+    font: 12px/1.3 system-ui, sans-serif;
+    background: #f2ead8; color: #1f1c18;
+    display: grid; grid-template-rows: 44px 1fr;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px;
+    padding: 0 16px; border-bottom: 1px solid #d9d0bc;
+    background: #efe6d2;
+  }
+  .brand { font-weight: 700; letter-spacing: 0.04em; }
+  .modes span { padding: 6px 10px; color: #5a564e; }
+  .modes .on { background: #a33327; color: #fff; }
+  .meta { margin-left: auto; color: #5a564e; font-variant-numeric: tabular-nums; }
+  main { display: grid; grid-template-columns: 1fr 320px; min-height: 0; }
+  .sheet {
+    padding: 16px; display: grid;
+    grid-template-columns: repeat(8, 1fr); gap: 8px; align-content: start;
+  }
+  .cell {
+    aspect-ratio: 3/2; background: #ddd4bf; border: 1px solid #cfc4aa;
+    position: relative;
+  }
+  .cell.keep::after {
+    content: "○"; position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 42px; color: #a33327; font-weight: 700;
+  }
+  .cell.kill::after {
+    content: "✕"; position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 36px; color: #1f1c18; opacity: .55;
+  }
+  .loupe {
+    border-left: 1px solid #d9d0bc; background: #1f1c18; color: #f2ead8;
+    display: flex; flex-direction: column;
+  }
+  .loupe .big {
+    flex: 1; margin: 16px; background: #2a2620;
+    display: flex; align-items: center; justify-content: center; color: #8a8070;
+  }
+  .loupe .bar { padding: 12px 16px; border-top: 1px solid #3a342c; font-size: 11px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">PudduPic Desk</div>
+    <div class="modes">
+      <span>Review</span><span class="on">Scrematura</span><span>Compress</span><span>Upload</span>
+    </div>
+    <div class="meta">Keepers 318 · Sheet Roma_2026-03 · 2847 frames</div>
+  </header>
+  <main>
+    <section class="sheet">
+      <div class="cell keep"></div><div class="cell"></div><div class="cell kill"></div><div class="cell"></div>
+      <div class="cell"></div><div class="cell keep"></div><div class="cell"></div><div class="cell"></div>
+      <div class="cell"></div><div class="cell"></div><div class="cell keep"></div><div class="cell kill"></div>
+      <div class="cell"></div><div class="cell"></div><div class="cell"></div><div class="cell keep"></div>
+      <div class="cell"></div><div class="cell"></div><div class="cell"></div><div class="cell"></div>
+      <div class="cell keep"></div><div class="cell"></div><div class="cell"></div><div class="cell kill"></div>
+    </section>
+    <aside class="loupe">
+      <div class="big">Loupe · DSC_0142</div>
+      <div class="bar">Grease pencil · Space toggles keep · 1–5 rate (re-press clears)</div>
+    </aside>
+  </main>
+</body>
+</html>
+

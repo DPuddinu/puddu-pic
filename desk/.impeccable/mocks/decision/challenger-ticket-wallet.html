@@ -1,0 +1,83 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Ticket Wallet States</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1440px; height: 900px; overflow: hidden;
+    font: 12px/1.3 system-ui, sans-serif;
+    background: #0b1f3a; color: #f7f5f0;
+    display: grid; grid-template-rows: 44px 1fr 80px;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px;
+    padding: 0 16px; border-bottom: 1px solid #16345a;
+  }
+  .brand { color: #c8102e; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
+  .modes span { padding: 6px 10px; color: #8aa0bd; }
+  .modes .on { background: #c8102e; color: #fff; }
+  .meta { margin-left: auto; font-variant-numeric: tabular-nums; color: #8aa0bd; }
+  main { display: grid; grid-template-columns: 1fr 280px; min-height: 0; }
+  .photo {
+    margin: 20px; background: #132a4a;
+    display: flex; align-items: center; justify-content: center; color: #6d86a8;
+  }
+  .coupon {
+    margin: 20px 20px 20px 0; background: #f7f5f0; color: #0b1f3a;
+    border: 1px solid #d9d4cb; padding: 16px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .coupon h2 { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: #c8102e; }
+  .field {
+    border: 1px solid #0b1f3a; padding: 8px; font-family: ui-monospace, monospace;
+    font-size: 13px;
+  }
+  .void {
+    align-self: flex-start; border: 3px solid #c8102e; color: #c8102e;
+    padding: 4px 10px; font-weight: 800; letter-spacing: 0.12em;
+    transform: rotate(-8deg); margin-top: 8px;
+  }
+  .actions { display: flex; gap: 8px; margin-top: auto; }
+  .actions button {
+    flex: 1; border: 1px solid #0b1f3a; background: #fff; padding: 10px;
+    font: inherit; font-weight: 700;
+  }
+  .actions .move { background: #0b1f3a; color: #fff; }
+  footer {
+    display: flex; gap: 6px; padding: 10px 16px; border-top: 1px solid #16345a;
+  }
+  .t { width: 70px; height: 52px; background: #132a4a; }
+  .t.on { outline: 2px solid #c8102e; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">PudduPic Desk</div>
+    <div class="modes">
+      <span>Review</span><span class="on">Scrematura</span><span>Compress</span><span>Upload</span>
+    </div>
+    <div class="meta">COUPON 142 / 2847</div>
+  </header>
+  <main>
+    <section class="photo">Frame · DSC_0142.JPG</section>
+    <aside class="coupon">
+      <h2>Rating stub</h2>
+      <div class="field">RATING …… 4</div>
+      <div class="field">KEEP …… YES</div>
+      <div class="void">VOID</div>
+      <p style="font-size:11px;color:#5a564e">Same key clears vote → VOID stamp</p>
+      <div class="actions">
+        <button type="button">COPY</button>
+        <button class="move" type="button">MOVE</button>
+      </div>
+    </aside>
+  </main>
+  <footer>
+    <div class="t"></div><div class="t on"></div><div class="t"></div>
+    <div class="t"></div><div class="t"></div><div class="t"></div>
+  </footer>
+</body>
+</html>
+
