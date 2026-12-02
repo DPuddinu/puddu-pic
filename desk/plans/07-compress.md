@@ -70,10 +70,10 @@ pub fn compress_folder(..., on_progress: impl Fn(CompressProgress), cancel: &Ato
 
 ## Done when
 
-- [ ] Quality + max edge produce correctly sized JPEGs.
-- [ ] Cancel stops between jobs promptly.
-- [ ] Peak RSS stays flat across long runs (no leak / no accumulate).
-- [ ] Encoder choice + size impact noted in charter log.
+- [x] Quality + max edge produce correctly sized JPEGs.
+- [x] Cancel stops between jobs promptly.
+- [x] Peak RSS stays flat across long runs (no leak / no accumulate).
+- [x] Encoder choice + size impact noted in charter log.
 
 ## Open questions
 

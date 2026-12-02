@@ -11,7 +11,8 @@ use gpui::{
 };
 use image::{Frame, RgbaImage};
 use puddupic_core::{
-    CullMark, PhotoId, PhotoIndex, PhotoKind, Raster, ViewFilter, copy_many, decode_fit,
+    CompressOptions, CompressProgress, CullMark, PhotoId, PhotoIndex, PhotoKind, Raster,
+    ViewFilter, compress_many, copy_many, decode_fit, default_compressed_dir,
     default_selects_dir, load_thumb, move_many, read_rating, scan_dir, write_rating,
 };
 use smallvec::smallvec;
@@ -105,6 +106,20 @@ struct CullSession {
     running: Option<CullRunState>,
 }
 
+struct CompressRunState {
+    done: Arc<AtomicUsize>,
+    total: usize,
+    cancel: Arc<AtomicBool>,
+}
+
+struct CompressSession {
+    quality: u8,
+    max_long_edge: u32,
+    kept_only: bool,
+    dest_dir: PathBuf,
+    running: Option<CompressRunState>,
+}
+
 struct AppState {
     mode: Mode,
     index: PhotoIndex,
@@ -127,6 +142,7 @@ struct AppState {
     rate_gen: HashMap<PhotoId, u64>,
     compare: Option<CompareSession>,
     cull: Option<CullSession>,
+    compress: Option<CompressSession>,
     view_filter: ViewFilter,
     pair_sync: bool,
 }
@@ -155,6 +171,7 @@ impl AppState {
             rate_gen: HashMap::new(),
             compare: None,
             cull: None,
+            compress: None,
             view_filter: ViewFilter::Both,
             pair_sync: true,
         }
@@ -251,8 +268,222 @@ impl DeskRoot {
         self.state.mode = mode;
         if mode == Mode::Scrematura {
             self.ensure_cull_session(cx);
+        } else if mode == Mode::Compress {
+            self.ensure_compress_session();
         }
         cx.notify();
+    }
+
+    fn ensure_compress_session(&mut self) {
+        if self.state.compress.is_some() {
+            return;
+        }
+        let Some(root) = self.state.index.root() else {
+            return;
+        };
+        let has_kept = self.state.index.kept_count() > 0;
+        self.state.compress = Some(CompressSession {
+            quality: 85,
+            max_long_edge: 2048,
+            kept_only: has_kept,
+            dest_dir: default_compressed_dir(root),
+            running: None,
+        });
+    }
+
+    fn set_compress_quality(&mut self, quality: u8, cx: &mut Context<Self>) {
+        if let Some(s) = self.state.compress.as_mut() {
+            if s.running.is_none() {
+                s.quality = quality;
+                cx.notify();
+            }
+        }
+    }
+
+    fn set_compress_edge(&mut self, max_long_edge: u32, cx: &mut Context<Self>) {
+        if let Some(s) = self.state.compress.as_mut() {
+            if s.running.is_none() {
+                s.max_long_edge = max_long_edge;
+                cx.notify();
+            }
+        }
+    }
+
+    fn toggle_compress_kept_only(&mut self, cx: &mut Context<Self>) {
+        if let Some(s) = self.state.compress.as_mut() {
+            if s.running.is_none() {
+                s.kept_only = !s.kept_only;
+                cx.notify();
+            }
+        }
+    }
+
+    fn change_compress_dest(&mut self, cx: &mut Context<Self>) {
+        if self
+            .state
+            .compress
+            .as_ref()
+            .is_some_and(|c| c.running.is_some())
+        {
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        if let Some(s) = self.state.compress.as_mut() {
+            s.dest_dir = path;
+        }
+        cx.notify();
+    }
+
+    fn start_compress(&mut self, cx: &mut Context<Self>) {
+        if self
+            .state
+            .compress
+            .as_ref()
+            .is_some_and(|c| c.running.is_some())
+        {
+            return;
+        }
+        let Some((quality, max_long_edge, kept_only, dest_dir)) = self
+            .state
+            .compress
+            .as_ref()
+            .map(|c| (c.quality, c.max_long_edge, c.kept_only, c.dest_dir.clone()))
+        else {
+            return;
+        };
+
+        let use_kept = kept_only && self.state.index.kept_count() > 0;
+        let jobs: Vec<PathBuf> = self
+            .state
+            .visible
+            .iter()
+            .filter_map(|&raw_idx| self.state.index.get_index(raw_idx))
+            .filter(|m| matches!(m.kind, PhotoKind::Jpeg | PhotoKind::Png))
+            .filter(|m| !use_kept || m.cull == Some(CullMark::Kept))
+            .map(|m| m.path.clone())
+            .collect();
+
+        if jobs.is_empty() {
+            self.state.status = "No JPEG/PNG files to compress".into();
+            cx.notify();
+            return;
+        }
+
+        let total = jobs.len();
+        let done = Arc::new(AtomicUsize::new(0));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let folder_gen = self.state.folder_gen;
+
+        if let Some(s) = self.state.compress.as_mut() {
+            s.running = Some(CompressRunState {
+                done: Arc::clone(&done),
+                total,
+                cancel: Arc::clone(&cancel),
+            });
+        }
+        self.state.status = format!("Compressing 0/{total}…").into();
+        cx.notify();
+
+        let done_poll = Arc::clone(&done);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(60))
+                    .await;
+                let cont = this
+                    .update(cx, |this, cx| {
+                        if this.state.folder_gen != folder_gen {
+                            return false;
+                        }
+                        let Some(run) = this
+                            .state
+                            .compress
+                            .as_ref()
+                            .and_then(|c| c.running.as_ref())
+                        else {
+                            return false;
+                        };
+                        let d = done_poll.load(Ordering::Relaxed);
+                        this.state.status = format!("Compressing {d}/{}…", run.total).into();
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !cont {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        cx.spawn(async move |this, cx| {
+            let opts = CompressOptions {
+                quality,
+                max_long_edge,
+                dest_dir,
+            };
+            let result = cx
+                .background_spawn(async move {
+                    compress_many(jobs, &opts, &cancel, |p: CompressProgress| {
+                        done.store(p.done, Ordering::Relaxed);
+                    })
+                })
+                .await;
+
+            this.update(cx, |this, cx| {
+                if this.state.folder_gen != folder_gen {
+                    return;
+                }
+                if let Some(s) = this.state.compress.as_mut() {
+                    s.running = None;
+                }
+                match result {
+                    Ok(out) => {
+                        let mb_in = out.bytes_in as f64 / (1024.0 * 1024.0);
+                        let mb_out = out.bytes_out as f64 / (1024.0 * 1024.0);
+                        this.state.status = if out.cancelled {
+                            format!("Compressed {} (cancelled)", out.succeeded).into()
+                        } else if !out.errors.is_empty() {
+                            format!(
+                                "Compressed {} ({} errors) · {:.1}→{:.1} MB",
+                                out.succeeded,
+                                out.errors.len(),
+                                mb_in,
+                                mb_out
+                            )
+                            .into()
+                        } else {
+                            format!(
+                                "Compressed {} · {:.1}→{:.1} MB",
+                                out.succeeded, mb_in, mb_out
+                            )
+                            .into()
+                        };
+                    }
+                    Err(err) => {
+                        this.state.status = format!("Compress failed: {err}").into();
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn cancel_compress(&mut self, cx: &mut Context<Self>) {
+        if let Some(run) = self
+            .state
+            .compress
+            .as_ref()
+            .and_then(|c| c.running.as_ref())
+        {
+            run.cancel.store(true, Ordering::Relaxed);
+            self.state.status = "Cancelling…".into();
+            cx.notify();
+        }
     }
 
     fn ensure_cull_session(&mut self, cx: &mut Context<Self>) {
@@ -558,6 +789,7 @@ impl DeskRoot {
         self.state.rate_gen.clear();
         self.state.compare = None;
         self.state.cull = None;
+        self.state.compress = None;
         self.state.visible.clear();
         cx.notify();
 
@@ -581,6 +813,8 @@ impl DeskRoot {
                         this.state.rebuild_visible();
                         if this.state.mode == Mode::Scrematura {
                             this.ensure_cull_session(cx);
+                        } else if this.state.mode == Mode::Compress {
+                            this.ensure_compress_session();
                         }
                         this.state.folder_label = name.into();
                         this.state.status = if count == 0 {
@@ -1299,6 +1533,21 @@ impl Render for DeskRoot {
                 .as_ref()
                 .map(|r| (r.is_move, r.done.load(Ordering::Relaxed), r.total)),
         });
+        let compress_ui = self.state.compress.as_ref().map(|c| CompressSidebarInfo {
+            quality: c.quality,
+            max_long_edge: c.max_long_edge,
+            kept_only: c.kept_only,
+            kept_count,
+            dest_label: c
+                .dest_dir
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| c.dest_dir.display().to_string()),
+            running: c
+                .running
+                .as_ref()
+                .map(|r| (r.done.load(Ordering::Relaxed), r.total)),
+        });
         let name_a = compare_a
             .and_then(|id| self.state.index.get(id))
             .and_then(|m| m.path.file_name().map(|n| n.to_string_lossy().into_owned()))
@@ -1345,6 +1594,7 @@ impl Render for DeskRoot {
                         pair_sync,
                         pair_count,
                         cull_ui,
+                        compress_ui,
                         cx,
                     ))
                     .child(if comparing {
@@ -1436,6 +1686,15 @@ struct CullSidebarInfo {
     running: Option<(bool, usize, usize)>,
 }
 
+struct CompressSidebarInfo {
+    quality: u8,
+    max_long_edge: u32,
+    kept_only: bool,
+    kept_count: usize,
+    dest_label: String,
+    running: Option<(usize, usize)>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn sidebar(
     folder_label: SharedString,
@@ -1445,6 +1704,7 @@ fn sidebar(
     pair_sync: bool,
     pair_count: usize,
     cull: Option<CullSidebarInfo>,
+    compress: Option<CompressSidebarInfo>,
     cx: &mut Context<DeskRoot>,
 ) -> impl IntoElement {
     let filter_buttons = [ViewFilter::Both, ViewFilter::JpegOnly, ViewFilter::RawOnly]
@@ -1668,6 +1928,175 @@ fn sidebar(
                                         .child("Cancel")
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.cancel_cull_transfer(cx)
+                                        })),
+                                ),
+                        )
+                    }),
+            )
+        })
+        .when(mode == Mode::Compress, |el| {
+            let Some(comp) = compress else {
+                return el;
+            };
+            let is_running = comp.running.is_some();
+            let q_buttons = [75u8, 85, 92].into_iter().map(|q| {
+                let on = comp.quality == q;
+                div()
+                    .id(SharedString::from(format!("q-{q}")))
+                    .flex_1()
+                    .py_1()
+                    .rounded_sm()
+                    .text_xs()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(!is_running, |b| b.cursor_pointer())
+                    .when(on, |b| {
+                        b.bg(rgb(0xe67e22))
+                            .text_color(rgb(0x111111))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                    })
+                    .when(!on, |b| {
+                        b.bg(rgb(0x2f2f2f))
+                            .text_color(rgb(0xaaaaaa))
+                            .hover(|h| h.bg(rgb(0x383838)))
+                    })
+                    .child(format!("Q{q}"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_compress_quality(q, cx)))
+            });
+            let edge_buttons = [(1600u32, "1600"), (2048, "2048"), (3000, "3000"), (0, "Orig")]
+                .into_iter()
+                .map(|(edge, label)| {
+                    let on = comp.max_long_edge == edge;
+                    div()
+                        .id(SharedString::from(format!("edge-{edge}")))
+                        .flex_1()
+                        .py_1()
+                        .rounded_sm()
+                        .text_xs()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(!is_running, |b| b.cursor_pointer())
+                        .when(on, |b| {
+                            b.bg(rgb(0xe67e22))
+                                .text_color(rgb(0x111111))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                        })
+                        .when(!on, |b| {
+                            b.bg(rgb(0x2f2f2f))
+                                .text_color(rgb(0xaaaaaa))
+                                .hover(|h| h.bg(rgb(0x383838)))
+                        })
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_compress_edge(edge, cx)))
+                });
+            el.child(
+                div()
+                    .mt_5()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0x888888))
+                            .child("JPEG QUALITY"),
+                    )
+                    .child(div().flex().gap_1().children(q_buttons))
+                    .child(
+                        div()
+                            .mt_1()
+                            .text_xs()
+                            .text_color(rgb(0x888888))
+                            .child("MAX LONG EDGE"),
+                    )
+                    .child(div().flex().gap_1().children(edge_buttons))
+                    .when(comp.kept_count > 0, |p| {
+                        p.child(
+                            div()
+                                .id("compress-scope")
+                                .mt_1()
+                                .px_2()
+                                .py_1()
+                                .rounded_sm()
+                                .bg(rgb(0x2f2f2f))
+                                .border_1()
+                                .border_color(if comp.kept_only {
+                                    rgb(0xe67e22)
+                                } else {
+                                    rgb(0x3a3a3a)
+                                })
+                                .when(!is_running, |b| b.cursor_pointer().hover(|h| h.bg(rgb(0x383838))))
+                                .text_xs()
+                                .child(if comp.kept_only {
+                                    format!("Scope: Selected ({})", comp.kept_count)
+                                } else {
+                                    "Scope: Visible strip".to_string()
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.toggle_compress_kept_only(cx)
+                                })),
+                        )
+                    })
+                    .child(
+                        div()
+                            .mt_1()
+                            .text_xs()
+                            .text_color(rgb(0x888888))
+                            .child("DESTINATION"),
+                    )
+                    .child(
+                        div()
+                            .id("compress-dest")
+                            .px_2()
+                            .py_2()
+                            .rounded_sm()
+                            .bg(rgb(0x2f2f2f))
+                            .border_1()
+                            .border_color(rgb(0x3a3a3a))
+                            .when(!is_running, |b| b.cursor_pointer().hover(|h| h.bg(rgb(0x383838))))
+                            .text_xs()
+                            .child(format!("📁 {}", comp.dest_label))
+                            .on_click(cx.listener(|this, _, _, cx| this.change_compress_dest(cx))),
+                    )
+                    .child(
+                        div()
+                            .id("compress-run")
+                            .mt_1()
+                            .px_2()
+                            .py_2()
+                            .rounded_sm()
+                            .bg(rgb(0xe67e22))
+                            .text_color(rgb(0x111111))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .when(!is_running, |b| b.cursor_pointer().hover(|h| h.bg(rgb(0xf39c12))))
+                            .child("Compress")
+                            .on_click(cx.listener(|this, _, _, cx| this.start_compress(cx))),
+                    )
+                    .when_some(comp.running, |p, (done, total)| {
+                        p.child(
+                            div()
+                                .mt_1()
+                                .p_2()
+                                .rounded_sm()
+                                .bg(rgb(0x1e1e1e))
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(div().text_xs().child(format!("Compressing {done}/{total}")))
+                                .child(
+                                    div()
+                                        .id("compress-cancel")
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_sm()
+                                        .bg(rgb(0x5a2a2a))
+                                        .cursor_pointer()
+                                        .text_xs()
+                                        .child("Cancel")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cancel_compress(cx)
                                         })),
                                 ),
                         )

@@ -28,6 +28,109 @@ impl Raster {
     }
 }
 
+pub(crate) fn decode_rgb_fit(path: &Path, max_edge: u32) -> io::Result<(u32, u32, Vec<u8>)> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "jpg" | "jpeg" => {
+            let data = fs::read(path)?;
+            let orientation = orientation_from_jpeg(&data);
+            let (w, h, rgb) = decode_jpeg_rgb_zune(&data)
+                .or_else(|_| decode_jpeg_rgb_fallback(&data, max_edge))?;
+            let (w, h, rgb) = if max_edge > 0 {
+                fit_rgb(w, h, rgb, max_edge)
+            } else {
+                (w, h, rgb)
+            };
+            Ok(apply_orientation_rgb(w, h, rgb, orientation))
+        }
+        "png" => {
+            let img =
+                image::open(path).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+            let fitted = if max_edge > 0 {
+                fit_dynamic(img, max_edge)
+            } else {
+                img
+            };
+            let rgb = fitted.to_rgb8();
+            Ok((rgb.width(), rgb.height(), rgb.into_raw()))
+        }
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "unsupported image type for compress",
+        )),
+    }
+}
+
+fn decode_jpeg_rgb_zune(data: &[u8]) -> io::Result<(u32, u32, Vec<u8>)> {
+    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
+    decoder
+        .decode_headers()
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?;
+    let (w, h) = decoder
+        .dimensions()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing jpeg dimensions"))?;
+    let mut rgb = decoder
+        .decode()
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?;
+    let width = u32::try_from(w)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "width overflow"))?;
+    let height = u32::try_from(h)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "height overflow"))?;
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|p| p.checked_mul(3))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "image too large"))?;
+    if rgb.len() < expected {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "short zune-jpeg rgb output",
+        ));
+    }
+    rgb.truncate(expected);
+    Ok((width, height, rgb))
+}
+
+fn decode_jpeg_rgb_fallback(data: &[u8], max_edge: u32) -> io::Result<(u32, u32, Vec<u8>)> {
+    let raster = decode_jpeg_scaled_fallback(data, if max_edge > 0 { max_edge } else { u32::MAX })?;
+    let mut rgb = Vec::with_capacity((raster.width as usize) * (raster.height as usize) * 3);
+    for px in raster.bgra.chunks_exact(4) {
+        rgb.extend_from_slice(&[px[2], px[1], px[0]]);
+    }
+    Ok((raster.width, raster.height, rgb))
+}
+
+fn fit_rgb(mut w: u32, mut h: u32, mut rgb: Vec<u8>, max_edge: u32) -> (u32, u32, Vec<u8>) {
+    let (target_w, target_h) = fit_dimensions(w, h, max_edge);
+    if target_w == w && target_h == h {
+        return (w, h, rgb);
+    }
+    while w >= target_w.saturating_mul(2)
+        && h >= target_h.saturating_mul(2)
+        && w > 2
+        && h > 2
+    {
+        let (nw, nh, nrgb) = halve_box_channels(w, h, &rgb, 3);
+        w = nw;
+        h = nh;
+        rgb = nrgb;
+    }
+    if w == target_w && h == target_h {
+        return (w, h, rgb);
+    }
+    let out = bilinear_downscale_channels(w, h, &rgb, target_w, target_h, 3);
+    (target_w, target_h, out)
+}
+
+fn apply_orientation_rgb(w: u32, h: u32, rgb: Vec<u8>, orientation: u16) -> (u32, u32, Vec<u8>) {
+    let (nw, nh, out) = apply_orientation_channels(w, h, rgb, orientation, 3);
+    (nw, nh, out)
+}
+
 pub fn decode_fit(path: &Path, max_edge: u32) -> io::Result<Raster> {
     let ext = path
         .extension()
@@ -332,28 +435,36 @@ fn fit_dimensions(w: u32, h: u32, max_edge: u32) -> (u32, u32) {
 }
 
 fn halve_box(raster: Raster) -> Raster {
-    let new_w = (raster.width / 2).max(1);
-    let new_h = (raster.height / 2).max(1);
-    let src_stride = (raster.width as usize) * 4;
-    let mut out = vec![0u8; (new_w as usize) * (new_h as usize) * 4];
-    let src = &raster.bgra;
+    let (new_w, new_h, bgra) = halve_box_channels(raster.width, raster.height, &raster.bgra, 4);
+    Raster {
+        width: new_w,
+        height: new_h,
+        bgra,
+    }
+}
+
+fn halve_box_channels(width: u32, height: u32, src: &[u8], ch: usize) -> (u32, u32, Vec<u8>) {
+    let new_w = (width / 2).max(1);
+    let new_h = (height / 2).max(1);
+    let src_stride = (width as usize) * ch;
+    let mut out = vec![0u8; (new_w as usize) * (new_h as usize) * ch];
     for y in 0..(new_h as usize) {
         let row0 = (y * 2) * src_stride;
-        let row1 = if y * 2 + 1 < raster.height as usize {
+        let row1 = if y * 2 + 1 < height as usize {
             (y * 2 + 1) * src_stride
         } else {
             row0
         };
-        let dst_row = y * (new_w as usize) * 4;
+        let dst_row = y * (new_w as usize) * ch;
         for x in 0..(new_w as usize) {
-            let x0 = x * 2 * 4;
-            let x1 = if x * 2 + 1 < raster.width as usize {
-                (x * 2 + 1) * 4
+            let x0 = x * 2 * ch;
+            let x1 = if x * 2 + 1 < width as usize {
+                (x * 2 + 1) * ch
             } else {
                 x0
             };
-            let dst = dst_row + x * 4;
-            for c in 0..4 {
+            let dst = dst_row + x * ch;
+            for c in 0..ch {
                 let sum = src[row0 + x0 + c] as u16
                     + src[row0 + x1 + c] as u16
                     + src[row1 + x0 + c] as u16
@@ -362,11 +473,7 @@ fn halve_box(raster: Raster) -> Raster {
             }
         }
     }
-    Raster {
-        width: new_w,
-        height: new_h,
-        bgra: out,
-    }
+    (new_w, new_h, out)
 }
 
 fn fit_bgra(mut raster: Raster, max_edge: u32) -> Raster {
@@ -389,23 +496,30 @@ fn fit_bgra(mut raster: Raster, max_edge: u32) -> Raster {
 }
 
 fn bilinear_downscale_bgra(raster: Raster, dst_w: u32, dst_h: u32) -> Raster {
-    let src_w = raster.width as usize;
-    let src_h = raster.height as usize;
+    let bgra = bilinear_downscale_channels(raster.width, raster.height, &raster.bgra, dst_w, dst_h, 4);
+    Raster {
+        width: dst_w,
+        height: dst_h,
+        bgra,
+    }
+}
+
+fn bilinear_downscale_channels(
+    w: u32,
+    h: u32,
+    src: &[u8],
+    dst_w: u32,
+    dst_h: u32,
+    ch: usize,
+) -> Vec<u8> {
+    let src_w = w as usize;
+    let src_h = h as usize;
     let dw = dst_w as usize;
     let dh = dst_h as usize;
-    if src_w == 0 || src_h == 0 || dw == 0 || dh == 0 {
-        return Raster {
-            width: 0,
-            height: 0,
-            bgra: Vec::new(),
-        };
-    }
-    let src = &raster.bgra;
-    if src.len() < src_w * src_h * 4 {
-        return raster;
+    if src_w == 0 || src_h == 0 || dw == 0 || dh == 0 || src.len() < src_w * src_h * ch {
+        return Vec::new();
     }
 
-    // Precompute X coordinates and 8-bit fractional weights.
     let mut x_map: Vec<(usize, usize, u32)> = Vec::with_capacity(dw);
     for x in 0..dw {
         let pos_fp = if dw > 1 && src_w > 1 {
@@ -416,11 +530,11 @@ fn bilinear_downscale_bgra(raster: Raster, dst_w: u32, dst_h: u32) -> Raster {
         let x0 = (pos_fp >> 8).min(src_w - 1);
         let x1 = (x0 + 1).min(src_w - 1);
         let fx = (pos_fp & 0xff) as u32;
-        x_map.push((x0 * 4, x1 * 4, fx));
+        x_map.push((x0 * ch, x1 * ch, fx));
     }
 
-    let src_stride = src_w * 4;
-    let mut out = vec![0u8; dw * dh * 4];
+    let src_stride = src_w * ch;
+    let mut out = vec![0u8; dw * dh * ch];
     for y in 0..dh {
         let pos_fp = if dh > 1 && src_h > 1 {
             (y * (src_h - 1) * 256) / (dh - 1)
@@ -434,7 +548,7 @@ fn bilinear_downscale_bgra(raster: Raster, dst_w: u32, dst_h: u32) -> Raster {
 
         let row0 = y0 * src_stride;
         let row1 = y1 * src_stride;
-        let dst_row = y * dw * 4;
+        let dst_row = y * dw * ch;
 
         for (x, &(x0_off, x1_off, fx)) in x_map.iter().enumerate() {
             let ix = 256 - fx;
@@ -447,9 +561,9 @@ fn bilinear_downscale_bgra(raster: Raster, dst_w: u32, dst_h: u32) -> Raster {
             let p10 = row0 + x1_off;
             let p01 = row1 + x0_off;
             let p11 = row1 + x1_off;
-            let dst = dst_row + x * 4;
+            let dst = dst_row + x * ch;
 
-            for c in 0..4 {
+            for c in 0..ch {
                 let sum = src[p00 + c] as u32 * w00
                     + src[p10 + c] as u32 * w10
                     + src[p01 + c] as u32 * w01
@@ -459,11 +573,7 @@ fn bilinear_downscale_bgra(raster: Raster, dst_w: u32, dst_h: u32) -> Raster {
         }
     }
 
-    Raster {
-        width: dst_w,
-        height: dst_h,
-        bgra: out,
-    }
+    out
 }
 
 fn fit_dynamic(img: DynamicImage, max_edge: u32) -> DynamicImage {
@@ -488,20 +598,32 @@ fn orientation_from_jpeg(data: &[u8]) -> u16 {
 }
 
 pub fn apply_orientation(raster: Raster, orientation: u16) -> Raster {
-    let w = raster.width as usize;
-    let h = raster.height as usize;
-    if w == 0 || h == 0 || orientation <= 1 || orientation > 8 {
-        return raster;
+    let (width, height, bgra) =
+        apply_orientation_channels(raster.width, raster.height, raster.bgra, orientation, 4);
+    Raster {
+        width,
+        height,
+        bgra,
     }
-    let src = &raster.bgra;
-    if src.len() < w * h * 4 {
-        return raster;
+}
+
+fn apply_orientation_channels(
+    width: u32,
+    height: u32,
+    src: Vec<u8>,
+    orientation: u16,
+    ch: usize,
+) -> (u32, u32, Vec<u8>) {
+    let w = width as usize;
+    let h = height as usize;
+    if w == 0 || h == 0 || orientation <= 1 || orientation > 8 || src.len() < w * h * ch {
+        return (width, height, src);
     }
     let (new_w, new_h) = match orientation {
         5..=8 => (h, w),
         _ => (w, h),
     };
-    let mut out = vec![0u8; new_w * new_h * 4];
+    let mut out = vec![0u8; new_w * new_h * ch];
     for y in 0..h {
         for x in 0..w {
             let (nx, ny) = match orientation {
@@ -514,16 +636,12 @@ pub fn apply_orientation(raster: Raster, orientation: u16) -> Raster {
                 8 => (y, w - 1 - x),
                 _ => (x, y),
             };
-            let s = (y * w + x) * 4;
-            let d = (ny * new_w + nx) * 4;
-            out[d..d + 4].copy_from_slice(&src[s..s + 4]);
+            let s = (y * w + x) * ch;
+            let d = (ny * new_w + nx) * ch;
+            out[d..d + ch].copy_from_slice(&src[s..s + ch]);
         }
     }
-    Raster {
-        width: new_w as u32,
-        height: new_h as u32,
-        bgra: out,
-    }
+    (new_w as u32, new_h as u32, out)
 }
 
 #[cfg(test)]
