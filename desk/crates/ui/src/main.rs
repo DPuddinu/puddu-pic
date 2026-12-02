@@ -11,8 +11,8 @@ use gpui::{
 };
 use image::{Frame, RgbaImage};
 use puddupic_core::{
-    CullMark, PhotoId, PhotoIndex, Raster, copy_many, decode_fit, default_selects_dir, load_thumb,
-    move_many, read_rating, scan_dir, write_rating,
+    CullMark, PhotoId, PhotoIndex, PhotoKind, Raster, ViewFilter, copy_many, decode_fit,
+    default_selects_dir, load_thumb, move_many, read_rating, scan_dir, write_rating,
 };
 use smallvec::smallvec;
 
@@ -127,6 +127,8 @@ struct AppState {
     rate_gen: HashMap<PhotoId, u64>,
     compare: Option<CompareSession>,
     cull: Option<CullSession>,
+    view_filter: ViewFilter,
+    pair_sync: bool,
 }
 
 impl AppState {
@@ -153,17 +155,18 @@ impl AppState {
             rate_gen: HashMap::new(),
             compare: None,
             cull: None,
+            view_filter: ViewFilter::Both,
+            pair_sync: true,
         }
     }
 
     fn rebuild_visible(&mut self) {
         let pool = self.cull.as_ref().and_then(|c| c.pool.as_ref());
+        let filter = self.view_filter;
         self.visible = (0..self.index.len())
             .filter(|&i| {
-                pool.is_none_or(|set| {
-                    self.index
-                        .get_index(i)
-                        .is_some_and(|m| set.contains(&m.id))
+                self.index.get_index(i).is_some_and(|m| {
+                    filter.matches(m.kind) && pool.is_none_or(|set| set.contains(&m.id))
                 })
             })
             .collect();
@@ -291,11 +294,49 @@ impl DeskRoot {
         cx.notify();
     }
 
+    fn set_view_filter(&mut self, filter: ViewFilter, cx: &mut Context<Self>) {
+        if self.state.view_filter == filter || self.state.compare.is_some() {
+            return;
+        }
+        let current_meta = self
+            .state
+            .visible_meta(self.state.cursor)
+            .map(|m| (m.id, m.pair));
+        self.state.view_filter = filter;
+        self.state.rebuild_visible();
+        if let Some((cur_id, pair_id)) = current_meta {
+            if let Some(pos) = self.state.visible_pos_of(cur_id) {
+                self.state.cursor = pos;
+            } else if let Some(sib_id) = pair_id {
+                if let Some(pos) = self.state.visible_pos_of(sib_id) {
+                    self.state.cursor = pos;
+                }
+            }
+        }
+        self.ensure_cursor_in_strip();
+        self.refresh_media(cx);
+        cx.notify();
+    }
+
+    fn toggle_pair_sync(&mut self, cx: &mut Context<Self>) {
+        self.state.pair_sync = !self.state.pair_sync;
+        cx.notify();
+    }
+
     fn toggle_keep(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.state.visible_meta(self.state.cursor).map(|m| m.id) else {
+        let Some((id, pair)) = self
+            .state
+            .visible_meta(self.state.cursor)
+            .map(|m| (m.id, m.pair))
+        else {
             return;
         };
-        self.state.index.toggle_keep(id);
+        let next = self.state.index.toggle_keep(id);
+        if self.state.pair_sync {
+            if let Some(sib_id) = pair {
+                self.state.index.set_cull(sib_id, next);
+            }
+        }
         cx.notify();
     }
 
@@ -366,7 +407,10 @@ impl DeskRoot {
         let Some(dest_dir) = self.state.cull.as_ref().map(|c| c.dest_dir.clone()) else {
             return;
         };
-        let jobs = self.state.index.kept_jobs();
+        let jobs = self
+            .state
+            .index
+            .kept_jobs_with_pairs(self.state.pair_sync);
         if jobs.is_empty() {
             self.state.status = "No kept photos (Space to mark)".into();
             cx.notify();
@@ -902,43 +946,59 @@ impl DeskRoot {
         let Some(&raw_idx) = self.state.visible.get(self.state.cursor) else {
             return;
         };
-        let Some(meta) = self.state.index.get_index_mut(raw_idx) else {
+        let Some((id, path, kind, pair, next)) = self.state.index.get_index_mut(raw_idx).map(|meta| {
+            let next = if meta.rating == Some(stars) {
+                None
+            } else {
+                Some(stars)
+            };
+            meta.rating = next;
+            meta.rating_loaded = true;
+            (meta.id, meta.path.clone(), meta.kind, meta.pair, next)
+        }) else {
             return;
         };
-        let id = meta.id;
-        let path = meta.path.clone();
-        let kind = meta.kind;
-        let next = if meta.rating == Some(stars) {
-            None
-        } else {
-            Some(stars)
-        };
-        meta.rating = next;
-        meta.rating_loaded = true;
-        let generation = self.state.rate_gen.entry(id).or_insert(0);
-        *generation += 1;
-        let generation = *generation;
+
+        let mut writes = vec![(id, path, kind)];
+        if self.state.pair_sync {
+            if let Some(sib_id) = pair {
+                if let Some(sib) = self.state.index.get_mut(sib_id) {
+                    sib.rating = next;
+                    sib.rating_loaded = true;
+                    writes.push((sib.id, sib.path.clone(), sib.kind));
+                }
+            }
+        }
+
+        let mut tokens = Vec::with_capacity(writes.len());
+        for (wid, wpath, wkind) in writes {
+            let gen_entry = self.state.rate_gen.entry(wid).or_insert(0);
+            *gen_entry += 1;
+            tokens.push((wid, wpath, wkind, *gen_entry));
+        }
         cx.notify();
 
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn(async move { write_rating(&path, kind, next) })
-                .await;
-            this.update(cx, |this, cx| {
-                if this.state.folder_gen != folder_gen {
-                    return;
-                }
-                if this.state.rate_gen.get(&id).copied() != Some(generation) {
-                    return;
-                }
-                if let Err(err) = result {
-                    this.state.status = format!("Rating save failed: {err}").into();
-                    cx.notify();
-                }
+        for (wid, wpath, wkind, generation) in tokens {
+            cx.spawn(async move |this, cx| {
+                let result = cx
+                    .background_spawn(async move { write_rating(&wpath, wkind, next) })
+                    .await;
+                this.update(cx, |this, cx| {
+                    if this.state.folder_gen != folder_gen {
+                        return;
+                    }
+                    if this.state.rate_gen.get(&wid).copied() != Some(generation) {
+                        return;
+                    }
+                    if let Err(err) = result {
+                        this.state.status = format!("Rating save failed: {err}").into();
+                        cx.notify();
+                    }
+                })
+                .ok();
             })
-            .ok();
-        })
-        .detach();
+            .detach();
+        }
     }
 
     fn request_rating(&mut self, cx: &mut Context<Self>) {
@@ -1208,7 +1268,7 @@ impl Render for DeskRoot {
         let thumb_a = compare_a.and_then(|id| self.state.thumbs.get(&id).cloned());
         let thumb_b = compare_b.and_then(|id| self.state.thumbs.get(&id).cloned());
         let (start, end) = visible_range(self.state.strip_offset, photo_count);
-        let thumbs: Vec<(usize, PhotoId, Option<Arc<RenderImage>>, Option<CullMark>)> =
+        let thumbs: Vec<(usize, PhotoId, Option<Arc<RenderImage>>, Option<CullMark>, bool)> =
             (start..end)
                 .filter_map(|vis_idx| {
                     let meta = self.state.visible_meta(vis_idx)?;
@@ -1217,9 +1277,13 @@ impl Render for DeskRoot {
                         meta.id,
                         self.state.thumbs.get(&meta.id).cloned(),
                         meta.cull,
+                        meta.kind == PhotoKind::Raw,
                     ))
                 })
                 .collect();
+        let pair_count = self.state.index.pair_count();
+        let view_filter = self.state.view_filter;
+        let pair_sync = self.state.pair_sync;
         let kept_count = self.state.index.kept_count();
         let cull_ui = self.state.cull.as_ref().map(|c| CullSidebarInfo {
             pass: c.pass,
@@ -1273,7 +1337,16 @@ impl Render for DeskRoot {
                     .min_h_0()
                     .flex()
                     .flex_row()
-                    .child(sidebar(folder_label, mode, comparing, cull_ui, cx))
+                    .child(sidebar(
+                        folder_label,
+                        mode,
+                        comparing,
+                        view_filter,
+                        pair_sync,
+                        pair_count,
+                        cull_ui,
+                        cx,
+                    ))
                     .child(if comparing {
                         compare_stage(
                             preview_a,
@@ -1363,13 +1436,47 @@ struct CullSidebarInfo {
     running: Option<(bool, usize, usize)>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sidebar(
     folder_label: SharedString,
     mode: Mode,
     comparing: bool,
+    view_filter: ViewFilter,
+    pair_sync: bool,
+    pair_count: usize,
     cull: Option<CullSidebarInfo>,
     cx: &mut Context<DeskRoot>,
 ) -> impl IntoElement {
+    let filter_buttons = [ViewFilter::Both, ViewFilter::JpegOnly, ViewFilter::RawOnly]
+        .into_iter()
+        .map(|f| {
+            let active = f == view_filter;
+            div()
+                .id(SharedString::from(format!("filter-{}", f.label())))
+                .flex_1()
+                .py_1()
+                .rounded_sm()
+                .text_xs()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(!comparing, |el| el.cursor_pointer())
+                .when(active, |el| {
+                    el.bg(rgb(0xe67e22))
+                        .text_color(rgb(0x111111))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                })
+                .when(!active, |el| {
+                    el.bg(rgb(0x2f2f2f))
+                        .text_color(rgb(0xaaaaaa))
+                        .hover(|h| h.bg(rgb(0x383838)))
+                })
+                .child(f.label())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_view_filter(f, cx);
+                }))
+        });
+
     div()
         .w(px(220.))
         .h_full()
@@ -1397,6 +1504,47 @@ fn sidebar(
                 .hover(|el| el.bg(rgb(0x3a3a3a)))
                 .child(folder_label)
                 .on_click(cx.listener(|this, _, _, cx| this.open_folder(cx))),
+        )
+        .child(
+            div()
+                .mt_4()
+                .mb_1()
+                .text_xs()
+                .text_color(rgb(0x888888))
+                .child("VIEW"),
+        )
+        .child(div().flex().gap_1().children(filter_buttons))
+        .child(
+            div()
+                .id("pair-sync-toggle")
+                .mt_2()
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .bg(rgb(0x2f2f2f))
+                .border_1()
+                .border_color(if pair_sync {
+                    rgb(0xe67e22)
+                } else {
+                    rgb(0x3a3a3a)
+                })
+                .cursor_pointer()
+                .hover(|el| el.bg(rgb(0x383838)))
+                .text_xs()
+                .text_color(if pair_sync {
+                    rgb(0xf0f0f0)
+                } else {
+                    rgb(0x888888)
+                })
+                .child(if pair_count > 0 {
+                    format!(
+                        "Pair sync: {} ({pair_count})",
+                        if pair_sync { "ON" } else { "OFF" }
+                    )
+                } else {
+                    format!("Pair sync: {}", if pair_sync { "ON" } else { "OFF" })
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_pair_sync(cx))),
         )
         .when(mode == Mode::Scrematura, |el| {
             let Some(cull) = cull else {
@@ -1770,7 +1918,7 @@ fn stars_label(rating: Option<u8>) -> String {
 }
 
 fn filmstrip(
-    thumbs: Vec<(usize, PhotoId, Option<Arc<RenderImage>>, Option<CullMark>)>,
+    thumbs: Vec<(usize, PhotoId, Option<Arc<RenderImage>>, Option<CullMark>, bool)>,
     cursor: usize,
     compare_a: Option<PhotoId>,
     compare_b: Option<PhotoId>,
@@ -1796,7 +1944,7 @@ fn filmstrip(
                 this.scroll_strip(-2, cx);
             }
         }))
-        .children(thumbs.into_iter().map(|(idx, id, image, cull)| {
+        .children(thumbs.into_iter().map(|(idx, id, image, cull, is_raw)| {
             let is_a = compare_a == Some(id);
             let is_b = compare_b == Some(id);
             let selected = compare_a.is_none() && idx == cursor;
@@ -1818,6 +1966,19 @@ fn filmstrip(
                         .size_full()
                         .into_any_element(),
                     None => div().size_full().bg(rgb(0x2f2f2f)).into_any_element(),
+                })
+                .when(is_raw, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .px_1()
+                            .bg(rgb(0x111111))
+                            .text_color(rgb(0xcccccc))
+                            .text_xs()
+                            .child("RAW"),
+                    )
                 })
                 .when(cull == Some(CullMark::Kept), |el| {
                     el.child(

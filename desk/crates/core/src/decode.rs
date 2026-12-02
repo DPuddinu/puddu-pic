@@ -1,5 +1,5 @@
-use std::fs;
-use std::io::{self, Cursor};
+use std::fs::{self, File};
+use std::io::{self, Cursor, Read};
 use std::path::Path;
 
 use exif::{In, Reader as ExifReader, Tag};
@@ -10,6 +10,10 @@ use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
+
+use crate::scan::RAW_EXTENSIONS;
+
+const MAX_RAW_SCAN_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct Raster {
@@ -33,6 +37,7 @@ pub fn decode_fit(path: &Path, max_edge: u32) -> io::Result<Raster> {
     match ext.as_str() {
         "jpg" | "jpeg" => decode_jpeg_path(path, max_edge),
         "png" => decode_png_path(path, max_edge),
+        other if RAW_EXTENSIONS.contains(&other) => decode_raw_embedded_path(path, max_edge),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "unsupported image type",
@@ -63,6 +68,124 @@ pub fn decode_jpeg_bytes_with_orientation(
 fn decode_jpeg_path(path: &Path, max_edge: u32) -> io::Result<Raster> {
     let data = fs::read(path)?;
     decode_jpeg_bytes(&data, max_edge)
+}
+
+fn decode_raw_embedded_path(path: &Path, max_edge: u32) -> io::Result<Raster> {
+    let file = File::open(path)?;
+    let mut buf = Vec::new();
+    file.take(MAX_RAW_SCAN_BYTES as u64).read_to_end(&mut buf)?;
+
+    let raw_orientation = orientation_from_jpeg(&buf);
+    let candidates = find_embedded_jpegs(&buf);
+    if candidates.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "no embedded jpeg preview in raw",
+        ));
+    }
+
+    // For previews pick largest embedded JPEG; for thumbs pick smallest >= 16 KB (or largest).
+    let mut ordered = candidates;
+    if max_edge <= 512 {
+        ordered.sort_by_key(|s| s.len());
+    } else {
+        ordered.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    }
+
+    for slice in ordered {
+        let orient = {
+            let o = orientation_from_jpeg(slice);
+            if o > 1 { o } else { raw_orientation }
+        };
+        if let Ok(raster) = decode_jpeg_bytes_with_orientation(slice, max_edge, orient) {
+            if max_edge > 512 || raster.width.max(raster.height) >= 96 {
+                return Ok(raster);
+            }
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "failed to decode embedded raw preview",
+    ))
+}
+
+fn find_embedded_jpegs(buf: &[u8]) -> Vec<&[u8]> {
+    let mut found = Vec::new();
+    let mut i = 0usize;
+    while i + 4 < buf.len() {
+        if buf[i] == 0xff
+            && buf[i + 1] == 0xd8
+            && buf[i + 2] == 0xff
+            && matches!(buf[i + 3], 0xe0..=0xef | 0xdb | 0xc0 | 0xc2 | 0xc4)
+        {
+            if let Some(end) = scan_jpeg_end(&buf[i..]) {
+                let slice = &buf[i..i + end];
+                if slice.len() >= 1024 {
+                    found.push(slice);
+                }
+                i += end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+fn scan_jpeg_end(data: &[u8]) -> Option<usize> {
+    if data.len() < 4 || data[0] != 0xff || data[1] != 0xd8 {
+        return None;
+    }
+    let mut pos = 2usize;
+    let mut in_scan = false;
+    while pos + 1 < data.len() {
+        if !in_scan {
+            if data[pos] != 0xff {
+                return None;
+            }
+            while pos < data.len() && data[pos] == 0xff {
+                pos += 1;
+            }
+            if pos >= data.len() {
+                return None;
+            }
+            let marker = data[pos];
+            pos += 1;
+            if marker == 0xd9 {
+                return Some(pos);
+            }
+            if marker == 0x00 || marker == 0x01 || (0xd0..=0xd8).contains(&marker) {
+                continue;
+            }
+            if pos + 2 > data.len() {
+                return None;
+            }
+            let seg_len = u16::from_be_bytes([data[pos], data[pos + 1]]) as usize;
+            if seg_len < 2 || pos + seg_len > data.len() {
+                return None;
+            }
+            pos += seg_len;
+            if marker == 0xda {
+                in_scan = true;
+            }
+        } else {
+            if data[pos] == 0xff {
+                let next = data[pos + 1];
+                if next == 0xd9 {
+                    return Some(pos + 2);
+                }
+                if next == 0x00 || (0xd0..=0xd7).contains(&next) || next == 0xff {
+                    pos += if next == 0xff { 1 } else { 2 };
+                    continue;
+                }
+                // Another marker (e.g. progressive SOS or DNL)
+                in_scan = false;
+                continue;
+            }
+            pos += 1;
+        }
+    }
+    None
 }
 
 fn decode_jpeg_zune_bgra(data: &[u8]) -> io::Result<Raster> {
@@ -449,6 +572,30 @@ mod tests {
         assert_eq!(rotated.bgra[4], 1);
         assert_eq!(rotated.bgra[8], 5);
         assert_eq!(rotated.bgra[12], 2);
+    }
+
+    #[test]
+    fn decodes_embedded_jpeg_from_raw_container() {
+        let dir = std::env::temp_dir().join("puddupic-raw-preview-test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let raw_path = dir.join("DSC0001.ARW");
+
+        let mut jpeg = Vec::new();
+        let pixels = vec![90u8; 400 * 300 * 3];
+        JpegEncoder::new_with_quality(&mut jpeg, 85)
+            .write_image(&pixels, 400, 300, ColorType::Rgb8.into())
+            .unwrap();
+
+        let mut raw_bytes = vec![0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00];
+        raw_bytes.extend_from_slice(&[0u8; 64]);
+        raw_bytes.extend_from_slice(&jpeg);
+        raw_bytes.extend_from_slice(&[0u8; 32]);
+        fs::write(&raw_path, &raw_bytes).unwrap();
+
+        let raster = decode_fit(&raw_path, 200).unwrap();
+        assert_eq!((raster.width, raster.height), (200, 150));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

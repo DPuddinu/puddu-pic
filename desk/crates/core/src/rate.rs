@@ -8,11 +8,15 @@ use little_exif::ifd::ExifTagGroup;
 use little_exif::metadata::Metadata;
 
 use crate::index::PhotoKind;
+use crate::scan::RAW_EXTENSIONS;
 
 const RATING_TAG: u16 = 0x4746;
 const MAX_HEADER_APP1_BYTES: usize = 2 * 1024 * 1024;
 
 pub fn read_rating(path: &Path) -> io::Result<Option<u8>> {
+    if is_raw_path(path) {
+        return read_sidecar_xmp_rating(path);
+    }
     match extension_for_path(path)? {
         FileExtension::JPEG => read_jpeg_header_rating(path),
         file_type @ FileExtension::PNG { .. } => {
@@ -36,6 +40,46 @@ pub fn write_rating(path: &Path, kind: PhotoKind, rating: Option<u8>) -> io::Res
             },
             rating,
         ),
+        PhotoKind::Raw => write_sidecar_xmp_rating(path, rating),
+    }
+}
+
+fn is_raw_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .is_some_and(|e| RAW_EXTENSIONS.contains(&e.as_str()))
+}
+
+fn sidecar_xmp_path(path: &Path) -> PathBuf {
+    path.with_extension("xmp")
+}
+
+fn read_sidecar_xmp_rating(path: &Path) -> io::Result<Option<u8>> {
+    let xmp_path = sidecar_xmp_path(path);
+    if !xmp_path.exists() {
+        return Ok(None);
+    }
+    let data = fs::read(xmp_path)?;
+    Ok(read_xmp_rating_from_bytes(&data))
+}
+
+fn write_sidecar_xmp_rating(path: &Path, rating: Option<u8>) -> io::Result<()> {
+    let xmp_path = sidecar_xmp_path(path);
+    match rating {
+        Some(stars) => {
+            let stars = stars.clamp(1, 5);
+            let xml = format!(
+                "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n  <rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:Rating=\"{stars}\"/>\n </rdf:RDF>\n</x:xmpmeta>\n"
+            );
+            atomic_replace(&xmp_path, xml.as_bytes())
+        }
+        None => {
+            if xmp_path.exists() {
+                fs::remove_file(xmp_path)?;
+            }
+            Ok(())
+        }
     }
 }
 
@@ -312,5 +356,22 @@ mod tests {
         fs::write(&path, &bytes).unwrap();
 
         assert_eq!(read_rating(&path).unwrap(), Some(5));
+    }
+
+    #[test]
+    fn raw_xmp_sidecar_rating_round_trip() {
+        let dir = std::env::temp_dir().join("puddupic-rate-raw-test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let raw_path = dir.join("DSC0001.CR3");
+        fs::write(&raw_path, b"raw").unwrap();
+
+        write_rating(&raw_path, PhotoKind::Raw, Some(3)).unwrap();
+        assert_eq!(read_rating(&raw_path).unwrap(), Some(3));
+        assert!(dir.join("DSC0001.xmp").exists());
+
+        write_rating(&raw_path, PhotoKind::Raw, None).unwrap();
+        assert_eq!(read_rating(&raw_path).unwrap(), None);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

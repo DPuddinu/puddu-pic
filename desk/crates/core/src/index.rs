@@ -9,6 +9,33 @@ pub struct PhotoId(pub u32);
 pub enum PhotoKind {
     Jpeg,
     Png,
+    Raw,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ViewFilter {
+    #[default]
+    Both,
+    JpegOnly,
+    RawOnly,
+}
+
+impl ViewFilter {
+    pub fn matches(self, kind: PhotoKind) -> bool {
+        match self {
+            Self::Both => true,
+            Self::JpegOnly => matches!(kind, PhotoKind::Jpeg | PhotoKind::Png),
+            Self::RawOnly => kind == PhotoKind::Raw,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Both => "All",
+            Self::JpegOnly => "JPG",
+            Self::RawOnly => "RAW",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,11 +141,45 @@ impl PhotoIndex {
     }
 
     pub fn kept_jobs(&self) -> Vec<(PhotoId, PathBuf)> {
-        self.photos
-            .iter()
-            .filter(|m| m.cull == Some(CullMark::Kept))
-            .map(|m| (m.id, m.path.clone()))
-            .collect()
+        self.kept_jobs_with_pairs(false)
+    }
+
+    pub fn kept_jobs_with_pairs(&self, include_pairs: bool) -> Vec<(PhotoId, PathBuf)> {
+        let mut seen = HashSet::new();
+        let mut jobs = Vec::new();
+        for meta in &self.photos {
+            if meta.cull == Some(CullMark::Kept) {
+                if seen.insert(meta.id) {
+                    jobs.push((meta.id, meta.path.clone()));
+                }
+                if include_pairs {
+                    if let Some(sib_id) = meta.pair {
+                        if seen.insert(sib_id) {
+                            if let Some(sib) = self.get(sib_id) {
+                                jobs.push((sib.id, sib.path.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        jobs
+    }
+
+    pub fn counts_by_kind(&self) -> (usize, usize, usize) {
+        let mut raster = 0usize;
+        let mut raw = 0usize;
+        for m in &self.photos {
+            match m.kind {
+                PhotoKind::Jpeg | PhotoKind::Png => raster += 1,
+                PhotoKind::Raw => raw += 1,
+            }
+        }
+        (self.photos.len(), raster, raw)
+    }
+
+    pub fn pair_count(&self) -> usize {
+        self.photos.iter().filter(|m| m.pair.is_some()).count() / 2
     }
 
     pub fn clear_cull_marks(&mut self) {
@@ -133,6 +194,13 @@ impl PhotoIndex {
         }
         let drop_set: HashSet<PhotoId> = ids.iter().copied().collect();
         self.photos.retain(|m| !drop_set.contains(&m.id));
+        for meta in &mut self.photos {
+            if let Some(pair_id) = meta.pair {
+                if drop_set.contains(&pair_id) {
+                    meta.pair = None;
+                }
+            }
+        }
     }
 
     pub fn next_unmarked_pair(&self, from: usize) -> Option<(usize, usize)> {

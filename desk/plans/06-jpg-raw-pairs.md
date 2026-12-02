@@ -76,10 +76,10 @@ Never demosaic all RAW at folder open.
 
 ## Done when
 
-- [ ] Three filters work; counts match.
-- [ ] Sync rates/keeps sibling.
-- [ ] RAW opens via embedded preview in typical samples without demosaic.
-- [ ] Pairing rule written down.
+- [x] Three filters work; counts match.
+- [x] Sync rates/keeps sibling.
+- [x] RAW opens via embedded preview in typical samples without demosaic.
+- [x] Pairing rule written down (Proposal A: same lowercase basename, same directory; RAW extensions: `cr2, cr3, nef, nrw, arw, srf, sr2, dng, raf, orf, rw2, pef, srw, 3fr, fff, iiq, rwl, x3f`; RAW ratings stored in `.xmp` sidecar).
 
 ## Open questions
 
