@@ -3452,6 +3452,8 @@ dependencies = [
  "kamadak-exif",
  "little_exif",
  "rayon",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

@@ -1,42 +1,52 @@
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::index::{PhotoId, PhotoIndex, PhotoKind, PhotoMeta};
 
 pub fn scan_dir(root: &Path) -> io::Result<PhotoIndex> {
-    let mut photos = Vec::new();
-    let mut entries: Vec<PathBuf> = fs::read_dir(root)?
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|path| path.is_file())
-        .filter(|path| classify(path).is_some())
-        .collect();
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(root)? {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let path = entry.path();
+        let Some(kind) = classify(&path) else {
+            continue;
+        };
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if !ft.is_file() {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        entries.push((path, kind, meta.modified().ok(), meta.len()));
+    }
 
     entries.sort_by(|a, b| {
-        a.file_name()
+        a.0.file_name()
             .unwrap_or_default()
-            .cmp(b.file_name().unwrap_or_default())
+            .cmp(b.0.file_name().unwrap_or_default())
     });
 
-    for path in entries {
-        let kind = match classify(&path) {
-            Some(kind) => kind,
-            None => continue,
-        };
-        let meta = fs::metadata(&path)?;
-        let id = PhotoId(photos.len() as u32);
-        photos.push(PhotoMeta {
-            id,
+    let photos = entries
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (path, kind, mtime, size))| PhotoMeta {
+            id: PhotoId(idx as u32),
             path,
             kind,
-            mtime: meta.modified().ok(),
-            size: meta.len(),
+            mtime,
+            size,
             rating: None,
             rating_loaded: false,
             cull: None,
             pair: None,
-        });
-    }
+        })
+        .collect();
 
     Ok(PhotoIndex::from_photos(root.to_path_buf(), photos))
 }

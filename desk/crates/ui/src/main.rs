@@ -1,14 +1,14 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use gpui::{
     App, Application, Bounds, Context, FocusHandle, Focusable, KeyBinding, ObjectFit, RenderImage,
-    SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div, img,
-    prelude::*, px, rgb, size,
+    ScrollWheelEvent, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, actions,
+    div, img, prelude::*, px, rgb, size,
 };
 use image::{Frame, RgbaImage};
 use puddupic_core::{
-    CullMark, PhotoId, PhotoIndex, Raster, decode_fit, load_thumbs_parallel, read_rating, scan_dir,
+    CullMark, PhotoId, PhotoIndex, Raster, decode_fit, load_thumb, read_rating, scan_dir,
     write_rating,
 };
 use smallvec::smallvec;
@@ -35,10 +35,12 @@ actions!(
 );
 
 const PREVIEW_MAX_EDGE: u32 = 1600;
-const THUMB_MAX_EDGE: u32 = 128;
+const PREVIEW_CACHE_CAP: usize = 7;
+const THUMB_MAX_EDGE: u32 = 160;
 const FILMSTRIP_HALF: usize = 12;
-const THUMB_BATCH: usize = 8;
-const THUMB_MEM_CAP: usize = 64;
+const THUMB_PREFETCH_HALF: usize = 16;
+const MAX_THUMBS_IN_FLIGHT: usize = 4;
+const THUMB_MEM_CAP: usize = 96;
 const THUMB_W: f32 = 96.0;
 const THUMB_H: f32 = 72.0;
 
@@ -83,11 +85,17 @@ struct AppState {
     index: PhotoIndex,
     cursor: usize,
     status: SharedString,
+    folder_gen: u64,
     preview: Option<Arc<RenderImage>>,
     preview_gen: u64,
+    previews: HashMap<PhotoId, Arc<RenderImage>>,
+    preview_order: VecDeque<PhotoId>,
+    preview_prefetching: HashSet<PhotoId>,
     thumbs: HashMap<PhotoId, Arc<RenderImage>>,
     thumb_order: VecDeque<PhotoId>,
-    thumb_gen: u64,
+    thumbs_in_flight: HashSet<PhotoId>,
+    thumb_failed: HashSet<PhotoId>,
+    pending_drops: Vec<Arc<RenderImage>>,
     folder_label: SharedString,
     rate_gen: HashMap<PhotoId, u64>,
     compare: Option<CompareSession>,
@@ -100,14 +108,63 @@ impl AppState {
             index: PhotoIndex::new(),
             cursor: 0,
             status: "No folder open".into(),
+            folder_gen: 0,
             preview: None,
             preview_gen: 0,
+            previews: HashMap::new(),
+            preview_order: VecDeque::new(),
+            preview_prefetching: HashSet::new(),
             thumbs: HashMap::new(),
             thumb_order: VecDeque::new(),
-            thumb_gen: 0,
+            thumbs_in_flight: HashSet::new(),
+            thumb_failed: HashSet::new(),
+            pending_drops: Vec::new(),
             folder_label: "Open a folder…".into(),
             rate_gen: HashMap::new(),
             compare: None,
+        }
+    }
+
+    fn queue_all_drops(&mut self) {
+        if let Some(img) = self.preview.take() {
+            self.pending_drops.push(img);
+        }
+        for (_, img) in self.previews.drain() {
+            self.pending_drops.push(img);
+        }
+        self.preview_order.clear();
+        self.preview_prefetching.clear();
+        for (_, img) in self.thumbs.drain() {
+            self.pending_drops.push(img);
+        }
+        self.thumb_order.clear();
+        self.thumbs_in_flight.clear();
+        self.thumb_failed.clear();
+    }
+
+    fn touch_preview(&mut self, id: PhotoId) -> Option<Arc<RenderImage>> {
+        let img = self.previews.get(&id).cloned()?;
+        if let Some(pos) = self.preview_order.iter().position(|&x| x == id) {
+            self.preview_order.remove(pos);
+        }
+        self.preview_order.push_back(id);
+        Some(img)
+    }
+
+    fn insert_preview(&mut self, id: PhotoId, image: Arc<RenderImage>) {
+        if let Some(old) = self.previews.insert(id, image) {
+            self.pending_drops.push(old);
+        }
+        if let Some(pos) = self.preview_order.iter().position(|&x| x == id) {
+            self.preview_order.remove(pos);
+        }
+        self.preview_order.push_back(id);
+        while self.preview_order.len() > PREVIEW_CACHE_CAP {
+            if let Some(old_id) = self.preview_order.pop_front() {
+                if let Some(old_img) = self.previews.remove(&old_id) {
+                    self.pending_drops.push(old_img);
+                }
+            }
         }
     }
 }
@@ -134,15 +191,15 @@ impl DeskRoot {
         let Some(path) = rfd::FileDialog::new().pick_folder() else {
             return;
         };
+        self.state.folder_gen += 1;
+        let folder_gen = self.state.folder_gen;
         self.state.status = "Scanning…".into();
         self.state.folder_label = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string())
             .into();
-        self.state.preview = None;
-        self.state.thumbs.clear();
-        self.state.thumb_order.clear();
+        self.state.queue_all_drops();
         self.state.rate_gen.clear();
         self.state.compare = None;
         cx.notify();
@@ -152,6 +209,9 @@ impl DeskRoot {
                 .background_spawn(async move { scan_dir(&path) })
                 .await;
             this.update(cx, |this, cx| {
+                if this.state.folder_gen != folder_gen {
+                    return;
+                }
                 match scanned {
                     Ok(index) => {
                         let count = index.len();
@@ -237,7 +297,7 @@ impl DeskRoot {
             self.request_preview(cx);
             self.request_rating(cx);
         }
-        self.request_thumbs(cx);
+        self.pump_thumbs(cx);
     }
 
     fn toggle_compare(&mut self, cx: &mut Context<Self>) {
@@ -271,17 +331,19 @@ impl DeskRoot {
         let Some(meta_b) = self.state.index.get_index(b) else {
             return;
         };
+        let id_a = meta_a.id;
+        let id_b = meta_b.id;
         self.state.cursor = a;
         self.state.compare = Some(CompareSession {
-            a: meta_a.id,
-            b: meta_b.id,
-            preview_a: None,
-            preview_b: None,
+            a: id_a,
+            b: id_b,
+            preview_a: self.state.touch_preview(id_a),
+            preview_b: self.state.touch_preview(id_b),
             preview_gen: 0,
         });
         self.state.status = "Compare · A/← or B/→ pick · Esc exit".into();
         self.request_compare_previews(cx);
-        self.request_thumbs(cx);
+        self.pump_thumbs(cx);
         cx.notify();
     }
 
@@ -311,38 +373,61 @@ impl DeskRoot {
     }
 
     fn request_compare_previews(&mut self, cx: &mut Context<Self>) {
+        let folder_gen = self.state.folder_gen;
         let Some(session) = self.state.compare.as_mut() else {
             return;
         };
         session.preview_gen += 1;
         let generation = session.preview_gen;
-        let Some(meta_a) = self.state.index.get(session.a) else {
+        let id_a = session.a;
+        let id_b = session.b;
+        let need_a = session.preview_a.is_none();
+        let need_b = session.preview_b.is_none();
+        if !need_a && !need_b {
+            return;
+        }
+        let Some(meta_a) = self.state.index.get(id_a) else {
             return;
         };
-        let Some(meta_b) = self.state.index.get(session.b) else {
+        let Some(meta_b) = self.state.index.get(id_b) else {
             return;
         };
-        let path_a = meta_a.path.clone();
-        let path_b = meta_b.path.clone();
+        let path_a = need_a.then(|| meta_a.path.clone());
+        let path_b = need_b.then(|| meta_b.path.clone());
 
         cx.spawn(async move |this, cx| {
             let (decoded_a, decoded_b) = cx
                 .background_spawn(async move {
                     rayon::join(
-                        || decode_fit(&path_a, PREVIEW_MAX_EDGE),
-                        || decode_fit(&path_b, PREVIEW_MAX_EDGE),
+                        || path_a.map(|p| decode_fit(&p, PREVIEW_MAX_EDGE)),
+                        || path_b.map(|p| decode_fit(&p, PREVIEW_MAX_EDGE)),
                     )
                 })
                 .await;
             this.update(cx, |this, cx| {
+                if this.state.folder_gen != folder_gen {
+                    return;
+                }
+                let img_a = decoded_a.and_then(|r| r.ok()).map(raster_to_render_image);
+                let img_b = decoded_b.and_then(|r| r.ok()).map(raster_to_render_image);
+                if let Some(ref img) = img_a {
+                    this.state.insert_preview(id_a, img.clone());
+                }
+                if let Some(ref img) = img_b {
+                    this.state.insert_preview(id_b, img.clone());
+                }
                 let Some(session) = this.state.compare.as_mut() else {
                     return;
                 };
                 if session.preview_gen != generation {
                     return;
                 }
-                session.preview_a = decoded_a.ok().map(raster_to_render_image);
-                session.preview_b = decoded_b.ok().map(raster_to_render_image);
+                if img_a.is_some() {
+                    session.preview_a = img_a;
+                }
+                if img_b.is_some() {
+                    session.preview_b = img_b;
+                }
                 cx.notify();
             })
             .ok();
@@ -354,6 +439,7 @@ impl DeskRoot {
         if self.state.compare.is_some() {
             return;
         }
+        let folder_gen = self.state.folder_gen;
         let Some(meta) = self.state.index.get_index_mut(self.state.cursor) else {
             return;
         };
@@ -377,6 +463,9 @@ impl DeskRoot {
                 .background_spawn(async move { write_rating(&path, kind, next) })
                 .await;
             this.update(cx, |this, cx| {
+                if this.state.folder_gen != folder_gen {
+                    return;
+                }
                 if this.state.rate_gen.get(&id).copied() != Some(generation) {
                     return;
                 }
@@ -391,6 +480,7 @@ impl DeskRoot {
     }
 
     fn request_rating(&mut self, cx: &mut Context<Self>) {
+        let folder_gen = self.state.folder_gen;
         let Some(meta) = self.state.index.get_index(self.state.cursor) else {
             return;
         };
@@ -404,6 +494,9 @@ impl DeskRoot {
                 .background_spawn(async move { read_rating(&path) })
                 .await;
             this.update(cx, |this, cx| {
+                if this.state.folder_gen != folder_gen {
+                    return;
+                }
                 if this.state.index.get(id).is_some_and(|m| m.rating_loaded) {
                     return;
                 }
@@ -419,29 +512,42 @@ impl DeskRoot {
     }
 
     fn request_preview(&mut self, cx: &mut Context<Self>) {
-        let Some(meta) = self.state.index.get_index(self.state.cursor) else {
-            self.state.preview = None;
-            return;
+        let (id, path) = {
+            let Some(meta) = self.state.index.get_index(self.state.cursor) else {
+                self.state.preview = None;
+                return;
+            };
+            (meta.id, meta.path.clone())
         };
+        if let Some(cached) = self.state.touch_preview(id) {
+            self.state.preview_gen += 1;
+            self.state.preview = Some(cached);
+            self.prefetch_neighbors(cx);
+            return;
+        }
+
+        self.state.preview = None;
         self.state.preview_gen += 1;
         let generation = self.state.preview_gen;
-        let path = meta.path.clone();
+        let folder_gen = self.state.folder_gen;
 
         cx.spawn(async move |this, cx| {
             let decoded = cx
                 .background_spawn(async move { decode_fit(&path, PREVIEW_MAX_EDGE) })
                 .await;
             this.update(cx, |this, cx| {
-                if this.state.preview_gen != generation {
+                if this.state.folder_gen != folder_gen {
                     return;
                 }
-                match decoded {
-                    Ok(raster) => {
-                        this.state.preview = Some(raster_to_render_image(raster));
+                if let Ok(raster) = decoded {
+                    let image = raster_to_render_image(raster);
+                    this.state.insert_preview(id, image.clone());
+                    if this.state.preview_gen == generation {
+                        this.state.preview = Some(image);
+                        this.prefetch_neighbors(cx);
                     }
-                    Err(_) => {
-                        this.state.preview = None;
-                    }
+                } else if this.state.preview_gen == generation {
+                    this.state.preview = None;
                 }
                 cx.notify();
             })
@@ -450,69 +556,137 @@ impl DeskRoot {
         .detach();
     }
 
-    fn request_thumbs(&mut self, cx: &mut Context<Self>) {
-        if self.state.index.is_empty() {
+    fn prefetch_neighbors(&mut self, cx: &mut Context<Self>) {
+        if self.state.index.is_empty() || self.state.preview_prefetching.len() >= 2 {
             return;
         }
-        self.state.thumb_gen += 1;
-        let generation = self.state.thumb_gen;
-        let (start, end) = visible_range(self.state.cursor, self.state.index.len());
-        let mut jobs = Vec::new();
-        for idx in start..end {
+        let len = self.state.index.len();
+        let cursor = self.state.cursor;
+        let candidates = [cursor + 1, cursor.saturating_sub(1), cursor + 2];
+        let folder_gen = self.state.folder_gen;
+
+        for idx in candidates {
+            if self.state.preview_prefetching.len() >= 2 {
+                break;
+            }
+            if idx >= len || idx == cursor {
+                continue;
+            }
             let Some(meta) = self.state.index.get_index(idx) else {
                 continue;
             };
-            if self.state.thumbs.contains_key(&meta.id) {
+            let id = meta.id;
+            if self.state.previews.contains_key(&id)
+                || self.state.preview_prefetching.contains(&id)
+            {
                 continue;
             }
-            jobs.push((meta.id, meta.path.clone(), meta.mtime, meta.size));
-        }
+            let path = meta.path.clone();
+            self.state.preview_prefetching.insert(id);
 
-        if jobs.is_empty() {
+            cx.spawn(async move |this, cx| {
+                let decoded = cx
+                    .background_spawn(async move { decode_fit(&path, PREVIEW_MAX_EDGE) })
+                    .await;
+                this.update(cx, |this, cx| {
+                    if this.state.folder_gen != folder_gen {
+                        return;
+                    }
+                    this.state.preview_prefetching.remove(&id);
+                    if let Ok(raster) = decoded {
+                        this.state.insert_preview(id, raster_to_render_image(raster));
+                    }
+                    this.prefetch_neighbors(cx);
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    fn pump_thumbs(&mut self, cx: &mut Context<Self>) {
+        let len = self.state.index.len();
+        if len == 0 {
             return;
         }
+        let folder_gen = self.state.folder_gen;
+        let cursor = self.state.cursor;
 
-        cx.spawn(async move |this, cx| {
-            for chunk in jobs.chunks(THUMB_BATCH) {
-                let batch = chunk.to_vec();
-                let results = cx
-                    .background_spawn(async move {
-                        load_thumbs_parallel(batch, THUMB_MAX_EDGE)
-                    })
+        // Prioritize center-outward from the active cursor within prefetch window.
+        let mut order = Vec::with_capacity(THUMB_PREFETCH_HALF * 2 + 1);
+        order.push(cursor);
+        for d in 1..=THUMB_PREFETCH_HALF {
+            if cursor + d < len {
+                order.push(cursor + d);
+            }
+            if let Some(prev) = cursor.checked_sub(d) {
+                order.push(prev);
+            }
+        }
+
+        for idx in order {
+            if self.state.thumbs_in_flight.len() >= MAX_THUMBS_IN_FLIGHT {
+                break;
+            }
+            let Some(meta) = self.state.index.get_index(idx) else {
+                continue;
+            };
+            let id = meta.id;
+            if self.state.thumbs.contains_key(&id)
+                || self.state.thumbs_in_flight.contains(&id)
+                || self.state.thumb_failed.contains(&id)
+            {
+                continue;
+            }
+            let path = meta.path.clone();
+            let mtime = meta.mtime;
+            let size = meta.size;
+            self.state.thumbs_in_flight.insert(id);
+
+            cx.spawn(async move |this, cx| {
+                let decoded = cx
+                    .background_spawn(async move { load_thumb(&path, mtime, size, THUMB_MAX_EDGE) })
                     .await;
-                let cont = this.update(cx, |this, cx| {
-                    if this.state.thumb_gen != generation {
-                        return false;
+                this.update(cx, |this, cx| {
+                    if this.state.folder_gen != folder_gen {
+                        return;
                     }
-                    for (id, raster) in results {
-                        if let Ok(raster) = raster {
+                    this.state.thumbs_in_flight.remove(&id);
+                    match decoded {
+                        Ok(raster) => {
                             this.insert_thumb(id, raster_to_render_image(raster));
+                            cx.notify();
+                        }
+                        Err(_) => {
+                            this.state.thumb_failed.insert(id);
                         }
                     }
-                    cx.notify();
-                    true
-                });
-                if !cont.unwrap_or(false) {
-                    break;
-                }
-            }
-        })
-        .detach();
+                    this.pump_thumbs(cx);
+                })
+                .ok();
+            })
+            .detach();
+        }
     }
 
     fn insert_thumb(&mut self, id: PhotoId, image: Arc<RenderImage>) {
-        if self.state.thumbs.contains_key(&id) {
+        if let Some(old) = self.state.thumbs.insert(id, image) {
+            self.state.pending_drops.push(old);
             return;
         }
-        self.state.thumbs.insert(id, image);
         self.state.thumb_order.push_back(id);
-        while self.state.thumb_order.len() > THUMB_MEM_CAP {
+        let len = self.state.index.len();
+        let mut checked = 0;
+        let total = self.state.thumb_order.len();
+        while self.state.thumb_order.len() > THUMB_MEM_CAP && checked < total {
+            checked += 1;
             if let Some(old) = self.state.thumb_order.pop_front() {
-                if !in_visible_window(old, self.state.cursor, self.state.index.len()) {
-                    self.state.thumbs.remove(&old);
+                if !in_visible_window(old, self.state.cursor, len) {
+                    if let Some(old_img) = self.state.thumbs.remove(&old) {
+                        self.state.pending_drops.push(old_img);
+                    }
                 } else {
                     self.state.thumb_order.push_back(old);
-                    break;
                 }
             }
         }
@@ -526,7 +700,11 @@ impl Focusable for DeskRoot {
 }
 
 impl Render for DeskRoot {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        for dropped in self.state.pending_drops.drain(..) {
+            let _ = window.drop_image(dropped);
+        }
+
         let mode = self.state.mode;
         let status = self.state.status.clone();
         let photo_count = self.state.index.len();
@@ -546,6 +724,13 @@ impl Render for DeskRoot {
             .compare
             .as_ref()
             .and_then(|s| s.preview_b.clone());
+        let current_thumb = self
+            .state
+            .index
+            .get_index(cursor)
+            .and_then(|m| self.state.thumbs.get(&m.id).cloned());
+        let thumb_a = compare_a.and_then(|id| self.state.thumbs.get(&id).cloned());
+        let thumb_b = compare_b.and_then(|id| self.state.thumbs.get(&id).cloned());
         let (start, end) = visible_range(cursor, photo_count);
         let thumbs: Vec<(usize, PhotoId, Option<Arc<RenderImage>>, Option<CullMark>)> =
             (start..end)
@@ -598,7 +783,7 @@ impl Render for DeskRoot {
             .on_action(cx.listener(|this, _: &ExitCompare, _, cx| this.exit_compare(cx)))
             .on_action(cx.listener(|this, _: &PickA, _, cx| this.pick_compare(true, cx)))
             .on_action(cx.listener(|this, _: &PickB, _, cx| this.pick_compare(false, cx)))
-            .child(header(mode, photo_count, status, cx))
+            .child(header(mode, photo_count, cursor, &current_name, status, cx))
             .child(
                 div()
                     .flex_1()
@@ -607,9 +792,10 @@ impl Render for DeskRoot {
                     .flex_row()
                     .child(sidebar(folder_label, comparing, cx))
                     .child(if comparing {
-                        compare_stage(preview_a, preview_b, name_a, name_b).into_any_element()
+                        compare_stage(preview_a, thumb_a, preview_b, thumb_b, name_a, name_b)
+                            .into_any_element()
                     } else {
-                        stage(preview, current_name, rating).into_any_element()
+                        stage(preview, current_thumb, current_name, rating).into_any_element()
                     }),
             )
             .child(filmstrip(thumbs, cursor, compare_a, compare_b, cx))
@@ -619,6 +805,8 @@ impl Render for DeskRoot {
 fn header(
     active: Mode,
     photo_count: usize,
+    cursor: usize,
+    current_name: &str,
     status: SharedString,
     cx: &mut Context<DeskRoot>,
 ) -> impl IntoElement {
@@ -642,6 +830,12 @@ fn header(
             }))
     });
 
+    let meta_label = if photo_count > 0 && !current_name.is_empty() {
+        format!("{} / {} · {} · {}", cursor + 1, photo_count, current_name, status)
+    } else {
+        format!("{photo_count} photos · {status}")
+    };
+
     div()
         .flex()
         .items_center()
@@ -662,7 +856,7 @@ fn header(
             div()
                 .ml_auto()
                 .text_color(rgb(0x888888))
-                .child(format!("{photo_count} photos · {status}")),
+                .child(meta_label),
         )
 }
 
@@ -705,29 +899,33 @@ fn sidebar(
                 .child(if comparing {
                     "A/← · B/→ pick · Esc"
                 } else {
-                    "Ctrl+O · ←/→ · 1–5 · C compare"
+                    "Ctrl+O · ←/→ or Q/E · 1–5 · C compare"
                 }),
         )
 }
 
 fn stage(
     preview: Option<Arc<RenderImage>>,
+    fallback_thumb: Option<Arc<RenderImage>>,
     current_name: String,
     rating: Option<u8>,
 ) -> impl IntoElement {
     div()
         .flex_1()
         .min_w_0()
+        .min_h_0()
         .h_full()
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
-        .gap_4()
+        .gap_3()
+        .p_4()
         .bg(rgb(0x181818))
-        .child(preview_frame(preview, current_name, px(860.), px(560.)))
+        .child(preview_frame(preview, fallback_thumb, current_name))
         .child(
             div()
+                .flex_shrink_0()
                 .text_color(rgb(0xe67e22))
                 .child(stars_label(rating)),
         )
@@ -735,30 +933,37 @@ fn stage(
 
 fn compare_stage(
     preview_a: Option<Arc<RenderImage>>,
+    thumb_a: Option<Arc<RenderImage>>,
     preview_b: Option<Arc<RenderImage>>,
+    thumb_b: Option<Arc<RenderImage>>,
     name_a: String,
     name_b: String,
 ) -> impl IntoElement {
     div()
         .flex_1()
         .min_w_0()
+        .min_h_0()
         .h_full()
         .flex()
         .flex_row()
-        .items_center()
         .justify_center()
         .gap_4()
-        .px_4()
+        .p_4()
         .bg(rgb(0x181818))
         .child(
             div()
+                .flex_1()
+                .h_full()
+                .min_w_0()
+                .min_h_0()
                 .flex()
                 .flex_col()
                 .gap_2()
                 .items_center()
-                .child(preview_frame(preview_a, name_a, px(520.), px(520.)))
+                .child(preview_frame(preview_a, thumb_a, name_a))
                 .child(
                     div()
+                        .flex_shrink_0()
                         .text_color(rgb(0xe67e22))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child("A"),
@@ -766,13 +971,18 @@ fn compare_stage(
         )
         .child(
             div()
+                .flex_1()
+                .h_full()
+                .min_w_0()
+                .min_h_0()
                 .flex()
                 .flex_col()
                 .gap_2()
                 .items_center()
-                .child(preview_frame(preview_b, name_b, px(520.), px(520.)))
+                .child(preview_frame(preview_b, thumb_b, name_b))
                 .child(
                     div()
+                        .flex_shrink_0()
                         .text_color(rgb(0x5dade2))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child("B"),
@@ -782,24 +992,47 @@ fn compare_stage(
 
 fn preview_frame(
     preview: Option<Arc<RenderImage>>,
+    fallback_thumb: Option<Arc<RenderImage>>,
     current_name: String,
-    width: gpui::Pixels,
-    height: gpui::Pixels,
 ) -> impl IntoElement {
     div()
-        .w(width)
-        .h(height)
+        .flex_1()
+        .w_full()
+        .min_w_0()
+        .min_h_0()
         .flex()
         .items_center()
         .justify_center()
-        .bg(rgb(0x2a2a2a))
+        .bg(rgb(0x141414))
         .overflow_hidden()
-        .child(match preview {
-            Some(image) => img(image)
+        .relative()
+        .child(match (preview, fallback_thumb) {
+            (Some(image), _) => img(image)
                 .object_fit(ObjectFit::Contain)
                 .size_full()
                 .into_any_element(),
-            None => div()
+            (None, Some(thumb)) => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .relative()
+                .child(img(thumb).object_fit(ObjectFit::Contain).size_full())
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_2()
+                        .right_2()
+                        .px_2()
+                        .py_1()
+                        .rounded_sm()
+                        .bg(rgb(0x222222))
+                        .text_xs()
+                        .text_color(rgb(0xaaaaaa))
+                        .child("Loading…"),
+                )
+                .into_any_element(),
+            (None, None) => div()
                 .text_color(rgb(0x666666))
                 .child(if current_name.is_empty() {
                     "Preview".into()
@@ -830,6 +1063,7 @@ fn filmstrip(
     cx: &mut Context<DeskRoot>,
 ) -> impl IntoElement {
     div()
+        .id("filmstrip")
         .flex()
         .items_center()
         .justify_center()
@@ -839,6 +1073,15 @@ fn filmstrip(
         .bg(rgb(0x2a2a2a))
         .border_t_1()
         .border_color(rgb(0x333333))
+        .overflow_hidden()
+        .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+            let delta = event.delta.pixel_delta(px(20.));
+            if delta.y < px(0.) || delta.x < px(0.) {
+                this.next_photo(cx);
+            } else if delta.y > px(0.) || delta.x > px(0.) {
+                this.prev_photo(cx);
+            }
+        }))
         .children(thumbs.into_iter().map(|(idx, id, image, cull)| {
             let is_a = compare_a == Some(id);
             let is_b = compare_b == Some(id);
@@ -891,18 +1134,19 @@ fn visible_range(cursor: usize, len: usize) -> (usize, usize) {
 }
 
 fn in_visible_window(id: PhotoId, cursor: usize, len: usize) -> bool {
-    let (start, end) = visible_range(cursor, len);
+    if len == 0 {
+        return false;
+    }
+    let start = cursor.saturating_sub(THUMB_PREFETCH_HALF);
+    let end = (cursor + THUMB_PREFETCH_HALF + 1).min(len);
     let idx = id.0 as usize;
     idx >= start && idx < end
 }
 
 fn raster_to_render_image(raster: Raster) -> Arc<RenderImage> {
-    let mut rgba = RgbaImage::from_raw(raster.width, raster.height, raster.rgba)
-        .expect("rgba buffer matches dimensions");
-    for pixel in rgba.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
-    }
-    Arc::new(RenderImage::new(smallvec![Frame::new(rgba)]))
+    let bgra = RgbaImage::from_raw(raster.width, raster.height, raster.bgra)
+        .expect("bgra buffer matches dimensions");
+    Arc::new(RenderImage::new(smallvec![Frame::new(bgra)]))
 }
 
 fn main() {
@@ -915,8 +1159,8 @@ fn main() {
             KeyBinding::new("cmd-o", OpenFolder, Some("Desk")),
             KeyBinding::new("right", NextPhoto, Some("Desk")),
             KeyBinding::new("left", PrevPhoto, Some("Desk")),
-            KeyBinding::new("j", NextPhoto, Some("Desk")),
-            KeyBinding::new("k", PrevPhoto, Some("Desk")),
+            KeyBinding::new("e", NextPhoto, Some("Desk")),
+            KeyBinding::new("q", PrevPhoto, Some("Desk")),
             KeyBinding::new("home", FirstPhoto, Some("Desk")),
             KeyBinding::new("end", LastPhoto, Some("Desk")),
             KeyBinding::new("1", Rate1, Some("Desk")),

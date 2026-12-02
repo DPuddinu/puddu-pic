@@ -4,19 +4,20 @@ use std::io::{self, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use kamadak_exif::{In, Reader as ExifReader, Tag};
+use exif::{In, Reader as ExifReader, Tag};
 use rayon::prelude::*;
 
-use crate::decode::{Raster, decode_fit, decode_jpeg_bytes};
+use crate::decode::{Raster, decode_fit, decode_jpeg_bytes_with_orientation};
 use crate::index::PhotoId;
 
-const CACHE_VERSION: u32 = 2;
+const CACHE_VERSION: u32 = 3;
+const MIN_EXIF_THUMB_EDGE: u32 = 96;
 
 pub fn cache_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from))
-        .unwrap_or_else(|| std::env::temp_dir());
+        .unwrap_or_else(std::env::temp_dir);
     base.join("PudduPicDesk").join("thumbs")
 }
 
@@ -66,7 +67,17 @@ fn try_exif_thumb(path: &Path, max_edge: u32) -> Option<Raster> {
     if jpeg.len() < 32 || jpeg[0] != 0xff || jpeg[1] != 0xd8 {
         return None;
     }
-    decode_jpeg_bytes(jpeg, max_edge).ok()
+    let orientation = exif
+        .get_field(Tag::Orientation, In::THUMBNAIL)
+        .or_else(|| exif.get_field(Tag::Orientation, In::PRIMARY))
+        .and_then(|f| f.value.get_uint(0))
+        .map(|v| v as u16)
+        .unwrap_or(1);
+    let raster = decode_jpeg_bytes_with_orientation(jpeg, max_edge, orientation).ok()?;
+    if raster.width.max(raster.height) < MIN_EXIF_THUMB_EDGE {
+        return None;
+    }
+    Some(raster)
 }
 
 fn cache_key(path: &Path, mtime: Option<SystemTime>, size: u64, max_edge: u32) -> String {
@@ -90,14 +101,14 @@ fn read_cache(path: &Path) -> io::Result<Raster> {
     if version != CACHE_VERSION {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "version"));
     }
-    let rgba = bytes[12..].to_vec();
-    if rgba.len() != (width as usize) * (height as usize) * 4 {
+    let bgra = bytes[12..].to_vec();
+    if bgra.len() != (width as usize) * (height as usize) * 4 {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "size mismatch"));
     }
     Ok(Raster {
         width,
         height,
-        rgba,
+        bgra,
     })
 }
 
@@ -105,10 +116,44 @@ fn write_cache(path: &Path, raster: &Raster) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut file = fs::File::create(path)?;
+    let tmp = path.with_extension("bin.tmp");
+    let mut file = fs::File::create(&tmp)?;
     file.write_all(&raster.width.to_le_bytes())?;
     file.write_all(&raster.height.to_le_bytes())?;
     file.write_all(&CACHE_VERSION.to_le_bytes())?;
-    file.write_all(&raster.rgba)?;
-    Ok(())
+    file.write_all(&raster.bgra)?;
+    drop(file);
+    fs::rename(&tmp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::codecs::jpeg::JpegEncoder;
+    use image::{ColorType, ImageEncoder};
+
+    #[test]
+    fn thumb_cache_round_trip_preserves_aspect_and_bgra() {
+        let dir = std::env::temp_dir().join("puddupic-thumb-cache-test");
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("landscape.jpg");
+        let pixels = vec![42u8; 640 * 320 * 3];
+        let mut jpeg = Vec::new();
+        JpegEncoder::new_with_quality(&mut jpeg, 85)
+            .write_image(&pixels, 640, 320, ColorType::Rgb8.into())
+            .unwrap();
+        fs::write(&path, &jpeg).unwrap();
+
+        let meta = fs::metadata(&path).unwrap();
+        let mtime = meta.modified().ok();
+        let size = meta.len();
+
+        let first = load_or_decode(&path, mtime, size, 160).unwrap();
+        assert_eq!((first.width, first.height), (160, 80));
+
+        // Second call hits disk cache even if original file were unchanged.
+        let cached = load_or_decode(&path, mtime, size, 160).unwrap();
+        assert_eq!((cached.width, cached.height), (160, 80));
+        assert_eq!(cached.bgra, first.bgra);
+    }
 }

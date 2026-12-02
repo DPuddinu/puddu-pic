@@ -1,5 +1,5 @@
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use little_exif::exif_tag::ExifTag;
@@ -10,12 +10,20 @@ use little_exif::metadata::Metadata;
 use crate::index::PhotoKind;
 
 const RATING_TAG: u16 = 0x4746;
+const MAX_HEADER_APP1_BYTES: usize = 2 * 1024 * 1024;
 
 pub fn read_rating(path: &Path) -> io::Result<Option<u8>> {
-    if let Some(rating) = read_exif_rating(path)? {
-        return Ok(Some(rating));
+    match extension_for_path(path)? {
+        FileExtension::JPEG => read_jpeg_header_rating(path),
+        file_type @ FileExtension::PNG { .. } => {
+            let data = fs::read(path)?;
+            if let Some(rating) = read_exif_rating_from_bytes(&data, file_type)? {
+                return Ok(Some(rating));
+            }
+            Ok(read_xmp_rating_from_bytes(&data))
+        }
+        _ => Ok(None),
     }
-    Ok(read_xmp_rating(path)?)
 }
 
 pub fn write_rating(path: &Path, kind: PhotoKind, rating: Option<u8>) -> io::Result<()> {
@@ -31,10 +39,92 @@ pub fn write_rating(path: &Path, kind: PhotoKind, rating: Option<u8>) -> io::Res
     }
 }
 
-fn read_exif_rating(path: &Path) -> io::Result<Option<u8>> {
-    let data = fs::read(path)?;
-    let file_type = extension_for_path(path)?;
-    let Some(metadata) = load_metadata(&data, file_type)? else {
+/// Reads only JPEG APP1 segments before SOS (0xFF 0xDA) so inspecting ratings
+/// on large JPEGs performs ~16–64 KB of I/O instead of reading the entire file.
+fn read_jpeg_header_rating(path: &Path) -> io::Result<Option<u8>> {
+    let file = File::open(path)?;
+    let mut reader = BufReader::with_capacity(16 * 1024, file);
+    let mut soi = [0u8; 2];
+    if reader.read_exact(&mut soi).is_err() || soi != [0xff, 0xd8] {
+        return Ok(None);
+    }
+
+    let mut exif_container = vec![0xff, 0xd8];
+    let mut has_exif = false;
+    let mut xmp_rating = None;
+    let mut total_app1 = 0usize;
+
+    loop {
+        let mut byte = [0u8; 1];
+        if reader.read_exact(&mut byte).is_err() {
+            break;
+        }
+        if byte[0] != 0xff {
+            break;
+        }
+        let mut marker = [0u8; 1];
+        loop {
+            if reader.read_exact(&mut marker).is_err() {
+                marker[0] = 0xd9;
+                break;
+            }
+            if marker[0] != 0xff {
+                break;
+            }
+        }
+        let m = marker[0];
+        if m == 0xda || m == 0xd9 {
+            // SOS or EOI: image scan starts here, no more metadata headers.
+            break;
+        }
+        if m == 0x00 || m == 0x01 || (0xd0..=0xd8).contains(&m) {
+            continue;
+        }
+
+        let mut len_bytes = [0u8; 2];
+        if reader.read_exact(&mut len_bytes).is_err() {
+            break;
+        }
+        let seg_len = u16::from_be_bytes(len_bytes) as usize;
+        if seg_len < 2 {
+            break;
+        }
+        let payload_len = seg_len - 2;
+        if m == 0xe1 && total_app1 + payload_len <= MAX_HEADER_APP1_BYTES {
+            total_app1 += payload_len;
+            let mut payload = vec![0u8; payload_len];
+            if reader.read_exact(&mut payload).is_err() {
+                break;
+            }
+            if payload.starts_with(b"Exif\0\0") && !has_exif {
+                has_exif = true;
+                exif_container.extend_from_slice(&[0xff, 0xe1]);
+                exif_container.extend_from_slice(&len_bytes);
+                exif_container.extend_from_slice(&payload);
+            } else if xmp_rating.is_none()
+                && payload.starts_with(b"http://ns.adobe.com/xap/1.0/\0")
+            {
+                xmp_rating = read_xmp_rating_from_bytes(&payload);
+            }
+        } else if reader.seek_relative(payload_len as i64).is_err() {
+            break;
+        }
+    }
+
+    if has_exif {
+        exif_container.extend_from_slice(&[0xff, 0xd9]);
+        if let Some(rating) = read_exif_rating_from_bytes(&exif_container, FileExtension::JPEG)? {
+            return Ok(Some(rating));
+        }
+    }
+    Ok(xmp_rating)
+}
+
+fn read_exif_rating_from_bytes(
+    data: &Vec<u8>,
+    file_type: FileExtension,
+) -> io::Result<Option<u8>> {
+    let Some(metadata) = load_metadata(data, file_type)? else {
         return Ok(None);
     };
     for tag in metadata.get_tag_by_hex(RATING_TAG, Some(ExifTagGroup::GENERIC)) {
@@ -123,15 +213,14 @@ fn normalize_rating(value: u16) -> Option<u8> {
     }
 }
 
-fn read_xmp_rating(path: &Path) -> io::Result<Option<u8>> {
-    let data = fs::read(path)?;
-    let text = String::from_utf8_lossy(&data);
+fn read_xmp_rating_from_bytes(data: &[u8]) -> Option<u8> {
+    let text = String::from_utf8_lossy(data);
     for key in ["xmp:Rating=\"", "xmp:Rating='", ">xmp:Rating<", "xmp:Rating>"] {
         if let Some(rating) = extract_xmp_rating(&text, key) {
-            return Ok(Some(rating));
+            return Some(rating);
         }
     }
-    Ok(None)
+    None
 }
 
 fn extract_xmp_rating(text: &str, marker: &str) -> Option<u8> {
@@ -207,5 +296,21 @@ mod tests {
 
         write_rating(&path, PhotoKind::Jpeg, None).unwrap();
         assert_eq!(read_rating(&path).unwrap(), None);
+    }
+
+    #[test]
+    fn jpeg_xmp_rating_in_app1_header() {
+        let dir = std::env::temp_dir().join("puddupic-rate-xmp-test");
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("xmp.jpg");
+        let xmp = b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta><rdf:RDF><rdf:Description xmp:Rating=\"5\"/></rdf:RDF></x:xmpmeta>";
+        let seg_len = (xmp.len() + 2) as u16;
+        let mut bytes = vec![0xff, 0xd8, 0xff, 0xe1];
+        bytes.extend_from_slice(&seg_len.to_be_bytes());
+        bytes.extend_from_slice(xmp);
+        bytes.extend_from_slice(&[0xff, 0xda, 0x00, 0x08, 0x00, 0xff, 0xd9]);
+        fs::write(&path, &bytes).unwrap();
+
+        assert_eq!(read_rating(&path).unwrap(), Some(5));
     }
 }
