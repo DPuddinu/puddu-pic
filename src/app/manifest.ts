@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: 'PudduPics',
     short_name: 'PudduPics',
     description: 'Share your best pictures with your clients',
-    start_url: '/',
+    start_url: '/admin',
     display: 'standalone',
     background_color: '#0a0a0a',
     theme_color: '#0a0a0a',
