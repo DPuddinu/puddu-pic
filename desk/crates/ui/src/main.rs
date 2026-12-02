@@ -28,16 +28,14 @@ actions!(
         Rate4,
         Rate5,
         ToggleCompare,
-        ExitCompare,
-        PickA,
-        PickB
+        ExitCompare
     ]
 );
 
 const PREVIEW_MAX_EDGE: u32 = 1600;
 const PREVIEW_CACHE_CAP: usize = 7;
 const THUMB_MAX_EDGE: u32 = 160;
-const FILMSTRIP_HALF: usize = 12;
+const FILMSTRIP_VISIBLE: usize = 16;
 const THUMB_PREFETCH_HALF: usize = 16;
 const MAX_THUMBS_IN_FLIGHT: usize = 4;
 const THUMB_MEM_CAP: usize = 96;
@@ -72,9 +70,18 @@ impl Mode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CompareSlot {
+    A,
+    B,
+}
+
 struct CompareSession {
     a: PhotoId,
     b: PhotoId,
+    locked_a: bool,
+    locked_b: bool,
+    selected: Option<CompareSlot>,
     preview_a: Option<Arc<RenderImage>>,
     preview_b: Option<Arc<RenderImage>>,
     preview_gen: u64,
@@ -84,6 +91,7 @@ struct AppState {
     mode: Mode,
     index: PhotoIndex,
     cursor: usize,
+    strip_offset: usize,
     status: SharedString,
     folder_gen: u64,
     preview: Option<Arc<RenderImage>>,
@@ -107,6 +115,7 @@ impl AppState {
             mode: Mode::Review,
             index: PhotoIndex::new(),
             cursor: 0,
+            strip_offset: 0,
             status: "No folder open".into(),
             folder_gen: 0,
             preview: None,
@@ -220,6 +229,7 @@ impl DeskRoot {
                             .unwrap_or_else(|| "Folder".to_string());
                         this.state.index = index;
                         this.state.cursor = 0;
+                        this.state.strip_offset = 0;
                         this.state.folder_label = name.into();
                         this.state.status = if count == 0 {
                             "No JPEG/PNG files".into()
@@ -239,21 +249,139 @@ impl DeskRoot {
         .detach();
     }
 
-    fn select_index(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.state.compare.is_some() {
+    fn ensure_cursor_in_strip(&mut self) {
+        let len = self.state.index.len();
+        if len == 0 {
+            self.state.strip_offset = 0;
             return;
         }
+        let max_offset = len.saturating_sub(FILMSTRIP_VISIBLE);
+        if self.state.cursor < self.state.strip_offset {
+            self.state.strip_offset = self.state.cursor;
+        } else if self.state.cursor >= self.state.strip_offset + FILMSTRIP_VISIBLE {
+            self.state.strip_offset = (self.state.cursor + 1).saturating_sub(FILMSTRIP_VISIBLE);
+        }
+        self.state.strip_offset = self.state.strip_offset.min(max_offset);
+    }
+
+    fn select_index(&mut self, index: usize, reveal_in_strip: bool, cx: &mut Context<Self>) {
         if self.state.index.is_empty() {
             return;
         }
         let max = self.state.index.len() - 1;
-        self.state.cursor = index.min(max);
+        let clamped = index.min(max);
+        if let Some(session) = self.state.compare.as_ref() {
+            let slot = match session.selected {
+                Some(CompareSlot::A) if !session.locked_a => CompareSlot::A,
+                Some(CompareSlot::B) if !session.locked_b => CompareSlot::B,
+                _ => return,
+            };
+            let Some(new_id) = self.state.index.get_index(clamped).map(|m| m.id) else {
+                return;
+            };
+            let cached = self.state.touch_preview(new_id);
+            if let Some(session) = self.state.compare.as_mut() {
+                match slot {
+                    CompareSlot::A => {
+                        session.a = new_id;
+                        session.preview_a = cached;
+                    }
+                    CompareSlot::B => {
+                        session.b = new_id;
+                        session.preview_b = cached;
+                    }
+                }
+            }
+            self.state.cursor = clamped;
+            if reveal_in_strip {
+                self.ensure_cursor_in_strip();
+            }
+            self.request_compare_previews(cx);
+            self.pump_thumbs(cx);
+            cx.notify();
+            return;
+        }
+        self.state.cursor = clamped;
+        if reveal_in_strip {
+            self.ensure_cursor_in_strip();
+        }
         self.refresh_media(cx);
+        cx.notify();
+    }
+
+    fn scroll_strip(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let len = self.state.index.len();
+        let max_offset = len.saturating_sub(FILMSTRIP_VISIBLE);
+        let next = if delta >= 0 {
+            (self.state.strip_offset + delta as usize).min(max_offset)
+        } else {
+            self.state.strip_offset.saturating_sub((-delta) as usize)
+        };
+        if next != self.state.strip_offset {
+            self.state.strip_offset = next;
+            self.pump_thumbs(cx);
+            cx.notify();
+        }
+    }
+
+    fn step_compare(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let len = self.state.index.len();
+        if len == 0 {
+            return;
+        }
+        let Some(session) = self.state.compare.as_ref() else {
+            return;
+        };
+        if session.locked_a && session.locked_b {
+            return;
+        }
+        let cur_a = session.a.0 as isize;
+        let cur_b = session.b.0 as isize;
+        let max_idx = (len - 1) as isize;
+
+        let next_a = if session.locked_a {
+            cur_a
+        } else {
+            (cur_a + delta).clamp(0, max_idx)
+        };
+        let next_b = if session.locked_b {
+            cur_b
+        } else {
+            (cur_b + delta).clamp(0, max_idx)
+        };
+
+        let Some(id_a) = self.state.index.get_index(next_a as usize).map(|m| m.id) else {
+            return;
+        };
+        let Some(id_b) = self.state.index.get_index(next_b as usize).map(|m| m.id) else {
+            return;
+        };
+        let preview_a = self.state.touch_preview(id_a);
+        let preview_b = self.state.touch_preview(id_b);
+
+        if let Some(session) = self.state.compare.as_mut() {
+            if session.a == id_a && session.b == id_b {
+                return;
+            }
+            session.a = id_a;
+            session.b = id_b;
+            session.preview_a = preview_a;
+            session.preview_b = preview_b;
+        }
+        self.state.cursor = if !self.state.compare.as_ref().is_some_and(|s| s.locked_a) {
+            next_a as usize
+        } else {
+            next_b as usize
+        };
+        self.ensure_cursor_in_strip();
+        self.request_compare_previews(cx);
+        self.pump_thumbs(cx);
         cx.notify();
     }
 
     fn next_photo(&mut self, cx: &mut Context<Self>) {
         if self.state.compare.is_some() {
+            self.step_compare(1, cx);
             return;
         }
         if self.state.index.is_empty() {
@@ -261,16 +389,17 @@ impl DeskRoot {
         }
         let next = (self.state.cursor + 1).min(self.state.index.len() - 1);
         if next != self.state.cursor {
-            self.select_index(next, cx);
+            self.select_index(next, true, cx);
         }
     }
 
     fn prev_photo(&mut self, cx: &mut Context<Self>) {
         if self.state.compare.is_some() {
+            self.step_compare(-1, cx);
             return;
         }
         if self.state.cursor > 0 {
-            self.select_index(self.state.cursor - 1, cx);
+            self.select_index(self.state.cursor - 1, true, cx);
         }
     }
 
@@ -278,7 +407,7 @@ impl DeskRoot {
         if self.state.compare.is_some() {
             return;
         }
-        self.select_index(0, cx);
+        self.select_index(0, true, cx);
     }
 
     fn last_photo(&mut self, cx: &mut Context<Self>) {
@@ -286,7 +415,7 @@ impl DeskRoot {
             return;
         }
         if !self.state.index.is_empty() {
-            self.select_index(self.state.index.len() - 1, cx);
+            self.select_index(self.state.index.len() - 1, true, cx);
         }
     }
 
@@ -334,41 +463,60 @@ impl DeskRoot {
         let id_a = meta_a.id;
         let id_b = meta_b.id;
         self.state.cursor = a;
+        self.ensure_cursor_in_strip();
         self.state.compare = Some(CompareSession {
             a: id_a,
             b: id_b,
+            locked_a: false,
+            locked_b: false,
+            selected: None,
             preview_a: self.state.touch_preview(id_a),
             preview_b: self.state.touch_preview(id_b),
             preview_gen: 0,
         });
-        self.state.status = "Compare · A/← or B/→ pick · Esc exit".into();
+        self.state.status = "Compare · click pane + thumb · lock · ←/→ · Esc".into();
         self.request_compare_previews(cx);
         self.pump_thumbs(cx);
         cx.notify();
     }
 
-    fn pick_compare(&mut self, choose_a: bool, cx: &mut Context<Self>) {
-        let Some(session) = self.state.compare.as_ref() else {
+    fn select_compare_slot(&mut self, slot: CompareSlot, cx: &mut Context<Self>) {
+        let Some(session) = self.state.compare.as_mut() else {
             return;
         };
-        let winner = if choose_a { session.a } else { session.b };
-        let loser = if choose_a { session.b } else { session.a };
-        let after = winner.0.max(loser.0) as usize + 1;
-        self.state.index.set_cull(winner, Some(CullMark::Kept));
-        self.state.index.set_cull(loser, Some(CullMark::Rejected));
+        let locked = match slot {
+            CompareSlot::A => session.locked_a,
+            CompareSlot::B => session.locked_b,
+        };
+        if locked {
+            return;
+        }
+        session.selected = if session.selected == Some(slot) {
+            None
+        } else {
+            Some(slot)
+        };
+        cx.notify();
+    }
 
-        if let Some((a, b)) = self.state.index.next_unmarked_pair(after) {
-            self.start_compare(a, b, cx);
+    fn toggle_compare_lock(&mut self, slot: CompareSlot, cx: &mut Context<Self>) {
+        let Some(session) = self.state.compare.as_mut() else {
             return;
+        };
+        match slot {
+            CompareSlot::A => {
+                session.locked_a = !session.locked_a;
+                if session.locked_a && session.selected == Some(CompareSlot::A) {
+                    session.selected = None;
+                }
+            }
+            CompareSlot::B => {
+                session.locked_b = !session.locked_b;
+                if session.locked_b && session.selected == Some(CompareSlot::B) {
+                    session.selected = None;
+                }
+            }
         }
-        if let Some((a, b)) = self.state.index.next_unmarked_pair(0) {
-            self.start_compare(a, b, cx);
-            return;
-        }
-        self.state.compare = None;
-        self.state.cursor = winner.0 as usize;
-        self.state.status = "Compare done".into();
-        self.refresh_media(cx);
         cx.notify();
     }
 
@@ -611,9 +759,11 @@ impl DeskRoot {
         }
         let folder_gen = self.state.folder_gen;
         let cursor = self.state.cursor;
+        let strip_start = self.state.strip_offset;
+        let strip_end = (strip_start + FILMSTRIP_VISIBLE).min(len);
 
-        // Prioritize center-outward from the active cursor within prefetch window.
-        let mut order = Vec::with_capacity(THUMB_PREFETCH_HALF * 2 + 1);
+        // Prioritize center-outward from cursor, then any remaining visible strip items.
+        let mut order = Vec::with_capacity(THUMB_PREFETCH_HALF * 2 + FILMSTRIP_VISIBLE + 1);
         order.push(cursor);
         for d in 1..=THUMB_PREFETCH_HALF {
             if cursor + d < len {
@@ -621,6 +771,11 @@ impl DeskRoot {
             }
             if let Some(prev) = cursor.checked_sub(d) {
                 order.push(prev);
+            }
+        }
+        for idx in strip_start..strip_end {
+            if !order.contains(&idx) {
+                order.push(idx);
             }
         }
 
@@ -676,12 +831,13 @@ impl DeskRoot {
         }
         self.state.thumb_order.push_back(id);
         let len = self.state.index.len();
+        let strip_offset = self.state.strip_offset;
         let mut checked = 0;
         let total = self.state.thumb_order.len();
         while self.state.thumb_order.len() > THUMB_MEM_CAP && checked < total {
             checked += 1;
             if let Some(old) = self.state.thumb_order.pop_front() {
-                if !in_visible_window(old, self.state.cursor, len) {
+                if !in_visible_window(old, self.state.cursor, strip_offset, len) {
                     if let Some(old_img) = self.state.thumbs.remove(&old) {
                         self.state.pending_drops.push(old_img);
                     }
@@ -714,6 +870,9 @@ impl Render for DeskRoot {
         let comparing = self.state.compare.is_some();
         let compare_a = self.state.compare.as_ref().map(|s| s.a);
         let compare_b = self.state.compare.as_ref().map(|s| s.b);
+        let locked_a = self.state.compare.as_ref().is_some_and(|s| s.locked_a);
+        let locked_b = self.state.compare.as_ref().is_some_and(|s| s.locked_b);
+        let compare_selected = self.state.compare.as_ref().and_then(|s| s.selected);
         let preview_a = self
             .state
             .compare
@@ -731,7 +890,7 @@ impl Render for DeskRoot {
             .and_then(|m| self.state.thumbs.get(&m.id).cloned());
         let thumb_a = compare_a.and_then(|id| self.state.thumbs.get(&id).cloned());
         let thumb_b = compare_b.and_then(|id| self.state.thumbs.get(&id).cloned());
-        let (start, end) = visible_range(cursor, photo_count);
+        let (start, end) = visible_range(self.state.strip_offset, photo_count);
         let thumbs: Vec<(usize, PhotoId, Option<Arc<RenderImage>>, Option<CullMark>)> =
             (start..end)
                 .filter_map(|idx| {
@@ -781,8 +940,6 @@ impl Render for DeskRoot {
             .on_action(cx.listener(|this, _: &Rate5, _, cx| this.rate_current(5, cx)))
             .on_action(cx.listener(|this, _: &ToggleCompare, _, cx| this.toggle_compare(cx)))
             .on_action(cx.listener(|this, _: &ExitCompare, _, cx| this.exit_compare(cx)))
-            .on_action(cx.listener(|this, _: &PickA, _, cx| this.pick_compare(true, cx)))
-            .on_action(cx.listener(|this, _: &PickB, _, cx| this.pick_compare(false, cx)))
             .child(header(mode, photo_count, cursor, &current_name, status, cx))
             .child(
                 div()
@@ -792,8 +949,19 @@ impl Render for DeskRoot {
                     .flex_row()
                     .child(sidebar(folder_label, comparing, cx))
                     .child(if comparing {
-                        compare_stage(preview_a, thumb_a, preview_b, thumb_b, name_a, name_b)
-                            .into_any_element()
+                        compare_stage(
+                            preview_a,
+                            thumb_a,
+                            preview_b,
+                            thumb_b,
+                            name_a,
+                            name_b,
+                            locked_a,
+                            locked_b,
+                            compare_selected,
+                            cx,
+                        )
+                        .into_any_element()
                     } else {
                         stage(preview, current_thumb, current_name, rating).into_any_element()
                     }),
@@ -897,7 +1065,7 @@ fn sidebar(
                 .text_xs()
                 .text_color(rgb(0x666666))
                 .child(if comparing {
-                    "A/← · B/→ pick · Esc"
+                    "Click pane + thumb · 🔒 lock · ←/→ or Q/E · Esc"
                 } else {
                     "Ctrl+O · ←/→ or Q/E · 1–5 · C compare"
                 }),
@@ -938,6 +1106,10 @@ fn compare_stage(
     thumb_b: Option<Arc<RenderImage>>,
     name_a: String,
     name_b: String,
+    locked_a: bool,
+    locked_b: bool,
+    selected: Option<CompareSlot>,
+    cx: &mut Context<DeskRoot>,
 ) -> impl IntoElement {
     div()
         .flex_1()
@@ -950,42 +1122,101 @@ fn compare_stage(
         .gap_4()
         .p_4()
         .bg(rgb(0x181818))
+        .child(compare_pane(
+            "compare-pane-a",
+            "compare-lock-a",
+            CompareSlot::A,
+            "A",
+            rgb(0xe67e22),
+            preview_a,
+            thumb_a,
+            name_a,
+            locked_a,
+            selected == Some(CompareSlot::A),
+            cx,
+        ))
+        .child(compare_pane(
+            "compare-pane-b",
+            "compare-lock-b",
+            CompareSlot::B,
+            "B",
+            rgb(0x5dade2),
+            preview_b,
+            thumb_b,
+            name_b,
+            locked_b,
+            selected == Some(CompareSlot::B),
+            cx,
+        ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compare_pane(
+    pane_id: &'static str,
+    lock_id: &'static str,
+    slot: CompareSlot,
+    label: &'static str,
+    accent: gpui::Rgba,
+    preview: Option<Arc<RenderImage>>,
+    thumb: Option<Arc<RenderImage>>,
+    name: String,
+    locked: bool,
+    is_selected: bool,
+    cx: &mut Context<DeskRoot>,
+) -> impl IntoElement {
+    div()
+        .flex_1()
+        .h_full()
+        .min_w_0()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .items_center()
         .child(
             div()
+                .id(pane_id)
                 .flex_1()
-                .h_full()
+                .w_full()
                 .min_w_0()
                 .min_h_0()
                 .flex()
-                .flex_col()
-                .gap_2()
-                .items_center()
-                .child(preview_frame(preview_a, thumb_a, name_a))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(rgb(0xe67e22))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("A"),
-                ),
+                .when(!locked, |el| el.cursor_pointer())
+                .when(is_selected, |el| el.border_2().border_color(accent))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.select_compare_slot(slot, cx);
+                }))
+                .child(preview_frame(preview, thumb, name)),
         )
         .child(
             div()
-                .flex_1()
-                .h_full()
-                .min_w_0()
-                .min_h_0()
+                .flex_shrink_0()
                 .flex()
-                .flex_col()
-                .gap_2()
                 .items_center()
-                .child(preview_frame(preview_b, thumb_b, name_b))
+                .gap_2()
                 .child(
                     div()
-                        .flex_shrink_0()
-                        .text_color(rgb(0x5dade2))
+                        .text_color(accent)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("B"),
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .id(lock_id)
+                        .px_2()
+                        .py_1()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .bg(if locked { rgb(0x3a3a3a) } else { rgb(0x262626) })
+                        .border_1()
+                        .border_color(if locked { accent } else { rgb(0x3a3a3a) })
+                        .text_xs()
+                        .text_color(if locked { rgb(0xf0f0f0) } else { rgb(0x888888) })
+                        .hover(|el| el.bg(rgb(0x333333)))
+                        .child(if locked { "🔒" } else { "🔓" })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.toggle_compare_lock(slot, cx);
+                        })),
                 ),
         )
 }
@@ -1066,7 +1297,7 @@ fn filmstrip(
         .id("filmstrip")
         .flex()
         .items_center()
-        .justify_center()
+        .justify_start()
         .gap_1()
         .h(px(110.))
         .px_2()
@@ -1077,9 +1308,9 @@ fn filmstrip(
         .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
             let delta = event.delta.pixel_delta(px(20.));
             if delta.y < px(0.) || delta.x < px(0.) {
-                this.next_photo(cx);
+                this.scroll_strip(2, cx);
             } else if delta.y > px(0.) || delta.x > px(0.) {
-                this.prev_photo(cx);
+                this.scroll_strip(-2, cx);
             }
         }))
         .children(thumbs.into_iter().map(|(idx, id, image, cull)| {
@@ -1119,28 +1350,30 @@ fn filmstrip(
                     )
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.select_index(idx, cx);
+                    this.select_index(idx, false, cx);
                 }))
         }))
 }
 
-fn visible_range(cursor: usize, len: usize) -> (usize, usize) {
+fn visible_range(strip_offset: usize, len: usize) -> (usize, usize) {
     if len == 0 {
         return (0, 0);
     }
-    let start = cursor.saturating_sub(FILMSTRIP_HALF);
-    let end = (cursor + FILMSTRIP_HALF + 1).min(len);
+    let start = strip_offset.min(len.saturating_sub(1));
+    let end = (start + FILMSTRIP_VISIBLE).min(len);
     (start, end)
 }
 
-fn in_visible_window(id: PhotoId, cursor: usize, len: usize) -> bool {
+fn in_visible_window(id: PhotoId, cursor: usize, strip_offset: usize, len: usize) -> bool {
     if len == 0 {
         return false;
     }
-    let start = cursor.saturating_sub(THUMB_PREFETCH_HALF);
-    let end = (cursor + THUMB_PREFETCH_HALF + 1).min(len);
     let idx = id.0 as usize;
-    idx >= start && idx < end
+    let cursor_start = cursor.saturating_sub(THUMB_PREFETCH_HALF);
+    let cursor_end = (cursor + THUMB_PREFETCH_HALF + 1).min(len);
+    let strip_start = strip_offset.min(len.saturating_sub(1));
+    let strip_end = (strip_start + FILMSTRIP_VISIBLE).min(len);
+    (idx >= cursor_start && idx < cursor_end) || (idx >= strip_start && idx < strip_end)
 }
 
 fn raster_to_render_image(raster: Raster) -> Arc<RenderImage> {
@@ -1171,10 +1404,10 @@ fn main() {
             KeyBinding::new("c", ToggleCompare, Some("Desk")),
             KeyBinding::new("c", ToggleCompare, Some("Compare")),
             KeyBinding::new("escape", ExitCompare, Some("Compare")),
-            KeyBinding::new("a", PickA, Some("Compare")),
-            KeyBinding::new("b", PickB, Some("Compare")),
-            KeyBinding::new("left", PickA, Some("Compare")),
-            KeyBinding::new("right", PickB, Some("Compare")),
+            KeyBinding::new("right", NextPhoto, Some("Compare")),
+            KeyBinding::new("left", PrevPhoto, Some("Compare")),
+            KeyBinding::new("e", NextPhoto, Some("Compare")),
+            KeyBinding::new("q", PrevPhoto, Some("Compare")),
         ]);
 
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
