@@ -16,3 +16,6 @@ rfd = { version = "0.15", default-features = false }
 image = { version = "0.25", default-features = false }
 rayon = { version = "1", default-features = false }
 smallvec = { version = "1", default-features = false, features = ["const_generics"] }
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"

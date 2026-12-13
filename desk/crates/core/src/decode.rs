@@ -6,6 +6,7 @@ use exif::{In, Reader as ExifReader, Tag};
 use image::imageops::FilterType;
 use image::{DynamicImage, GenericImageView};
 use jpeg_decoder::{Decoder as JpegFallbackDecoder, PixelFormat};
+use moxcms::{ColorProfile, Layout, TransformOptions};
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
@@ -38,13 +39,16 @@ pub(crate) fn decode_rgb_fit(path: &Path, max_edge: u32) -> io::Result<(u32, u32
         "jpg" | "jpeg" => {
             let data = fs::read(path)?;
             let orientation = orientation_from_jpeg(&data);
-            let (w, h, rgb) = decode_jpeg_rgb_zune(&data)
-                .or_else(|_| decode_jpeg_rgb_fallback(&data, max_edge))?;
-            let (w, h, rgb) = if max_edge > 0 {
+            let (w, h, rgb, icc) = decode_jpeg_rgb_zune(&data)
+                .or_else(|_| decode_jpeg_rgb_fallback(&data, max_edge).map(|(w, h, b)| (w, h, b, None)))?;
+            let (w, h, mut rgb) = if max_edge > 0 {
                 fit_rgb(w, h, rgb, max_edge)
             } else {
                 (w, h, rgb)
             };
+            if let Some(icc_bytes) = icc.as_deref() {
+                apply_icc_to_srgb(&mut rgb, Layout::Rgb, icc_bytes);
+            }
             Ok(apply_orientation_rgb(w, h, rgb, orientation))
         }
         "png" => {
@@ -65,12 +69,13 @@ pub(crate) fn decode_rgb_fit(path: &Path, max_edge: u32) -> io::Result<(u32, u32
     }
 }
 
-fn decode_jpeg_rgb_zune(data: &[u8]) -> io::Result<(u32, u32, Vec<u8>)> {
+fn decode_jpeg_rgb_zune(data: &[u8]) -> io::Result<(u32, u32, Vec<u8>, Option<Vec<u8>>)> {
     let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
     decoder
         .decode_headers()
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?;
+    let icc = decoder.icc_profile();
     let (w, h) = decoder
         .dimensions()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing jpeg dimensions"))?;
@@ -92,7 +97,7 @@ fn decode_jpeg_rgb_zune(data: &[u8]) -> io::Result<(u32, u32, Vec<u8>)> {
         ));
     }
     rgb.truncate(expected);
-    Ok((width, height, rgb))
+    Ok((width, height, rgb, icc))
 }
 
 fn decode_jpeg_rgb_fallback(data: &[u8], max_edge: u32) -> io::Result<(u32, u32, Vec<u8>)> {
@@ -158,13 +163,19 @@ pub fn decode_jpeg_bytes_with_orientation(
     max_edge: u32,
     orientation: u16,
 ) -> io::Result<Raster> {
-    let raw = if max_edge <= 512 {
-        // For small thumbnails, try IDCT 1/8 downscale first so we skip decoding 63/64ths of DCT blocks.
-        decode_jpeg_scaled_fallback(data, max_edge).or_else(|_| decode_jpeg_zune_bgra(data))
+    let (raw, icc) = if max_edge <= 512 {
+        let icc = extract_jpeg_icc(data);
+        let raw = decode_jpeg_scaled_fallback(data, max_edge)
+            .or_else(|_| decode_jpeg_zune_bgra(data).map(|(r, _)| r))?;
+        (raw, icc)
     } else {
-        decode_jpeg_zune_bgra(data).or_else(|_| decode_jpeg_scaled_fallback(data, max_edge))
-    }?;
-    let fitted = fit_bgra(raw, max_edge);
+        decode_jpeg_zune_bgra(data)
+            .or_else(|_| decode_jpeg_scaled_fallback(data, max_edge).map(|r| (r, None)))?
+    };
+    let mut fitted = fit_bgra(raw, max_edge);
+    if let Some(icc_bytes) = icc.as_deref() {
+        apply_icc_bgra_to_srgb(&mut fitted.bgra, icc_bytes);
+    }
     Ok(apply_orientation(fitted, orientation))
 }
 
@@ -291,12 +302,63 @@ fn scan_jpeg_end(data: &[u8]) -> Option<usize> {
     None
 }
 
-fn decode_jpeg_zune_bgra(data: &[u8]) -> io::Result<Raster> {
+fn extract_jpeg_icc(data: &[u8]) -> Option<Vec<u8>> {
+    let mut decoder = JpegDecoder::new(ZCursor::new(data));
+    decoder.decode_headers().ok()?;
+    decoder.icc_profile()
+}
+
+fn apply_icc_to_srgb(pixels: &mut [u8], layout: Layout, icc_bytes: &[u8]) {
+    let Ok(src_profile) = ColorProfile::new_from_slice(icc_bytes) else {
+        return;
+    };
+    let dst_profile = ColorProfile::new_srgb();
+    let Ok(transform) = src_profile.create_transform_8bit(
+        layout,
+        &dst_profile,
+        layout,
+        TransformOptions::default(),
+    ) else {
+        return;
+    };
+    let mut out = vec![0u8; pixels.len()];
+    if transform.transform(pixels, &mut out).is_ok() {
+        pixels.copy_from_slice(&out);
+    }
+}
+
+fn apply_icc_bgra_to_srgb(bgra: &mut [u8], icc_bytes: &[u8]) {
+    let Ok(src_profile) = ColorProfile::new_from_slice(icc_bytes) else {
+        return;
+    };
+    let dst_profile = ColorProfile::new_srgb();
+    let Ok(transform) = src_profile.create_transform_8bit(
+        Layout::Rgba,
+        &dst_profile,
+        Layout::Rgba,
+        TransformOptions::default(),
+    ) else {
+        return;
+    };
+    for px in bgra.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+    let mut out = vec![0u8; bgra.len()];
+    if transform.transform(bgra, &mut out).is_ok() {
+        bgra.copy_from_slice(&out);
+    }
+    for px in bgra.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+}
+
+fn decode_jpeg_zune_bgra(data: &[u8]) -> io::Result<(Raster, Option<Vec<u8>>)> {
     let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::BGRA);
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
     decoder
         .decode_headers()
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?;
+    let icc = decoder.icc_profile();
     let (w, h) = decoder
         .dimensions()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing jpeg dimensions"))?;
@@ -319,11 +381,14 @@ fn decode_jpeg_zune_bgra(data: &[u8]) -> io::Result<Raster> {
     }
     let mut bgra = bgra;
     bgra.truncate(expected);
-    Ok(Raster {
-        width,
-        height,
-        bgra,
-    })
+    Ok((
+        Raster {
+            width,
+            height,
+            bgra,
+        },
+        icc,
+    ))
 }
 
 fn decode_jpeg_scaled_fallback(data: &[u8], max_edge: u32) -> io::Result<Raster> {
@@ -737,7 +802,7 @@ mod tests {
             .unwrap();
 
         let t0 = Instant::now();
-        let zune_raw = decode_jpeg_zune_bgra(&jpeg).unwrap();
+        let (zune_raw, _) = decode_jpeg_zune_bgra(&jpeg).unwrap();
         let zune_decode_ms = t0.elapsed().as_secs_f64() * 1000.0;
         let t_fit = Instant::now();
         let zune_fit = fit_bgra(zune_raw, 1600);
@@ -757,7 +822,7 @@ mod tests {
         assert_eq!((thumb_jd_fit.width, thumb_jd_fit.height), (160, 107));
 
         let t3 = Instant::now();
-        let thumb_zune = decode_jpeg_zune_bgra(&jpeg).unwrap();
+        let (thumb_zune, _) = decode_jpeg_zune_bgra(&jpeg).unwrap();
         let t3_fit = Instant::now();
         let thumb_zune_fit = fit_bgra(thumb_zune, 160);
         let zune_thumb_fit_ms = t3_fit.elapsed().as_secs_f64() * 1000.0;

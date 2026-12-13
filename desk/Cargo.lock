@@ -3451,6 +3451,7 @@ dependencies = [
  "jpeg-decoder",
  "kamadak-exif",
  "little_exif",
+ "moxcms",
  "rayon",
  "zune-core",
  "zune-jpeg",
@@ -3460,6 +3461,7 @@ dependencies = [
 name = "puddupic-desk"
 version = "0.1.0"
 dependencies = [
+ "embed-resource",
  "gpui",
  "image",
  "puddupic-core",
@@ -3467,10 +3469,6 @@ dependencies = [
  "rfd",
  "smallvec",
 ]
-
-[[package]]
-name = "puddupic-upload"
-version = "0.1.0"
 
 [[package]]
 name = "pxfm"

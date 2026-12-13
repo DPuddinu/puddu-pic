@@ -10,6 +10,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 jpeg-decoder = { version = "0.3", default-features = false }
 kamadak-exif = { version = "0.6", default-features = false }
 little_exif = { version = "0.6", default-features = false }
+moxcms = "0.8"
 rayon = { version = "1", default-features = false }
 zune-core = "0.5"
 zune-jpeg = "0.5"

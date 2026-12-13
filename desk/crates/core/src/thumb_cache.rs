@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use crate::decode::{Raster, decode_fit, decode_jpeg_bytes_with_orientation};
 use crate::index::PhotoId;
 
-const CACHE_VERSION: u32 = 3;
+const CACHE_VERSION: u32 = 4;
 const MIN_EXIF_THUMB_EDGE: u32 = 96;
 
 pub fn cache_dir() -> PathBuf {

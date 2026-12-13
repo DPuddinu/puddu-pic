@@ -1,13 +1,14 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use gpui::{
-    App, Application, Bounds, Context, FocusHandle, Focusable, KeyBinding, ObjectFit, RenderImage,
+    App, Application, Bounds, Context, FocusHandle, Focusable, KeyBinding, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, RenderImage,
     ScrollWheelEvent, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, actions,
-    div, img, prelude::*, px, rgb, size,
+    div, img, prelude::*, px, relative, rgb, size,
 };
 use image::{Frame, RgbaImage};
 use puddupic_core::{
@@ -32,6 +33,8 @@ actions!(
         Rate4,
         Rate5,
         ToggleKeep,
+        SelectAll,
+        DeselectAll,
         ToggleCompare,
         ExitCompare
     ]
@@ -52,7 +55,6 @@ enum Mode {
     Review,
     Scrematura,
     Compress,
-    Upload,
 }
 
 impl Mode {
@@ -61,16 +63,14 @@ impl Mode {
             Self::Review => "Review",
             Self::Scrematura => "Cull",
             Self::Compress => "Compress",
-            Self::Upload => "Upload",
         }
     }
 
-    fn all() -> [Mode; 4] {
+    fn all() -> [Mode; 3] {
         [
             Self::Review,
             Self::Scrematura,
             Self::Compress,
-            Self::Upload,
         ]
     }
 }
@@ -145,6 +145,11 @@ struct AppState {
     compress: Option<CompressSession>,
     view_filter: ViewFilter,
     pair_sync: bool,
+    zoom: f32,
+    pan_x: f32,
+    pan_y: f32,
+    dragging: bool,
+    drag_last: Option<Point<Pixels>>,
 }
 
 impl AppState {
@@ -174,7 +179,20 @@ impl AppState {
             compress: None,
             view_filter: ViewFilter::Both,
             pair_sync: true,
+            zoom: 1.0,
+            pan_x: 0.0,
+            pan_y: 0.0,
+            dragging: false,
+            drag_last: None,
         }
+    }
+
+    fn reset_zoom(&mut self) {
+        self.zoom = 1.0;
+        self.pan_x = 0.0;
+        self.pan_y = 0.0;
+        self.dragging = false;
+        self.drag_last = None;
     }
 
     fn rebuild_visible(&mut self) {
@@ -571,6 +589,87 @@ impl DeskRoot {
         cx.notify();
     }
 
+    fn select_all(&mut self, cx: &mut Context<Self>) {
+        let mut targets = Vec::with_capacity(self.state.visible.len());
+        for &raw_idx in &self.state.visible {
+            if let Some(meta) = self.state.index.get_index(raw_idx) {
+                targets.push((meta.id, meta.pair));
+            }
+        }
+        for (id, pair) in targets {
+            self.state.index.set_cull(id, Some(CullMark::Kept));
+            if self.state.pair_sync {
+                if let Some(sib_id) = pair {
+                    self.state.index.set_cull(sib_id, Some(CullMark::Kept));
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn deselect_all(&mut self, cx: &mut Context<Self>) {
+        let mut targets = Vec::with_capacity(self.state.visible.len());
+        for &raw_idx in &self.state.visible {
+            if let Some(meta) = self.state.index.get_index(raw_idx) {
+                targets.push((meta.id, meta.pair));
+            }
+        }
+        for (id, pair) in targets {
+            self.state.index.set_cull(id, None);
+            if self.state.pair_sync {
+                if let Some(sib_id) = pair {
+                    self.state.index.set_cull(sib_id, None);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn zoom_at(&mut self, zoom_in: bool, cx: &mut Context<Self>) {
+        let next = if zoom_in {
+            (self.state.zoom * 1.2).min(8.0)
+        } else {
+            (self.state.zoom / 1.2).max(1.0)
+        };
+        if next <= 1.02 {
+            self.state.reset_zoom();
+        } else {
+            let ratio = next / self.state.zoom;
+            self.state.zoom = next;
+            self.state.pan_x *= ratio;
+            self.state.pan_y *= ratio;
+        }
+        cx.notify();
+    }
+
+    fn start_pan(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.state.zoom > 1.0 {
+            self.state.dragging = true;
+            self.state.drag_last = Some(pos);
+            cx.notify();
+        }
+    }
+
+    fn move_pan(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        if !self.state.dragging || self.state.zoom <= 1.0 {
+            return;
+        }
+        if let Some(last) = self.state.drag_last {
+            self.state.pan_x += f32::from(pos.x - last.x);
+            self.state.pan_y += f32::from(pos.y - last.y);
+            self.state.drag_last = Some(pos);
+            cx.notify();
+        }
+    }
+
+    fn end_pan(&mut self, cx: &mut Context<Self>) {
+        if self.state.dragging {
+            self.state.dragging = false;
+            self.state.drag_last = None;
+            cx.notify();
+        }
+    }
+
     fn refine_cull_pass(&mut self, cx: &mut Context<Self>) {
         if self
             .state
@@ -786,6 +885,7 @@ impl DeskRoot {
             .unwrap_or_else(|| path.display().to_string())
             .into();
         self.state.queue_all_drops();
+        self.state.reset_zoom();
         self.state.rate_gen.clear();
         self.state.compare = None;
         self.state.cull = None;
@@ -888,6 +988,7 @@ impl DeskRoot {
             return;
         }
         self.state.cursor = clamped;
+        self.state.reset_zoom();
         if reveal_in_strip {
             self.ensure_cursor_in_strip();
         }
@@ -1052,6 +1153,7 @@ impl DeskRoot {
             return;
         };
         self.state.cursor = a;
+        self.state.reset_zoom();
         self.ensure_cursor_in_strip();
         self.state.compare = Some(CompareSession {
             a: id_a,
@@ -1518,6 +1620,9 @@ impl Render for DeskRoot {
         let pair_count = self.state.index.pair_count();
         let view_filter = self.state.view_filter;
         let pair_sync = self.state.pair_sync;
+        let zoom = self.state.zoom;
+        let pan_x = self.state.pan_x;
+        let pan_y = self.state.pan_y;
         let kept_count = self.state.index.kept_count();
         let cull_ui = self.state.cull.as_ref().map(|c| CullSidebarInfo {
             pass: c.pass,
@@ -1577,6 +1682,8 @@ impl Render for DeskRoot {
             .on_action(cx.listener(|this, _: &Rate4, _, cx| this.rate_current(4, cx)))
             .on_action(cx.listener(|this, _: &Rate5, _, cx| this.rate_current(5, cx)))
             .on_action(cx.listener(|this, _: &ToggleKeep, _, cx| this.toggle_keep(cx)))
+            .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_all(cx)))
+            .on_action(cx.listener(|this, _: &DeselectAll, _, cx| this.deselect_all(cx)))
             .on_action(cx.listener(|this, _: &ToggleCompare, _, cx| this.toggle_compare(cx)))
             .on_action(cx.listener(|this, _: &ExitCompare, _, cx| this.exit_compare(cx)))
             .child(header(mode, photo_count, cursor, &current_name, status, cx))
@@ -1612,12 +1719,32 @@ impl Render for DeskRoot {
                         )
                         .into_any_element()
                     } else {
-                        stage(preview, current_thumb, current_name, rating, current_kept)
-                            .into_any_element()
+                        stage(
+                            preview,
+                            current_thumb,
+                            current_name,
+                            rating,
+                            current_kept,
+                            zoom,
+                            pan_x,
+                            pan_y,
+                            cx,
+                        )
+                        .into_any_element()
                     }),
             )
             .child(filmstrip(thumbs, cursor, compare_a, compare_b, cx))
     }
+}
+
+fn desk_logo(edge: f32) -> impl IntoElement {
+    static LOGO: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
+        Arc::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Png,
+            include_bytes!("../assets/desk.png").to_vec(),
+        ))
+    });
+    img(LOGO.clone()).size(px(edge)).flex_shrink_0()
 }
 
 fn header(
@@ -1663,12 +1790,7 @@ fn header(
         .bg(rgb(0x2a2a2a))
         .border_b_1()
         .border_color(rgb(0x333333))
-        .child(
-            div()
-                .pr_4()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("PudduPic Desk"),
-        )
+        
         .children(tabs)
         .child(
             div()
@@ -2116,12 +2238,17 @@ fn sidebar(
         )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn stage(
     preview: Option<Arc<RenderImage>>,
     fallback_thumb: Option<Arc<RenderImage>>,
     current_name: String,
     rating: Option<u8>,
     kept: bool,
+    zoom: f32,
+    pan_x: f32,
+    pan_y: f32,
+    cx: &mut Context<DeskRoot>,
 ) -> impl IntoElement {
     div()
         .flex_1()
@@ -2135,7 +2262,67 @@ fn stage(
         .gap_3()
         .p_4()
         .bg(rgb(0x181818))
-        .child(preview_frame(preview, fallback_thumb, current_name))
+        .child(
+            div()
+                .id("stage-viewport")
+                .flex_1()
+                .w_full()
+                .min_w_0()
+                .min_h_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(0x141414))
+                .overflow_hidden()
+                .relative()
+                .when(zoom > 1.0, |el| el.cursor_pointer())
+                .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                    let delta = event.delta.pixel_delta(px(20.));
+                    if delta.y > px(0.) {
+                        this.zoom_at(true, cx);
+                    } else if delta.y < px(0.) {
+                        this.zoom_at(false, cx);
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                        this.start_pan(event.position, cx);
+                    }),
+                )
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                    this.move_pan(event.position, cx);
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                        this.end_pan(cx);
+                    }),
+                )
+                .child(zoomed_preview_content(
+                    preview,
+                    fallback_thumb,
+                    current_name,
+                    zoom,
+                    pan_x,
+                    pan_y,
+                ))
+                .when(zoom > 1.0, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .top_2()
+                            .right_2()
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .bg(rgb(0x222222))
+                            .text_xs()
+                            .text_color(rgb(0xcccccc))
+                            .child(format!("{zoom:.1}×")),
+                    )
+                }),
+        )
         .child(
             div()
                 .flex_shrink_0()
@@ -2157,6 +2344,41 @@ fn stage(
                     )
                 }),
         )
+}
+
+fn zoomed_preview_content(
+    preview: Option<Arc<RenderImage>>,
+    fallback_thumb: Option<Arc<RenderImage>>,
+    current_name: String,
+    zoom: f32,
+    pan_x: f32,
+    pan_y: f32,
+) -> impl IntoElement {
+    if zoom > 1.0 {
+        return div()
+            .w(relative(zoom))
+            .h(relative(zoom))
+            .flex_shrink_0()
+            .relative()
+            .left(px(pan_x))
+            .top(px(pan_y))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(match (preview, fallback_thumb) {
+                (Some(image), _) => img(image)
+                    .object_fit(ObjectFit::Contain)
+                    .size_full()
+                    .into_any_element(),
+                (None, Some(thumb)) => img(thumb)
+                    .object_fit(ObjectFit::Contain)
+                    .size_full()
+                    .into_any_element(),
+                (None, None) => div().into_any_element(),
+            })
+            .into_any_element();
+    }
+    preview_frame(preview, fallback_thumb, current_name).into_any_element()
 }
 
 fn compare_stage(
@@ -2323,13 +2545,10 @@ fn preview_frame(
                         .child("Loading…"),
                 )
                 .into_any_element(),
+            (None, None) if current_name.is_empty() => desk_logo(80.).into_any_element(),
             (None, None) => div()
                 .text_color(rgb(0x666666))
-                .child(if current_name.is_empty() {
-                    "Preview".into()
-                } else {
-                    format!("Loading {current_name}…")
-                })
+                .child(format!("Loading {current_name}…"))
                 .into_any_element(),
         })
 }
@@ -2475,6 +2694,10 @@ fn main() {
             KeyBinding::new("4", Rate4, Some("Desk")),
             KeyBinding::new("5", Rate5, Some("Desk")),
             KeyBinding::new("space", ToggleKeep, Some("Desk")),
+            KeyBinding::new("ctrl-a", SelectAll, Some("Desk")),
+            KeyBinding::new("cmd-a", SelectAll, Some("Desk")),
+            KeyBinding::new("ctrl-d", DeselectAll, Some("Desk")),
+            KeyBinding::new("cmd-d", DeselectAll, Some("Desk")),
             KeyBinding::new("c", ToggleCompare, Some("Desk")),
             KeyBinding::new("c", ToggleCompare, Some("Compare")),
             KeyBinding::new("escape", ExitCompare, Some("Compare")),
