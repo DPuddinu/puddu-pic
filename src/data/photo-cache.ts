@@ -1,11 +1,11 @@
 import 'server-only';
 
 import { cacheLife, cacheTag } from 'next/cache';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, sql } from 'drizzle-orm';
 import { photoDisplayKey, r2PublicUrl } from '@/data/media';
 import { galleryPhotoFilterConditions } from '@/data/photo-filters';
 import { db } from '@/db';
-import { photos, ratings } from '@/db/schema';
+import { photos } from '@/db/schema';
 import type { GalleryPhotoDto } from '@/features/gallery/lib/gallery-photos';
 
 export type PhotoPage = {
@@ -16,7 +16,6 @@ export type PhotoPage = {
 
 export async function getCachedPhotosPaginated(args: {
   galleryId: string;
-  clientFingerprint?: string;
   limit: number;
   offset: number;
   sortOrder?: string;
@@ -27,12 +26,11 @@ export async function getCachedPhotosPaginated(args: {
   'use cache';
   cacheTag(
     `photos-${args.galleryId}`,
-    `photos-${args.galleryId}-${args.sortOrder}-${args.minRating}-${args.color}-${args.searchTerm}-${args.clientFingerprint ?? ''}`,
+    `photos-${args.galleryId}-${args.sortOrder}-${args.minRating}-${args.color}-${args.searchTerm}`,
   );
   cacheLife('max');
 
-  const { galleryId, clientFingerprint, limit, offset, sortOrder, minRating, color, searchTerm } =
-    args;
+  const { galleryId, limit, offset, sortOrder, minRating, color, searchTerm } = args;
   const whereClause = galleryPhotoFilterConditions({ galleryId, minRating, color, searchTerm });
   const orderBy =
     sortOrder === 'rating-high'
@@ -55,36 +53,18 @@ export async function getCachedPhotosPaginated(args: {
       .where(and(...whereClause)),
   ]);
 
-  const page = await Promise.all(
-    results.map(async (photo) => {
-      let userRating = 0;
-      if (clientFingerprint) {
-        const rating = await db
-          .select()
-          .from(ratings)
-          .where(
-            and(eq(ratings.photoId, photo.id), eq(ratings.clientFingerprint, clientFingerprint)),
-          )
-          .then((res) => res[0]);
-        userRating = rating?.rating ?? 0;
-      }
-
-      return {
-        id: photo.id,
-        url: r2PublicUrl(photoDisplayKey(photo)),
-        blurDataUrl: photo.blurDataUrl,
-        avgRating: photo.avgRating ?? 0,
-        userRating,
-        totalRatings: photo.totalRatings ?? 0,
-        color: photo.color,
-        caption: photo.caption,
-        filename: photo.filename,
-      };
-    }),
-  );
-
   return {
-    page,
+    page: results.map((photo) => ({
+      id: photo.id,
+      url: r2PublicUrl(photoDisplayKey(photo)),
+      blurDataUrl: photo.blurDataUrl,
+      avgRating: photo.avgRating ?? 0,
+      userRating: 0,
+      totalRatings: photo.totalRatings ?? 0,
+      color: photo.color,
+      caption: photo.caption,
+      filename: photo.filename,
+    })),
     hasMore: results.length === limit,
     totalCount: Number(countRows[0]?.count ?? 0),
   };

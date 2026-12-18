@@ -7,6 +7,8 @@ export type GalleryDownloadFilters = {
   searchTerm?: string;
 };
 
+const ALLOWED_COLORS = new Set(['red', 'orange', 'yellow', 'green', 'blue']);
+
 export function parseGalleryDownloadFilters(input: {
   galleryId?: unknown;
   minRating?: unknown;
@@ -14,30 +16,35 @@ export function parseGalleryDownloadFilters(input: {
   searchTerm?: unknown;
 }): { filters: GalleryDownloadFilters } | { error: string; status: number } {
   const galleryId = typeof input.galleryId === 'string' ? input.galleryId.trim() : '';
-  if (!galleryId) {
+  if (!galleryId || galleryId.length > 128) {
     return { error: 'galleryId is required', status: 400 };
   }
 
   const minRatingParam = parseOptionalNumber(input.minRating);
   const minRating =
-    minRatingParam !== undefined && Number.isFinite(minRatingParam) ? minRatingParam : undefined;
+    minRatingParam !== undefined && Number.isInteger(minRatingParam) ? minRatingParam : undefined;
   const color = typeof input.color === 'string' ? input.color : undefined;
-  const searchTerm = typeof input.searchTerm === 'string' ? input.searchTerm : undefined;
+  const rawSearch = typeof input.searchTerm === 'string' ? input.searchTerm.trim() : undefined;
+  const searchTerm = rawSearch ? rawSearch.slice(0, 200) || undefined : undefined;
 
   if (
     input.minRating !== undefined &&
     input.minRating !== null &&
     input.minRating !== '' &&
-    (minRating === undefined || minRating <= 0)
+    (minRating === undefined || minRating < 1 || minRating > 5)
   ) {
     return { error: 'Invalid minRating', status: 400 };
+  }
+
+  if (color && !ALLOWED_COLORS.has(color)) {
+    return { error: 'Invalid color', status: 400 };
   }
 
   return {
     filters: {
       galleryId,
       minRating,
-      color,
+      color: color || undefined,
       searchTerm,
     },
   };

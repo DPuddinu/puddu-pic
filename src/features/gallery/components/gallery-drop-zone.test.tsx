@@ -7,7 +7,13 @@ const uploadRequests: string[] = [];
 
 const { getR2UploadUrlAction, sendPhotoAction, createBlurDataUrl, toastError } = vi.hoisted(() => ({
   getR2UploadUrlAction:
-    vi.fn<(filename: string, contentType: string) => Promise<{ uploadUrl: string; key: string }>>(),
+    vi.fn<
+      (
+        filename: string,
+        contentType: string,
+        contentLength?: number,
+      ) => Promise<{ uploadUrl: string; key: string; contentType: string }>
+    >(),
   sendPhotoAction:
     vi.fn<
       (args: {
@@ -88,6 +94,7 @@ beforeEach(() => {
   getR2UploadUrlAction.mockResolvedValue({
     uploadUrl: 'https://uploads.test/put',
     key: 'photos/sample.jpg',
+    contentType: 'image/jpeg',
   });
   sendPhotoAction.mockResolvedValue();
   vi.stubGlobal('XMLHttpRequest', FakeUploadRequest);

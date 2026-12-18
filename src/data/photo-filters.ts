@@ -1,5 +1,10 @@
-import { type SQL, eq, like, or, sql } from 'drizzle-orm';
+import { type SQL, eq, sql } from 'drizzle-orm';
 import { photos } from '@/db/schema';
+
+function likeContainsPattern(term: string) {
+  const escaped = term.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_');
+  return `%${escaped}%`;
+}
 
 export function galleryPhotoFilterConditions(args: {
   galleryId: string;
@@ -18,14 +23,14 @@ export function galleryPhotoFilterConditions(args: {
   }
 
   if (args.searchTerm) {
-    const searchPattern = `%${args.searchTerm}%`;
-    const searchCondition = or(
-      like(photos.filename, searchPattern),
-      like(photos.caption, searchPattern),
-    );
-    if (searchCondition) {
-      conditions.push(searchCondition);
+    const searchTerm = args.searchTerm.trim();
+    if (!searchTerm) {
+      return conditions;
     }
+    const searchPattern = likeContainsPattern(searchTerm);
+    conditions.push(
+      sql`(${photos.filename} LIKE ${searchPattern} ESCAPE '\\' OR ${photos.caption} LIKE ${searchPattern} ESCAPE '\\')`,
+    );
   }
 
   return conditions;

@@ -46,20 +46,22 @@ export async function getAdminGalleries(): Promise<GalleryListItem[]> {
 export async function createGallery(name: string): Promise<GalleryMutationResult> {
   await requireAdmin();
 
-  let slug = name
-    .toLowerCase()
-    .replaceAll(/[^\w\s-]/g, '')
-    .replaceAll(/[\s_-]+/g, '-')
-    .replaceAll(/^-+|-+$/g, '');
+  const baseSlug =
+    name
+      .toLowerCase()
+      .replaceAll(/[^\w\s-]/g, '')
+      .replaceAll(/[\s_-]+/g, '-')
+      .replaceAll(/^-+|-+$/g, '') || 'gallery';
 
-  const existing = await db
-    .select()
-    .from(galleries)
-    .where(eq(galleries.slug, slug))
-    .then((res) => res[0]);
-
-  if (existing) {
-    slug = `${slug}-${Math.random().toString(36).substring(2, 6)}`;
+  let slug = baseSlug;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const existing = await db
+      .select({ id: galleries.id })
+      .from(galleries)
+      .where(eq(galleries.slug, slug))
+      .then((res) => res[0]);
+    if (!existing) break;
+    slug = `${baseSlug}-${Math.random().toString(36).substring(2, 6)}`;
   }
 
   const [newGallery] = await db.insert(galleries).values({ name, slug }).returning();
@@ -99,13 +101,12 @@ export async function deleteGallery(id: string): Promise<{ slug: string | null }
     db.select().from(galleryDownloadJobs).where(eq(galleryDownloadJobs.galleryId, id)),
   ]);
 
+  await db.delete(galleries).where(eq(galleries.id, id));
   await Promise.all([
     ...galleryPhotos.map((photo) =>
       deleteStoredKeys([photo.r2Key, photo.previewR2Key, photo.floatCacheR2Key]),
     ),
     ...downloadJobs.map((job) => deleteStoredKeys([job.r2Key])),
   ]);
-
-  await db.delete(galleries).where(eq(galleries.id, id));
   return { slug: existing?.slug ?? null };
 }

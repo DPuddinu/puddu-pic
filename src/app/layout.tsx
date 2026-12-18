@@ -7,6 +7,7 @@ import { ThemeProvider } from '@/shared/components/providers/theme-provider';
 import { Toaster } from '@/shared/ui/sonner';
 import { ClientSessionProvider } from '@/shared/components/providers/client-session';
 import { verifySession } from '@/data/session';
+import { readGalleryFingerprintId } from '@/data/gallery-fingerprint';
 import './globals.css';
 
 const geistSans = Geist({
@@ -49,7 +50,12 @@ export const viewport: Viewport = {
 
 async function SessionBoundary({ children }: Readonly<{ children: React.ReactNode }>) {
   const { isAdmin } = await verifySession();
-  return <ClientSessionProvider isAdmin={isAdmin}>{children}</ClientSessionProvider>;
+  const fingerprint = (await readGalleryFingerprintId()) ?? null;
+  return (
+    <ClientSessionProvider isAdmin={isAdmin} fingerprint={fingerprint}>
+      {children}
+    </ClientSessionProvider>
+  );
 }
 
 export default function RootLayout({

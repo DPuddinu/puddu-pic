@@ -11,6 +11,8 @@ import {
   updatePhotoColor,
 } from '@/data/photos';
 import { getStorageUsage } from '@/data/storage';
+import { assertDownloadAllowed } from '@/data/download-limit';
+import { issueGalleryFingerprint, readGalleryFingerprintId } from '@/data/gallery-fingerprint';
 
 export async function sendPhotoAction(args: {
   r2Key?: string;
@@ -33,7 +35,8 @@ export async function ratePhotoAction(args: {
   rating: number;
   clientFingerprint: string;
 }) {
-  const result = await ratePhoto(args);
+  const fingerprint = await issueGalleryFingerprint();
+  const result = await ratePhoto({ ...args, clientFingerprint: fingerprint.id });
   if (result.galleryId) {
     updateTag(`photos-${result.galleryId}`);
   }
@@ -83,7 +86,8 @@ export async function listPhotosPaginatedAction(args: {
   color?: string;
   searchTerm?: string;
 }) {
-  return listPhotosPaginated(args);
+  const fingerprint = (await readGalleryFingerprintId()) ?? (await issueGalleryFingerprint()).id;
+  return listPhotosPaginated({ ...args, clientFingerprint: fingerprint });
 }
 
 export async function listFilteredPhotoFilenamesAction(args: {
@@ -96,6 +100,7 @@ export async function listFilteredPhotoFilenamesAction(args: {
 }
 
 export async function getPhotoDownloadUrlAction(photoId: string) {
+  await assertDownloadAllowed('photo');
   return getPhotoDownloadUrl(photoId);
 }
 

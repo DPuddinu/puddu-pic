@@ -31,9 +31,13 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
     onProgress: (loaded: number, total: number) => void,
   ): Promise<void> => {
     if (!galleryId) throw new Error('No gallery selected');
-    const contentType = file.type || 'application/octet-stream';
+    const requestedType = file.type || 'application/octet-stream';
     const blurDataUrlPromise = createBlurDataUrl(file);
-    const { uploadUrl, key } = await getR2UploadUrlAction(file.name, contentType);
+    const { uploadUrl, key, contentType } = await getR2UploadUrlAction(
+      file.name,
+      requestedType,
+      file.size,
+    );
 
     const xhr = new XMLHttpRequest();
     const promise = new Promise<void>((resolve, reject) => {

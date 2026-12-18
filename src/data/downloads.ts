@@ -7,7 +7,14 @@ import { galleries, photos } from '@/db/schema';
 import { and, eq } from 'drizzle-orm';
 
 export function photoDownloadFilename(filename: string | null, r2Key: string) {
-  return filename || r2Key.split('/').pop() || 'photo.jpg';
+  const raw = filename || r2Key.split('/').pop() || 'photo.jpg';
+  return (
+    raw
+      .replaceAll('\\', '/')
+      .split('/')
+      .pop()
+      ?.replaceAll(/[\r\n"]/g, '_') || 'photo.jpg'
+  );
 }
 
 export function uniqueDownloadFilename(filename: string, used: Map<string, number>) {

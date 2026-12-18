@@ -10,6 +10,7 @@ Copy the example below into `.env.local` and fill in your values:
 # Admin Credentials
 ADMIN_USERNAME=admin
 ADMIN_PASSWORD=your-password
+JWT_SECRET=generate-at-least-32-random-characters
 
 TURSO_CONNECTION_URL=libsql://your-db.turso.io
 TURSO_AUTH_TOKEN=your-turso-auth-token

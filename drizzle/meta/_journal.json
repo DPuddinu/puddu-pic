@@ -8,6 +8,20 @@
       "when": 1784298734712,
       "tag": "0000_mature_james_howlett",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797599000000,
+      "tag": "0001_auth_uploads_constraints",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797602000000,
+      "tag": "0002_security_limits_leases",
+      "breakpoints": true
     }
   ]
 }

@@ -6,6 +6,7 @@ import {
   GetObjectCommand,
   DeleteObjectCommand,
   HeadObjectCommand,
+  NotFound,
   ListObjectsV2Command,
   CreateMultipartUploadCommand,
   UploadPartCommand,
@@ -42,15 +43,52 @@ function requireBucketName() {
 
 export type R2CompletedPart = { ETag: string; PartNumber: number };
 
-export async function getR2UploadUrl(filename: string, contentType: string) {
+function isR2NotFound(error: unknown) {
+  if (error instanceof NotFound) return true;
+  if (typeof error !== 'object' || error === null) return false;
+  if ('name' in error && (error.name === 'NotFound' || error.name === 'NoSuchKey')) {
+    return true;
+  }
+  if (!('$metadata' in error) || typeof error.$metadata !== 'object' || error.$metadata === null) {
+    return false;
+  }
+  return 'httpStatusCode' in error.$metadata && error.$metadata.httpStatusCode === 404;
+}
+
+export async function r2ObjectExists(key: string) {
+  return Boolean(await headR2Object(key));
+}
+
+export async function headR2Object(key: string) {
+  const client = getR2Client();
+  const bucketName = requireBucketName();
+  try {
+    const result = await client.send(
+      new HeadObjectCommand({
+        Bucket: bucketName,
+        Key: key,
+      }),
+    );
+    return {
+      contentLength: result.ContentLength ?? 0,
+      contentType: result.ContentType ?? '',
+    };
+  } catch (error) {
+    if (isR2NotFound(error)) return null;
+    throw error;
+  }
+}
+
+export async function getR2UploadUrl(filename: string, contentType: string, contentLength: number) {
   const client = getR2Client();
   const bucketName = requireBucketName();
 
-  const key = `${Date.now()}-${filename}`;
+  const key = `${Date.now()}-${crypto.randomUUID()}-${filename}`;
   const command = new PutObjectCommand({
     Bucket: bucketName,
     Key: key,
     ContentType: contentType,
+    ContentLength: contentLength,
   });
 
   const uploadUrl = await getSignedUrl(client, command, { expiresIn: 3600 });

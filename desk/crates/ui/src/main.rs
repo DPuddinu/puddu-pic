@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -40,8 +42,8 @@ actions!(
     ]
 );
 
-const PREVIEW_MAX_EDGE: u32 = 1600;
-const PREVIEW_CACHE_CAP: usize = 7;
+const PREVIEW_MAX_EDGE: u32 = 4096;
+const PREVIEW_CACHE_CAP: usize = 5;
 const THUMB_MAX_EDGE: u32 = 160;
 const FILMSTRIP_VISIBLE: usize = 16;
 const THUMB_PREFETCH_HALF: usize = 16;
@@ -1420,7 +1422,7 @@ impl DeskRoot {
         }
         let len = self.state.visible.len();
         let cursor = self.state.cursor;
-        let candidates = [cursor + 1, cursor.saturating_sub(1), cursor + 2];
+        let candidates = [cursor + 1, cursor.saturating_sub(1)];
         let folder_gen = self.state.folder_gen;
 
         for idx in candidates {

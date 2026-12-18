@@ -16,10 +16,16 @@ export function createFingerprintId(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+const FINGERPRINT_RE = /^[A-Za-z0-9._:-]+$/;
+
+function isUsableFingerprint(value: string) {
+  return value.length > 0 && value.length <= 200 && FINGERPRINT_RE.test(value);
+}
+
 export function ensureFingerprint(): string {
   try {
     const existing = localStorage.getItem(STORAGE_KEY);
-    if (existing) return existing;
+    if (existing && isUsableFingerprint(existing)) return existing;
     const id = createFingerprintId();
     localStorage.setItem(STORAGE_KEY, id);
     return id;

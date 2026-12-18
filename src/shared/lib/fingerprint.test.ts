@@ -24,6 +24,19 @@ describe('fingerprint', () => {
     vi.unstubAllGlobals();
   });
 
+  it('replaces a stored fingerprint with invalid characters', () => {
+    const getItem = vi.fn<() => string>(() => 'bad/id');
+    const setItem = vi.fn<(key: string, value: string) => void>();
+    vi.stubGlobal('localStorage', { getItem, setItem });
+    vi.stubGlobal('crypto', {
+      randomUUID: () => '550e8400-e29b-41d4-a716-446655440000',
+    });
+
+    expect(ensureFingerprint()).toBe('550e8400-e29b-41d4-a716-446655440000');
+    expect(setItem).toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   it('falls back when localStorage throws', () => {
     vi.stubGlobal('localStorage', {
       getItem: () => {

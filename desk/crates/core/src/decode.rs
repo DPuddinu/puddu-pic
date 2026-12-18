@@ -6,7 +6,7 @@ use exif::{In, Reader as ExifReader, Tag};
 use image::imageops::FilterType;
 use image::{DynamicImage, GenericImageView};
 use jpeg_decoder::{Decoder as JpegFallbackDecoder, PixelFormat};
-use moxcms::{ColorProfile, Layout, TransformOptions};
+use moxcms::{ColorProfile, Layout, RenderingIntent, TransformOptions};
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
@@ -308,6 +308,13 @@ fn extract_jpeg_icc(data: &[u8]) -> Option<Vec<u8>> {
     decoder.icc_profile()
 }
 
+fn display_transform_options() -> TransformOptions {
+    TransformOptions {
+        rendering_intent: RenderingIntent::RelativeColorimetric,
+        ..TransformOptions::default()
+    }
+}
+
 fn apply_icc_to_srgb(pixels: &mut [u8], layout: Layout, icc_bytes: &[u8]) {
     let Ok(src_profile) = ColorProfile::new_from_slice(icc_bytes) else {
         return;
@@ -317,7 +324,7 @@ fn apply_icc_to_srgb(pixels: &mut [u8], layout: Layout, icc_bytes: &[u8]) {
         layout,
         &dst_profile,
         layout,
-        TransformOptions::default(),
+        display_transform_options(),
     ) else {
         return;
     };
@@ -336,7 +343,7 @@ fn apply_icc_bgra_to_srgb(bgra: &mut [u8], icc_bytes: &[u8]) {
         Layout::Rgba,
         &dst_profile,
         Layout::Rgba,
-        TransformOptions::default(),
+        display_transform_options(),
     ) else {
         return;
     };
@@ -726,6 +733,9 @@ mod tests {
 
         let preview = decode_jpeg_bytes(&jpeg, 300).unwrap();
         assert_eq!((preview.width, preview.height), (300, 200));
+
+        let native = decode_jpeg_bytes(&jpeg, u32::MAX).unwrap();
+        assert_eq!((native.width, native.height), (600, 400));
 
         let portrait = {
             let mut buf = Vec::new();

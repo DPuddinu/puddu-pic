@@ -6,7 +6,13 @@ const uploadRequests: string[] = [];
 
 const { getR2UploadUrlAction, sendPhotoAction, createBlurDataUrl } = vi.hoisted(() => ({
   getR2UploadUrlAction:
-    vi.fn<(filename: string, contentType: string) => Promise<{ uploadUrl: string; key: string }>>(),
+    vi.fn<
+      (
+        filename: string,
+        contentType: string,
+        contentLength?: number,
+      ) => Promise<{ uploadUrl: string; key: string; contentType: string }>
+    >(),
   sendPhotoAction:
     vi.fn<
       (args: {
@@ -62,6 +68,7 @@ beforeEach(() => {
   getR2UploadUrlAction.mockResolvedValue({
     uploadUrl: 'https://uploads.test/put',
     key: 'photos/sample.jpg',
+    contentType: 'image/jpeg',
   });
   sendPhotoAction.mockResolvedValue();
   vi.stubGlobal('XMLHttpRequest', FakeUploadRequest);
@@ -84,7 +91,7 @@ test('uploads a photo through the mocked presign and save actions', async () => 
       filename: 'sample.jpg',
     });
   });
-  expect(getR2UploadUrlAction).toHaveBeenCalledWith('sample.jpg', 'image/jpeg');
+  expect(getR2UploadUrlAction).toHaveBeenCalledWith('sample.jpg', 'image/jpeg', 5);
   expect(uploadRequests).toEqual(['https://uploads.test/put']);
   expect(onUploadComplete).toHaveBeenCalled();
   expect(screen.getByRole('button', { name: 'Upload' })).toBeTruthy();

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { verifySession } from '@/data/session';
+import { parseJsonObject, withApiHandler } from '@/data/api-http';
 import { parseGalleryDownloadFilters } from '@/features/gallery/lib/gallery-download-params';
 import {
   getGalleryDownloadMeta,
@@ -9,6 +9,7 @@ import {
   uniqueDownloadFilename,
 } from '@/data/downloads';
 import { galleryZipStream } from '@/features/gallery/lib/gallery-zip-stream';
+import { assertDownloadAllowed } from '@/data/download-limit';
 
 export const maxDuration = 300;
 
@@ -18,8 +19,6 @@ async function buildZipResponse(input: {
   color?: unknown;
   searchTerm?: unknown;
 }) {
-  await verifySession();
-
   const parsed = parseGalleryDownloadFilters(input);
   if ('error' in parsed) {
     return NextResponse.json({ error: parsed.error }, { status: parsed.status });
@@ -34,6 +33,13 @@ async function buildZipResponse(input: {
   const photos = await listGalleryDownloadPhotos(filters);
   if (photos.length === 0) {
     return NextResponse.json({ error: 'No photos to download' }, { status: 404 });
+  }
+
+  if (photos.length > 100) {
+    return NextResponse.json(
+      { error: 'Too many photos for streamed ZIP; use a download job' },
+      { status: 400 },
+    );
   }
 
   const zipName = `${sanitizeZipBasename(gallery.name)}.zip`;
@@ -56,31 +62,27 @@ async function buildZipResponse(input: {
 }
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  return buildZipResponse({
-    galleryId: searchParams.get('galleryId'),
-    minRating: searchParams.get('minRating'),
-    color: searchParams.get('color'),
-    searchTerm: searchParams.get('searchTerm'),
+  return withApiHandler(request, async () => {
+    await assertDownloadAllowed('zip', request);
+    const { searchParams } = new URL(request.url);
+    return buildZipResponse({
+      galleryId: searchParams.get('galleryId'),
+      minRating: searchParams.get('minRating'),
+      color: searchParams.get('color'),
+      searchTerm: searchParams.get('searchTerm'),
+    });
   });
 }
 
 export async function POST(request: Request) {
-  let body: Record<string, unknown>;
-  try {
-    const raw: unknown = await request.json();
-    if (typeof raw !== 'object' || raw === null) {
-      return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
-    }
-    body = raw as Record<string, unknown>;
-  } catch {
-    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
-  }
-
-  return buildZipResponse({
-    galleryId: body.galleryId,
-    minRating: body.minRating,
-    color: body.color,
-    searchTerm: body.searchTerm,
+  return withApiHandler(request, async () => {
+    await assertDownloadAllowed('zip', request);
+    const body = await parseJsonObject(request);
+    return buildZipResponse({
+      galleryId: body.galleryId,
+      minRating: body.minRating,
+      color: body.color,
+      searchTerm: body.searchTerm,
+    });
   });
 }

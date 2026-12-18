@@ -8,9 +8,9 @@ test('display rating prefers the user vote, otherwise the average', () => {
 });
 
 test('optimistic rating updates average when inserting, changing, or clearing', () => {
-  expect(
-    getNextOptimisticRatingState({ avgRating: 4, totalRatings: 1, userRating: 0 }, 5),
-  ).toEqual({ avgRating: 4.5, totalRatings: 2, userRating: 5 });
+  expect(getNextOptimisticRatingState({ avgRating: 4, totalRatings: 1, userRating: 0 }, 5)).toEqual(
+    { avgRating: 4.5, totalRatings: 2, userRating: 5 },
+  );
 
   expect(
     getNextOptimisticRatingState({ avgRating: 4.5, totalRatings: 2, userRating: 5 }, 3),

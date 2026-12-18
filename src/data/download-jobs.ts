@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { eq } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import { ZipArchive } from 'archiver';
 import { db } from '@/db';
 import { galleryDownloadJobs } from '@/db/schema';
@@ -11,7 +11,10 @@ import {
   sanitizeZipBasename,
   uniqueDownloadFilename,
 } from '@/data/downloads';
-import type { GalleryDownloadFilters } from '@/features/gallery/lib/gallery-download-params';
+import {
+  parseGalleryDownloadFilters,
+  type GalleryDownloadFilters,
+} from '@/features/gallery/lib/gallery-download-params';
 import { fillArchive } from '@/features/gallery/lib/gallery-zip-stream';
 import { pipeReadableToR2Multipart } from '@/data/r2-multipart-sink';
 import { deleteR2Object, getR2DownloadUrl } from '@/data/r2';
@@ -28,8 +31,27 @@ function timestampMs(value: Date | number) {
   return value instanceof Date ? value.getTime() : value;
 }
 
+async function sweepExpiredDownloadJobs() {
+  const expired = await db
+    .select()
+    .from(galleryDownloadJobs)
+    .where(lt(galleryDownloadJobs.expiresAt, new Date()));
+
+  for (const job of expired) {
+    if (job.r2Key) {
+      try {
+        await deleteR2Object(job.r2Key);
+      } catch {
+        // ignore cleanup errors
+      }
+    }
+    await db.delete(galleryDownloadJobs).where(eq(galleryDownloadJobs.id, job.id));
+  }
+}
+
 export async function createGalleryDownloadJob(filters: GalleryDownloadFilters) {
   await verifySession();
+  await sweepExpiredDownloadJobs();
   const gallery = await getGalleryDownloadMeta(filters.galleryId);
   if (!gallery) {
     throw new Error('Gallery not found');
@@ -38,6 +60,34 @@ export async function createGalleryDownloadJob(filters: GalleryDownloadFilters) 
   const photos = await readGalleryDownloadPhotos(filters);
   if (photos.length === 0) {
     throw new Error('No photos to download');
+  }
+
+  const windowStart = new Date(Date.now() - 15 * 60 * 1000);
+  const recentCount = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(galleryDownloadJobs)
+    .where(
+      and(
+        eq(galleryDownloadJobs.galleryId, filters.galleryId),
+        gte(galleryDownloadJobs.createdAt, windowStart),
+      ),
+    )
+    .then((rows) => Number(rows[0]?.count ?? 0));
+  if (recentCount >= 5) {
+    throw new Error('Too many download jobs');
+  }
+
+  const activeJobs = await db
+    .select({ id: galleryDownloadJobs.id })
+    .from(galleryDownloadJobs)
+    .where(
+      and(
+        eq(galleryDownloadJobs.galleryId, filters.galleryId),
+        inArray(galleryDownloadJobs.status, ['pending', 'processing']),
+      ),
+    );
+  if (activeJobs.length >= 3) {
+    throw new Error('Too many download jobs');
   }
 
   const zipName = `${sanitizeZipBasename(gallery.name)}.zip`;
@@ -66,7 +116,58 @@ export async function createGalleryDownloadJob(filters: GalleryDownloadFilters) 
     throw new Error('Failed to create download job');
   }
 
+  const activeAfterInsert = await db
+    .select({ id: galleryDownloadJobs.id })
+    .from(galleryDownloadJobs)
+    .where(
+      and(
+        eq(galleryDownloadJobs.galleryId, filters.galleryId),
+        inArray(galleryDownloadJobs.status, ['pending', 'processing']),
+      ),
+    )
+    .orderBy(asc(galleryDownloadJobs.createdAt), asc(galleryDownloadJobs.id));
+  const rank = activeAfterInsert.findIndex((activeJob) => activeJob.id === job.id);
+  const recentAfterInsert = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(galleryDownloadJobs)
+    .where(
+      and(
+        eq(galleryDownloadJobs.galleryId, filters.galleryId),
+        gte(galleryDownloadJobs.createdAt, windowStart),
+      ),
+    )
+    .then((rows) => Number(rows[0]?.count ?? 0));
+  if (rank >= 3 || recentAfterInsert > 5) {
+    await db.delete(galleryDownloadJobs).where(eq(galleryDownloadJobs.id, job.id));
+    throw new Error('Too many download jobs');
+  }
+
   return job;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseStoredFilters(filtersJson: string): GalleryDownloadFilters {
+  const parsed: unknown = JSON.parse(filtersJson);
+  if (!isRecord(parsed)) {
+    throw new Error('Invalid filters');
+  }
+  const result = parseGalleryDownloadFilters({
+    galleryId: parsed.galleryId,
+    minRating: parsed.minRating,
+    color: parsed.color,
+    searchTerm: parsed.searchTerm,
+  });
+  if ('error' in result) {
+    throw new Error('Invalid filters');
+  }
+  return result.filters;
+}
+
+function jobLeaseWhere(jobId: string, leaseId: string) {
+  return and(eq(galleryDownloadJobs.id, jobId), eq(galleryDownloadJobs.leaseId, leaseId));
 }
 
 async function loadJob(jobId: string) {
@@ -91,6 +192,31 @@ export async function processGalleryDownloadJob(jobId: string) {
     return;
   }
 
+  const leaseId = crypto.randomUUID();
+  if (job.status === 'pending') {
+    const claimed = await db
+      .update(galleryDownloadJobs)
+      .set({ status: 'processing', leaseId, updatedAt: new Date(), error: null })
+      .where(and(eq(galleryDownloadJobs.id, jobId), eq(galleryDownloadJobs.status, 'pending')))
+      .returning({ id: galleryDownloadJobs.id });
+    if (claimed.length === 0) return;
+  } else if (job.status === 'processing') {
+    const claimed = await db
+      .update(galleryDownloadJobs)
+      .set({ leaseId, updatedAt: new Date(), error: null })
+      .where(
+        and(
+          eq(galleryDownloadJobs.id, jobId),
+          eq(galleryDownloadJobs.status, 'processing'),
+          lt(galleryDownloadJobs.updatedAt, new Date(Date.now() - 60_000)),
+        ),
+      )
+      .returning({ id: galleryDownloadJobs.id });
+    if (claimed.length === 0) return;
+  } else {
+    return;
+  }
+
   const now = new Date();
   if (timestampMs(job.expiresAt) <= now.getTime()) {
     if (job.r2Key) {
@@ -100,22 +226,18 @@ export async function processGalleryDownloadJob(jobId: string) {
         // ignore cleanup errors
       }
     }
-    await db.delete(galleryDownloadJobs).where(eq(galleryDownloadJobs.id, jobId));
+    await db.delete(galleryDownloadJobs).where(jobLeaseWhere(jobId, leaseId));
     return;
   }
 
   await db
     .update(galleryDownloadJobs)
     .set({ status: 'processing', updatedAt: now, error: null })
-    .where(eq(galleryDownloadJobs.id, jobId));
+    .where(jobLeaseWhere(jobId, leaseId));
 
   let filters: GalleryDownloadFilters;
   try {
-    const parsed: unknown = JSON.parse(job.filtersJson);
-    if (typeof parsed !== 'object' || parsed === null) {
-      throw new Error('Invalid filters');
-    }
-    filters = parsed as GalleryDownloadFilters;
+    filters = parseStoredFilters(job.filtersJson);
   } catch {
     await db
       .update(galleryDownloadJobs)
@@ -124,7 +246,7 @@ export async function processGalleryDownloadJob(jobId: string) {
         error: 'Invalid job filters',
         updatedAt: new Date(),
       })
-      .where(eq(galleryDownloadJobs.id, jobId));
+      .where(jobLeaseWhere(jobId, leaseId));
     return;
   }
 
@@ -137,7 +259,7 @@ export async function processGalleryDownloadJob(jobId: string) {
         error: 'No photos to download',
         updatedAt: new Date(),
       })
-      .where(eq(galleryDownloadJobs.id, jobId));
+      .where(jobLeaseWhere(jobId, leaseId));
     return;
   }
 
@@ -152,6 +274,12 @@ export async function processGalleryDownloadJob(jobId: string) {
 
   const r2Key = job.r2Key ?? `downloads/${filters.galleryId}/${jobId}.zip`;
   const archive = new ZipArchive({ store: true });
+  const heartbeat = setInterval(() => {
+    void db
+      .update(galleryDownloadJobs)
+      .set({ updatedAt: new Date() })
+      .where(jobLeaseWhere(jobId, leaseId));
+  }, 15_000);
 
   try {
     const uploadPromise = pipeReadableToR2Multipart({
@@ -172,7 +300,7 @@ export async function processGalleryDownloadJob(jobId: string) {
             nextIndex: processedCount,
             updatedAt: new Date(),
           })
-          .where(eq(galleryDownloadJobs.id, jobId));
+          .where(jobLeaseWhere(jobId, leaseId));
       },
     ).catch((error: unknown) => {
       if (!archive.destroyed) {
@@ -194,7 +322,7 @@ export async function processGalleryDownloadJob(jobId: string) {
         updatedAt: new Date(),
         error: null,
       })
-      .where(eq(galleryDownloadJobs.id, jobId));
+      .where(jobLeaseWhere(jobId, leaseId));
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Zip job failed';
     await db
@@ -204,7 +332,9 @@ export async function processGalleryDownloadJob(jobId: string) {
         error: message,
         updatedAt: new Date(),
       })
-      .where(eq(galleryDownloadJobs.id, jobId));
+      .where(jobLeaseWhere(jobId, leaseId));
+  } finally {
+    clearInterval(heartbeat);
   }
 }
 
@@ -243,7 +373,7 @@ export async function galleryDownloadJobPublicView(jobId: string) {
     zipName: job.zipName,
     photoCount: job.photoCount,
     processedCount: job.processedCount,
-    error: job.error,
+    error: job.error ? 'Download job failed' : null,
     downloadUrl,
   };
 }
