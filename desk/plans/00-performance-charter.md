@@ -1,4 +1,4 @@
-# Performance charter — PudduPic Desk
+# Performance charter — PudduPics Desk
 
 **Non-negotiable product priority:** small binary, low RAM, high throughput. Every phase plan inherits this. If a feature and a perf/size constraint conflict, prefer the constraint and cut scope.
 

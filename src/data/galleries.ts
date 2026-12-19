@@ -8,6 +8,7 @@ import {
   type GallerySummary,
 } from '@/data/gallery-cache';
 import { deleteR2Object } from '@/data/r2';
+import { DuplicateGalleryNameError, isDuplicateGalleryName } from '@/data/gallery-name';
 import { requireAdmin, verifySession } from '@/data/session';
 import { db } from '@/db';
 import { galleries, galleryDownloadJobs, photos } from '@/db/schema';
@@ -46,6 +47,16 @@ export async function getAdminGalleries(): Promise<GalleryListItem[]> {
 export async function createGallery(name: string): Promise<GalleryMutationResult> {
   await requireAdmin();
 
+  const existingNames = await db.select({ name: galleries.name }).from(galleries);
+  if (
+    isDuplicateGalleryName(
+      name,
+      existingNames.map((row) => row.name),
+    )
+  ) {
+    throw new DuplicateGalleryNameError();
+  }
+
   const baseSlug =
     name
       .toLowerCase()
@@ -83,9 +94,22 @@ export async function updateGalleryName(
     .from(galleries)
     .where(eq(galleries.id, id))
     .then((res) => res[0]);
+  if (!existing) {
+    return { slug: null };
+  }
+
+  const existingNames = await db.select({ id: galleries.id, name: galleries.name }).from(galleries);
+  if (
+    isDuplicateGalleryName(
+      name,
+      existingNames.filter((row) => row.id !== id).map((row) => row.name),
+    )
+  ) {
+    throw new DuplicateGalleryNameError();
+  }
 
   await db.update(galleries).set({ name }).where(eq(galleries.id, id));
-  return { slug: existing?.slug ?? null };
+  return { slug: existing.slug };
 }
 
 export async function deleteGallery(id: string): Promise<{ slug: string | null }> {

@@ -1,7 +1,7 @@
 'use client';
 
 import { Link, useTransitionRouter } from 'next-view-transitions';
-import { Camera, Search, LogOut, X } from 'lucide-react';
+import { Search, LogOut, X } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
 import { useClientSession } from '@/shared/components/providers/client-session';
 import { adminLogout } from '@/features/admin/actions/session';
@@ -71,7 +71,7 @@ export function Navbar() {
             href="/"
             className="flex shrink-0 cursor-pointer items-center gap-2 font-bold text-xl tracking-tight"
           >
-            <Camera className="size-6 text-primary" />
+            <img src="/icons/icon.svg" alt="" className="size-6" />
             <span className="truncate">PudduPics</span>
           </Link>
           {isAdmin && (

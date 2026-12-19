@@ -13,9 +13,12 @@ path = "src/main.rs"
 puddupic-core = { workspace = true }
 gpui = { workspace = true, features = ["windows-manifest"] }
 rfd = { version = "0.15", default-features = false }
-image = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 rayon = { version = "1", default-features = false }
 smallvec = { version = "1", default-features = false, features = ["const_generics"] }
+serde = { version = "1", default-features = false, features = ["derive"] }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+ureq = { version = "2.12", default-features = false, features = ["tls", "json"] }
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"

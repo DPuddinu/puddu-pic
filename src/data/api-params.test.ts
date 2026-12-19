@@ -5,8 +5,10 @@ import {
   parsePageLimit,
   parseRatingFilter,
   parsePageOffset,
+  parseOptionalRating,
   parseSearchTerm,
   parseSortOrder,
+  requireGalleryName,
   requireSlug,
 } from '@/data/api-params';
 
@@ -31,5 +33,20 @@ describe('api params', () => {
   it('caps offset', () => {
     expect(parsePageOffset('12')).toBe(12);
     expect(parsePageOffset('999999')).toBe(100_000);
+  });
+
+  it('trims gallery names and rejects empty or oversized values', () => {
+    expect(requireGalleryName('  Wedding  ')).toBe('Wedding');
+    expect(() => requireGalleryName('')).toThrow(ApiError);
+    expect(() => requireGalleryName('   ')).toThrow(ApiError);
+    expect(() => requireGalleryName('a'.repeat(121))).toThrow(ApiError);
+    expect(requireGalleryName('a'.repeat(120))).toBe('a'.repeat(120));
+  });
+
+  it('accepts an optional uploaded rating', () => {
+    expect(parseOptionalRating(undefined)).toBeUndefined();
+    expect(parseOptionalRating(4)).toBe(4);
+    expect(() => parseOptionalRating(0)).toThrow(ApiError);
+    expect(() => parseOptionalRating(6)).toThrow(ApiError);
   });
 });

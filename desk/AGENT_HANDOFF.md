@@ -1,4 +1,4 @@
-# Agent handoff — PudduPic Desk
+# Agent handoff — PudduPics Desk
 
 Start here. Do not need prior chat history. Product truth: `PRODUCT.md` in this folder.
 

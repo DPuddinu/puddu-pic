@@ -59,7 +59,7 @@ Workspace `default-members = ["crates/ui"]`. Every dep: `default-features = fals
 ## Implementation outline
 
 1. Create workspace + three crates; `core`/`upload` `#![forbid(unsafe_code)]` where practical.
-2. Minimal `ui` window: title “PudduPic Desk”, dark bg, three-region layout stubs.
+2. Minimal `ui` window: title “PudduPics Desk”, dark bg, three-region layout stubs.
 3. Wire keyboard quit; no image work.
 4. Document `cargo run -p puddupic-desk` (final binary name TBD) and `cargo build --release -p …`.
 5. Record stripped release size baseline in Decision log of charter.

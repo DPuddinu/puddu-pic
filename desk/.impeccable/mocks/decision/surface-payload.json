@@ -1,0 +1,56 @@
+{
+  "title": "Choose the Desk layout",
+  "question": "Three layouts for PudduPics Desk. Each keeps the guided bottom nav: Open, Review, Cull, Compress, Upload, Galleries. Pick the one to build.",
+  "options": [
+    {
+      "id": "dual-workspace",
+      "kind": "assigned",
+      "label": "Dual Workspace",
+      "kicker": "THE ROLL",
+      "lineage": "local disk beside the live gallery",
+      "thesis": "The shoot lives in two panes at once: local folder on the left, published gallery on the right, so cull and gallery work never lose each other.",
+      "palette": ["#0d0d0d", "#161616", "#e8e6e1", "#e67e22", "#3d8b6e"],
+      "materials": ["matte charcoal", "hairline split", "tabular shoot facts"],
+      "viewport": "Top status; equal local and remote panes; filmstrip under the local side; bottom page bar with Cull lit and the next step named.",
+      "risk": "Two panes can crowd a laptop if the inspector also wants a column.",
+      "html": ".impeccable/mocks/decision/dual-workspace.html",
+      "comp": ".impeccable/mocks/decision/dual-workspace.webp"
+    },
+    {
+      "id": "page-bar",
+      "kind": "dealt",
+      "label": "Page Bar",
+      "kicker": "DEALT",
+      "lineage": "full-bleed viewer with a Resolve-style page bar",
+      "thesis": "One photo owns the room. The bottom bar is the only map: six pages, current page lit, next action sitting on the bar.",
+      "palette": ["#0d0d0d", "#161616", "#e8e6e1", "#e67e22", "#3d8b6e"],
+      "materials": ["matte charcoal", "viewer black", "page-bar ticks"],
+      "viewport": "Thin status; huge preview; right inspector for rating and keep; filmstrip; bottom pages Open through Galleries.",
+      "risk": "Gallery CRUD can feel tucked away until the Galleries page is opened.",
+      "html": ".impeccable/mocks/decision/page-bar.html",
+      "comp": ".impeccable/mocks/decision/page-bar.webp"
+    },
+    {
+      "id": "shoot-timeline",
+      "kind": "dealt",
+      "label": "Shoot Timeline",
+      "kicker": "DEALT",
+      "lineage": "the bottom bar as a shoot progress track",
+      "thesis": "The bottom nav is also the shoot’s timeline: finished pages fill, the current page expands with the next action, later pages stay dim until you jump.",
+      "palette": ["#0d0d0d", "#161616", "#e8e6e1", "#e67e22", "#3d8b6e"],
+      "materials": ["matte charcoal", "progress track", "keep marks"],
+      "viewport": "Dense cull grid of Roma_2026-03; keep marks on frames; expanded Cull node on the bottom track naming Compress as next.",
+      "risk": "The expanded current step can steal height from the photo grid.",
+      "html": ".impeccable/mocks/decision/shoot-timeline.html",
+      "comp": ".impeccable/mocks/decision/shoot-timeline.webp"
+    }
+  ],
+  "reroll": {
+    "registers": ["safer", "bolder"]
+  },
+  "steer": true,
+  "buildPath": {
+    "value": "code",
+    "toggle": true
+  }
+}

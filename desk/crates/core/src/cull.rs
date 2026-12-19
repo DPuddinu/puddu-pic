@@ -34,10 +34,7 @@ pub fn default_selects_dir(source_root: &Path) -> PathBuf {
         .map(|n| n.to_string_lossy().into_owned())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| "photos".to_string());
-    match source_root.parent() {
-        Some(parent) => parent.join(format!("{folder_name}_selects")),
-        None => source_root.join("selects"),
-    }
+    source_root.join(format!("{folder_name}_selects"))
 }
 
 pub fn copy_many(
@@ -220,6 +217,15 @@ fn temp_dest_path(dest: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_selects_dir_is_inside_source_root() {
+        let root = PathBuf::from("tramonto");
+        assert_eq!(
+            default_selects_dir(&root),
+            PathBuf::from("tramonto").join("tramonto_selects")
+        );
+    }
 
     #[test]
     fn copy_many_resolves_collisions_and_keeps_originals() {

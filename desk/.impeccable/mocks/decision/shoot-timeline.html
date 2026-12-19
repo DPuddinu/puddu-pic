@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Shoot Timeline</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1440px; height: 900px; overflow: hidden;
+    font: 12px/1.35 "Segoe UI", system-ui, sans-serif;
+    background: #0d0d0d; color: #e8e6e1;
+    display: grid; grid-template-rows: 44px 1fr 118px;
+  }
+  header {
+    display: flex; align-items: center; gap: 14px;
+    padding: 0 16px; background: #121212; border-bottom: 1px solid #242424;
+  }
+  .brand { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
+  .filters { display: flex; gap: 6px; margin-left: 20px; }
+  .filters span { padding: 4px 10px; background: #1a1a1a; color: #9a968e; border: 1px solid #2a2a2a; }
+  .filters .on { color: #e67e22; border-color: #e67e22; }
+  .meta { margin-left: auto; color: #8d8a84; font-variant-numeric: tabular-nums; }
+  main { padding: 12px; background: #101010; overflow: hidden; }
+  .grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; }
+  .cell { background: #1a1a1a; position: relative; }
+  .cell .ph { height: 92px; background: #2a2a2a; }
+  .cell:nth-child(3n) .ph { background: #262422; }
+  .cell:nth-child(4n) .ph { background: #302e2a; }
+  .cell.keep { outline: 2px solid #3d8b6e; outline-offset: -2px; }
+  .cell.on { outline: 2px solid #e67e22; outline-offset: -2px; }
+  .cell .cap { padding: 5px 7px; font-size: 10px; color: #b0aca4; display: flex; justify-content: space-between; }
+  .k { color: #3d8b6e; }
+  .s { color: #e67e22; }
+  footer { background: #101010; border-top: 1px solid #242424; padding: 12px 16px 10px; }
+  .track { display: flex; align-items: stretch; gap: 8px; height: 96px; }
+  .node {
+    width: 132px; background: #161616; border: 1px solid #2a2a2a;
+    display: flex; flex-direction: column; justify-content: center; padding: 10px 12px; color: #7a776f;
+  }
+  .node.done { border-color: #2d4a3c; color: #3d8b6e; }
+  .node b { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 600; }
+  .node small { margin-top: 4px; color: #8d8a84; }
+  .node.on {
+    flex: 1; width: auto; background: #1a140e; border-color: #e67e22; color: #e8e6e1;
+    box-shadow: inset 3px 0 0 #e67e22;
+  }
+  .node.on b { color: #e67e22; }
+  .actions { display: flex; gap: 8px; margin-top: 10px; }
+  .actions span { padding: 6px 12px; background: #222; color: #c8c4bc; border: 1px solid #333; }
+  .actions .go { background: #e67e22; color: #111; border-color: #e67e22; font-weight: 600; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">PudduPics Desk</div>
+    <div class="filters">
+      <span class="on">All</span><span>JPEG</span><span>RAW</span><span>Kept</span><span>Unrated</span>
+    </div>
+    <div class="meta">Roma_2026-03 · 412 kept · 186 unrated · 2847 frames</div>
+  </header>
+  <main>
+    <div class="grid">
+      <div class="cell keep"><div class="ph"></div><div class="cap"><span>DSC_0134</span><span class="k">Keep</span></div></div>
+      <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0135</span><span class="s">★★★</span></div></div>
+      <div class="cell keep"><div class="ph"></div><div class="cap"><span>DSC_0136</span><span class="k">Keep</span></div></div>
+      <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0137</span><span>—</span></div></div>
+      <div class="cell keep"><div class="ph"></div><div class="cap"><span>DSC_0138</span><span class="s">★★★★★</span></div></div>
+      <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0139</span><span class="s">★★</span></div></div>
+      <div class="cell keep on"><div class="ph"></div><div class="cap"><span>DSC_0142</span><span class="k">Keep</span></div></div>
+      <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0143</span><span class="s">★★★★</span></div></div>
+      <div class="cell keep"><div class="ph"></div><div class="cap"><span>DSC_0144</span><span class="k">Keep</span></div></div>
+      <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0145</span><span>—</span></div></div>
+      <div class="cell keep"><div class="ph"></div><div class="cap"><span>DSC_0146</span><span class="k">Keep</span></div></div>
+      <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0147</span><span class="s">★★★</span></div></div>
+      <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0148</span><span>—</span></div></div>
+      <div class="cell keep"><div class="ph"></div><div class="cap"><span>DSC_0149</span><span class="k">Keep</span></div></div>
+      <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0150</span><span class="s">★★★★</span></div></div>
+      <div class="cell keep"><div class="ph"></div><div class="cap"><span>DSC_0151</span><span class="k">Keep</span></div></div>
+      <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0152</span><span>—</span></div></div>
+      <div class="cell keep"><div class="ph"></div><div class="cap"><span>DSC_0153</span><span class="k">Keep</span></div></div>
+      <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0154</span><span class="s">★★</span></div></div>
+      <div class="cell keep"><div class="ph"></div><div class="cap"><span>DSC_0155</span><span class="k">Keep</span></div></div>
+      <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0156</span><span>—</span></div></div>
+      <div class="cell keep"><div class="ph"></div><div class="cap"><span>DSC_0157</span><span class="k">Keep</span></div></div>
+      <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0158</span><span class="s">★★★★</span></div></div>
+      <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0159</span><span>—</span></div></div>
+    </div>
+  </main>
+  <footer>
+    <div class="track">
+      <div class="node done"><b>Open</b><small>D:\Shoots\Roma</small></div>
+      <div class="node done"><b>Review</b><small>2661 rated</small></div>
+      <div class="node on">
+        <b>Cull · in progress</b>
+        <small>412 kept · 186 still unrated · JPEG/RAW sync on</small>
+        <div class="actions">
+          <span class="go">Finish cull</span>
+          <span>New pass</span>
+          <span>Copy keepers</span>
+          <span>Move keepers</span>
+        </div>
+      </div>
+      <div class="node"><b>Compress</b><small>next</small></div>
+      <div class="node"><b>Upload</b><small>roma-2026</small></div>
+      <div class="node"><b>Galleries</b><small>96 live</small></div>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,4 +1,4 @@
-# PudduPic Desk
+# PudduPics Desk
 
 Native desktop companion (Rust + gpui). See `AGENT_HANDOFF.md` and `plans/`.
 

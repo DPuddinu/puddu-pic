@@ -20,6 +20,7 @@ import { claimedStorageKeys, galleries, photos, ratings } from '@/db/schema';
 import { listGalleryPhotoFilenames } from '@/data/downloads';
 import { photoDownloadFilename } from '@/data/downloads';
 import { isBlurDataUrl } from '@/shared/lib/blur-data-url';
+import { DESK_RATING_FINGERPRINT } from '@/data/desk-rating';
 import type { GalleryPhotoDto } from '@/features/gallery/lib/gallery-photos';
 
 const MAX_PAGE_LIMIT = 100;
@@ -190,6 +191,7 @@ export async function createPhoto(args: {
   sourceKind?: 'raw' | 'raster';
   previewR2Key?: string;
   blurDataUrl?: string;
+  rating?: number;
 }) {
   await requireAdmin();
 
@@ -286,7 +288,46 @@ export async function createPhoto(args: {
   }
 
   const galleryId = created.galleryId ?? args.galleryId;
+  if (args.rating !== undefined) {
+    await applyDeskPhotoRating(created.id, args.rating);
+  }
   return { id: created.id, galleryId, gallerySlug: await gallerySlugFor(galleryId) };
+}
+
+export async function applyDeskPhotoRating(photoId: string, rating: number) {
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    throw new Error('Invalid rating');
+  }
+
+  await db.transaction(async (tx) => {
+    const existing = await tx
+      .select()
+      .from(ratings)
+      .where(and(eq(ratings.photoId, photoId), eq(ratings.clientFingerprint, DESK_RATING_FINGERPRINT)))
+      .then((res) => res[0]);
+
+    if (existing) {
+      await tx.update(ratings).set({ rating }).where(eq(ratings.id, existing.id));
+    } else {
+      await tx.insert(ratings).values({
+        photoId,
+        rating,
+        clientFingerprint: DESK_RATING_FINGERPRINT,
+      });
+    }
+
+    const allRatings = await tx
+      .select({ rating: ratings.rating })
+      .from(ratings)
+      .where(eq(ratings.photoId, photoId));
+    const totalRatings = allRatings.length;
+    const avgRating =
+      totalRatings === 0
+        ? 0
+        : allRatings.reduce((sum, row) => sum + row.rating, 0) / totalRatings;
+
+    await tx.update(photos).set({ avgRating, totalRatings }).where(eq(photos.id, photoId));
+  });
 }
 
 export async function ratePhoto(args: {

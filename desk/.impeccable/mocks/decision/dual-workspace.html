@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Dual Workspace</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1440px; height: 900px; overflow: hidden;
+    font: 12px/1.35 "Segoe UI", system-ui, sans-serif;
+    background: #0d0d0d; color: #e8e6e1;
+    display: grid; grid-template-rows: 44px 1fr 72px;
+  }
+  header {
+    display: flex; align-items: center; gap: 14px;
+    padding: 0 16px; background: #121212; border-bottom: 1px solid #242424;
+  }
+  .brand { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #f3f1ec; }
+  .path { color: #8d8a84; font-variant-numeric: tabular-nums; }
+  .chip {
+    margin-left: auto; padding: 4px 10px; border-radius: 999px;
+    background: #1c1c1c; color: #c8c4bc; border: 1px solid #2c2c2c;
+  }
+  .chip b { color: #e67e22; font-weight: 600; }
+  main { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
+  .pane { display: grid; grid-template-rows: 36px 1fr 92px; min-width: 0; min-height: 0; }
+  .pane + .pane { border-left: 1px solid #242424; }
+  .pane h2 {
+    display: flex; align-items: center; gap: 10px;
+    padding: 0 14px; font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;
+    color: #9a968e; background: #141414; border-bottom: 1px solid #242424; font-weight: 600;
+  }
+  .pane h2 span { margin-left: auto; letter-spacing: 0; text-transform: none; color: #c8c4bc; font-variant-numeric: tabular-nums; }
+  .grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    padding: 12px; background: #101010; overflow: hidden;
+  }
+  .cell { position: relative; background: #1c1c1c; min-height: 0; }
+  .cell.on { outline: 2px solid #e67e22; outline-offset: -2px; }
+  .cell .ph { height: 118px; background: #2a2a2a; }
+  .cell:nth-child(2) .ph { background: #33302c; }
+  .cell:nth-child(3) .ph { background: #262422; }
+  .cell:nth-child(5) .ph { background: #2e2c28; }
+  .cell:nth-child(7) .ph { background: #242220; }
+  .cell .cap { padding: 6px 8px; font-size: 11px; color: #b8b4ac; display: flex; justify-content: space-between; }
+  .keep { color: #3d8b6e; }
+  .stars { color: #e67e22; letter-spacing: 1px; }
+  .remote .cell .ph { height: 132px; }
+  .strip {
+    display: flex; align-items: center; gap: 6px; padding: 10px 12px;
+    background: #121212; border-top: 1px solid #242424;
+  }
+  .thumb { width: 72px; height: 54px; background: #2a2a2a; opacity: .4; flex: 0 0 auto; }
+  .thumb.on { opacity: 1; outline: 2px solid #e67e22; outline-offset: -2px; }
+  .votes { display: flex; gap: 8px; padding: 10px 12px; background: #121212; border-top: 1px solid #242424; color: #9a968e; }
+  .votes b { color: #e8e6e1; font-weight: 600; }
+  footer {
+    display: flex; align-items: stretch; background: #101010; border-top: 1px solid #242424;
+  }
+  .page {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    color: #7a776f; border-right: 1px solid #1c1c1c; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;
+  }
+  .page.done { color: #3d8b6e; }
+  .page.on { background: #1a140e; color: #e67e22; box-shadow: inset 0 2px 0 #e67e22; }
+  .page small { letter-spacing: 0; text-transform: none; color: #8d8a84; font-size: 10px; }
+  .next {
+    width: 220px; display: flex; flex-direction: column; justify-content: center; padding: 0 16px;
+    background: #16120e; color: #c8c4bc; font-size: 11px;
+  }
+  .next b { color: #e67e22; font-size: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">PudduPics Desk</div>
+    <div class="path">Roma_2026-03 · D:\Shoots\Roma · gallery roma-2026</div>
+    <div class="chip">Signed in · <b>admin</b> · 4.8 GB free</div>
+  </header>
+  <main>
+    <section class="pane">
+      <h2>Local folder <span>412 kept · 186 unrated · 142 / 2847</span></h2>
+      <div class="grid">
+        <div class="cell on"><div class="ph"></div><div class="cap"><span>DSC_0142.JPG</span><span class="stars">★★★★</span></div></div>
+        <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0143.JPG</span><span class="keep">Keep</span></div></div>
+        <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0144.CR3</span><span>RAW</span></div></div>
+        <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0145.JPG</span><span class="stars">★★★</span></div></div>
+        <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0146.JPG</span><span class="keep">Keep</span></div></div>
+        <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0147.JPG</span><span>—</span></div></div>
+        <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0148.JPG</span><span class="stars">★★★★★</span></div></div>
+        <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0149.JPG</span><span class="keep">Keep</span></div></div>
+      </div>
+      <div class="strip">
+        <div class="thumb"></div><div class="thumb"></div><div class="thumb on"></div>
+        <div class="thumb"></div><div class="thumb"></div><div class="thumb"></div>
+        <div class="thumb"></div><div class="thumb"></div><div class="thumb"></div>
+      </div>
+    </section>
+    <section class="pane remote">
+      <h2>Live gallery <span>roma-2026 · 96 published · filter ★4+</span></h2>
+      <div class="grid">
+        <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0102.JPG</span><span class="stars">★★★★★ · 18</span></div></div>
+        <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0118.JPG</span><span class="stars">★★★★ · 11</span></div></div>
+        <div class="cell on"><div class="ph"></div><div class="cap"><span>DSC_0121.JPG</span><span class="stars">★★★★ · 9</span></div></div>
+        <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0130.JPG</span><span class="stars">★★★ · 4</span></div></div>
+        <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0133.JPG</span><span class="stars">★★★★ · 7</span></div></div>
+        <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0138.JPG</span><span class="stars">★★★★★ · 22</span></div></div>
+        <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0140.JPG</span><span class="stars">★★★ · 3</span></div></div>
+        <div class="cell"><div class="ph"></div><div class="cap"><span>DSC_0141.JPG</span><span class="stars">★★★★ · 8</span></div></div>
+      </div>
+      <div class="votes"><span>Selected <b>DSC_0121.JPG</b></span><span>Public votes <b>9</b></span><span>Color <b>green</b></span><span>Download · Delete</span></div>
+    </section>
+  </main>
+  <footer>
+    <div class="page done">Open<small>folder ready</small></div>
+    <div class="page done">Review<small>rated 2661</small></div>
+    <div class="page on">Cull<small>412 kept</small></div>
+    <div class="page">Compress<small>waiting</small></div>
+    <div class="page">Upload<small>waiting</small></div>
+    <div class="page">Galleries<small>roma-2026</small></div>
+    <div class="next"><b>Next · Compress</b>412 keepers · quality 82 · then Upload</div>
+  </footer>
+</body>
+</html>

@@ -55,7 +55,7 @@ Constraints:
 
 ## Brand Commitments
 
-Product family name: PudduPic / PudduPics (existing web brand). Desk app display name undecided (working folder: `desk/`).
+Product family name: PudduPics. Desk app display name: PudduPics Desk.
 
 Visual standing preference (shape, confirmed): category-standard photo desk — dark shell, toolbar/modes, large preview, filmstrip, restrained accent. Quality bar peers: **Lightroom**, **Capture One** (craft level to match; no ironic or smuggled quirk). Seed reference for the direction round: `seed:092fc444a470a1ae`.
 

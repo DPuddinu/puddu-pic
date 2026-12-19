@@ -9,6 +9,7 @@ import {
   parseRatingFilter,
   parseSearchTerm,
   parseSortOrder,
+  parseOptionalRating,
   requireFilename,
   requireId,
 } from '@/data/api-params';
@@ -63,6 +64,7 @@ export async function POST(request: Request, context: RouteContext) {
       typeof body.blurDataUrl === 'string' && isBlurDataUrl(body.blurDataUrl)
         ? body.blurDataUrl
         : undefined;
+    const rating = parseOptionalRating(body.rating);
 
     try {
       const photo = await createPhoto({
@@ -73,6 +75,7 @@ export async function POST(request: Request, context: RouteContext) {
         sourceKind,
         previewR2Key,
         blurDataUrl,
+        rating,
       });
       revalidatePhotoMutation(photo.galleryId, photo.gallerySlug);
       return NextResponse.json({ photo }, { status: 201 });
@@ -88,7 +91,8 @@ export async function POST(request: Request, context: RouteContext) {
           error.message === 'Upload already registered' ||
           error.message === 'Invalid filename' ||
           error.message === 'Invalid upload size' ||
-          error.message === 'Unsupported upload type')
+          error.message === 'Unsupported upload type' ||
+          error.message === 'Invalid rating')
       ) {
         throw new ApiError(400, error.message);
       }

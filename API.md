@@ -71,6 +71,8 @@ Upload flow:
 
 1. `POST /api/v1/uploads`
 2. `PUT` the file bytes to `uploadUrl` with the returned `contentType`
-3. `POST /api/v1/galleries/:galleryId/photos` with `{ r2Key, filename, caption?, sourceKind?, previewR2Key?, blurDataUrl? }`
+3. `POST /api/v1/galleries/:galleryId/photos` with `{ r2Key, filename, caption?, sourceKind?, previewR2Key?, blurDataUrl?, rating? }`
+
+`rating` is `1`–`5`. When present, the uploaded photo keeps that vote and PudduPic shows it.
 
 Register returns `{ photo: { id, galleryId, gallerySlug } }`.

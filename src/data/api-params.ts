@@ -111,6 +111,11 @@ export function requireRating(value: unknown) {
   return value;
 }
 
+export function parseOptionalRating(value: unknown) {
+  if (value === undefined || value === null || value === '') return undefined;
+  return requireRating(value);
+}
+
 export function parseColorValue(value: unknown) {
   if (value === null || value === undefined || value === '') return undefined;
   if (typeof value !== 'string' || !ALLOWED_COLORS.has(value)) {
