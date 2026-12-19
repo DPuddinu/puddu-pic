@@ -6,6 +6,7 @@ import {
   parseRatingFilter,
   parsePageOffset,
   parseOptionalRating,
+  parsePhotoIds,
   parseSearchTerm,
   parseSortOrder,
   requireGalleryName,
@@ -48,5 +49,12 @@ describe('api params', () => {
     expect(parseOptionalRating(4)).toBe(4);
     expect(() => parseOptionalRating(0)).toThrow(ApiError);
     expect(() => parseOptionalRating(6)).toThrow(ApiError);
+  });
+
+  it('parses unique photo ids for bulk actions', () => {
+    expect(parsePhotoIds([' a ', 'b', 'a'])).toEqual(['a', 'b']);
+    expect(() => parsePhotoIds([])).toThrow(ApiError);
+    expect(() => parsePhotoIds('a')).toThrow(ApiError);
+    expect(() => parsePhotoIds([1])).toThrow(ApiError);
   });
 });

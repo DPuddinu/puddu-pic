@@ -7,6 +7,7 @@ const MAX_FILENAME_LENGTH = 255;
 const MAX_FINGERPRINT_LENGTH = 200;
 const DEFAULT_PAGE_LIMIT = 12;
 const MAX_PAGE_LIMIT = 100;
+export const MAX_BULK_PHOTO_IDS = 100;
 
 const ALLOWED_SORTS = new Set(['newest', 'rating-high', 'rating-low']);
 const ALLOWED_COLORS = new Set(['red', 'orange', 'yellow', 'green', 'blue']);
@@ -144,6 +145,27 @@ export function requireFilename(value: unknown) {
     throw new ApiError(400, 'Invalid filename');
   }
   return filename;
+}
+
+export function parsePhotoIds(value: unknown) {
+  if (!Array.isArray(value)) {
+    throw new ApiError(400, 'photoIds must be an array');
+  }
+  if (value.length === 0 || value.length > MAX_BULK_PHOTO_IDS) {
+    throw new ApiError(400, 'Invalid photoIds length');
+  }
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== 'string') {
+      throw new ApiError(400, 'Invalid photo id');
+    }
+    const id = requireId(item, 'photo id');
+    if (seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  return ids;
 }
 
 export { ALLOWED_COLORS, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT };

@@ -17,7 +17,10 @@ pub fn apply(index: &mut PhotoIndex) {
         .iter()
         .filter_map(|meta| {
             let name = meta.path.file_name()?.to_string_lossy();
-            saved.get(name.as_ref()).copied().map(|mark| (meta.id, mark))
+            saved
+                .get(name.as_ref())
+                .copied()
+                .map(|mark| (meta.id, mark))
         })
         .collect();
     for (id, mark) in updates {

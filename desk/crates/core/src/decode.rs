@@ -39,8 +39,9 @@ pub(crate) fn decode_rgb_fit(path: &Path, max_edge: u32) -> io::Result<(u32, u32
         "jpg" | "jpeg" => {
             let data = fs::read(path)?;
             let orientation = orientation_from_jpeg(&data);
-            let (w, h, rgb, icc) = decode_jpeg_rgb_zune(&data)
-                .or_else(|_| decode_jpeg_rgb_fallback(&data, max_edge).map(|(w, h, b)| (w, h, b, None)))?;
+            let (w, h, rgb, icc) = decode_jpeg_rgb_zune(&data).or_else(|_| {
+                decode_jpeg_rgb_fallback(&data, max_edge).map(|(w, h, b)| (w, h, b, None))
+            })?;
             let (w, h, mut rgb) = if max_edge > 0 {
                 fit_rgb(w, h, rgb, max_edge)
             } else {
@@ -114,11 +115,7 @@ fn fit_rgb(mut w: u32, mut h: u32, mut rgb: Vec<u8>, max_edge: u32) -> (u32, u32
     if target_w == w && target_h == h {
         return (w, h, rgb);
     }
-    while w >= target_w.saturating_mul(2)
-        && h >= target_h.saturating_mul(2)
-        && w > 2
-        && h > 2
-    {
+    while w >= target_w.saturating_mul(2) && h >= target_h.saturating_mul(2) && w > 2 && h > 2 {
         let (nw, nh, nrgb) = halve_box_channels(w, h, &rgb, 3);
         w = nw;
         h = nh;
@@ -495,13 +492,13 @@ fn fit_dimensions(w: u32, h: u32, max_edge: u32) -> (u32, u32) {
     }
     if w >= h {
         let new_w = max_edge;
-        let new_h = ((u64::from(h) * u64::from(max_edge) + u64::from(w) / 2) / u64::from(w))
-            .max(1) as u32;
+        let new_h =
+            ((u64::from(h) * u64::from(max_edge) + u64::from(w) / 2) / u64::from(w)).max(1) as u32;
         (new_w, new_h)
     } else {
         let new_h = max_edge;
-        let new_w = ((u64::from(w) * u64::from(max_edge) + u64::from(h) / 2) / u64::from(h))
-            .max(1) as u32;
+        let new_w =
+            ((u64::from(w) * u64::from(max_edge) + u64::from(h) / 2) / u64::from(h)).max(1) as u32;
         (new_w, new_h)
     }
 }
@@ -568,7 +565,8 @@ fn fit_bgra(mut raster: Raster, max_edge: u32) -> Raster {
 }
 
 fn bilinear_downscale_bgra(raster: Raster, dst_w: u32, dst_h: u32) -> Raster {
-    let bgra = bilinear_downscale_channels(raster.width, raster.height, &raster.bgra, dst_w, dst_h, 4);
+    let bgra =
+        bilinear_downscale_channels(raster.width, raster.height, &raster.bgra, dst_w, dst_h, 4);
     Raster {
         width: dst_w,
         height: dst_h,

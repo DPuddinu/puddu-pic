@@ -54,7 +54,10 @@ impl UploadProgress {
 
     pub fn label(&self) -> String {
         if self.finished {
-            format!("Uploaded {}/{} to {}", self.done, self.total, self.gallery_name)
+            format!(
+                "Uploaded {}/{} to {}",
+                self.done, self.total, self.gallery_name
+            )
         } else if self.current_filename.is_empty() {
             format!("{}/{}", self.done, self.total)
         } else {
@@ -68,7 +71,10 @@ pub enum UploadOutcome {
     DuplicateName,
     Failed(String),
     PreviewWarning(String),
-    Succeeded { uploaded: usize, gallery_name: String },
+    Succeeded {
+        uploaded: usize,
+        gallery_name: String,
+    },
 }
 
 pub fn publish_kept_photos(
@@ -93,17 +99,63 @@ pub fn publish_kept_photos(
         Ok(galleries) => galleries,
         Err(err) => return UploadOutcome::Failed(err.message),
     };
-        if is_duplicate_gallery_name(&name, galleries.iter().map(|gallery| gallery.name.as_str())) {
-            return UploadOutcome::DuplicateName;
-        }
+    if is_duplicate_gallery_name(&name, galleries.iter().map(|gallery| gallery.name.as_str())) {
+        return UploadOutcome::DuplicateName;
+    }
     let gallery = match client.create_gallery(&name) {
         Ok(gallery) => gallery,
         Err(err) if err.is_conflict() => return UploadOutcome::DuplicateName,
         Err(err) => return UploadOutcome::Failed(err.message),
     };
 
+    upload_photos_to_gallery(
+        client,
+        &gallery.id,
+        &name,
+        photos,
+        progress,
+        cancel,
+        preview_warning,
+    )
+}
+
+pub fn append_photos_to_gallery(
+    client: &mut ApiClient,
+    gallery_id: &str,
+    gallery_name: &str,
+    photos: &[KeptPhoto],
+    progress: &Arc<Mutex<UploadProgress>>,
+    cancel: &AtomicBool,
+    preview_warning: &Arc<Mutex<Option<String>>>,
+) -> UploadOutcome {
+    if photos.is_empty() {
+        return UploadOutcome::Failed("No photos selected".to_string());
+    }
+    if let Err(err) = login_with_env(client) {
+        return UploadOutcome::Failed(err.message);
+    }
+    upload_photos_to_gallery(
+        client,
+        gallery_id,
+        gallery_name,
+        photos,
+        progress,
+        cancel,
+        preview_warning,
+    )
+}
+
+fn upload_photos_to_gallery(
+    client: &ApiClient,
+    gallery_id: &str,
+    gallery_name: &str,
+    photos: &[KeptPhoto],
+    progress: &Arc<Mutex<UploadProgress>>,
+    cancel: &AtomicBool,
+    preview_warning: &Arc<Mutex<Option<String>>>,
+) -> UploadOutcome {
     if let Ok(mut guard) = progress.lock() {
-        *guard = UploadProgress::new(photos.len(), name.clone());
+        *guard = UploadProgress::new(photos.len(), gallery_name.to_string());
     }
 
     for (index, photo) in photos.iter().enumerate() {
@@ -119,7 +171,7 @@ pub fn publish_kept_photos(
             guard.current_filename = filename.clone();
             guard.done = index;
         }
-        if let Err(err) = upload_one(client, &gallery.id, photo, &filename, preview_warning) {
+        if let Err(err) = upload_one(client, gallery_id, photo, &filename, preview_warning) {
             return UploadOutcome::Failed(err);
         }
         if let Ok(mut guard) = progress.lock() {
@@ -139,7 +191,7 @@ pub fn publish_kept_photos(
     }
     UploadOutcome::Succeeded {
         uploaded: photos.len(),
-        gallery_name: name,
+        gallery_name: gallery_name.to_string(),
     }
 }
 
@@ -195,7 +247,9 @@ fn upload_one(
         )
         .map_err(|err| err.message)?;
     if registered.id.is_empty() || registered.gallery_id.is_empty() {
-        return Err(format!("Registering {filename} returned an incomplete photo"));
+        return Err(format!(
+            "Registering {filename} returned an incomplete photo"
+        ));
     }
     let _ = registered.gallery_slug;
     Ok(())
@@ -234,12 +288,7 @@ fn encode_raw_preview(path: &Path) -> Result<Vec<u8>, String> {
     }
     let mut out = Cursor::new(Vec::new());
     JpegEncoder::new_with_quality(&mut out, RAW_PREVIEW_QUALITY)
-        .write_image(
-            &rgb,
-            raster.width,
-            raster.height,
-            ColorType::Rgb8.into(),
-        )
+        .write_image(&rgb, raster.width, raster.height, ColorType::Rgb8.into())
         .map_err(|err| err.to_string())?;
     Ok(out.into_inner())
 }

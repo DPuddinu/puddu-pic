@@ -5,6 +5,7 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  CopyObjectCommand,
   HeadObjectCommand,
   NotFound,
   ListObjectsV2Command,
@@ -160,6 +161,24 @@ export async function putR2Object(
       Key: key,
       Body: body instanceof ArrayBuffer ? new Uint8Array(body) : body,
       ContentType: contentType,
+    }),
+  );
+}
+
+export async function copyR2Object(sourceKey: string, destKey: string) {
+  const client = getR2Client();
+  const bucketName = requireBucketName();
+  const encodedKey = sourceKey
+    .split('/')
+    .map((part) => encodeURIComponent(part))
+    .join('/');
+
+  await client.send(
+    new CopyObjectCommand({
+      Bucket: bucketName,
+      CopySource: `${bucketName}/${encodedKey}`,
+      Key: destKey,
+      MetadataDirective: 'COPY',
     }),
   );
 }

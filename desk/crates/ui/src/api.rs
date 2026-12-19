@@ -47,7 +47,7 @@ impl std::fmt::Display for ApiError {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct GallerySummary {
     pub id: String,
     pub name: String,
@@ -59,7 +59,7 @@ pub struct GallerySummary {
     pub preview_url: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct GalleryPhoto {
     pub id: String,
     #[serde(default)]
@@ -225,7 +225,11 @@ impl ApiClient {
         Ok(())
     }
 
-    pub fn list_photos(&self, gallery_id: &str, query: &PhotoListQuery) -> Result<PhotoPage, ApiError> {
+    pub fn list_photos(
+        &self,
+        gallery_id: &str,
+        query: &PhotoListQuery,
+    ) -> Result<PhotoPage, ApiError> {
         let mut url = format!(
             "{}/api/v1/galleries/{gallery_id}/photos?limit={}&offset={}&sort={}",
             self.base_url,
@@ -256,6 +260,52 @@ impl ApiClient {
         Ok(())
     }
 
+    pub fn delete_photos(&self, photo_ids: &[String]) -> Result<(), ApiError> {
+        for chunk in photo_ids.chunks(100) {
+            let url = format!("{}/api/v1/photos/delete", self.base_url);
+            let request =
+                self.authorized_json(ureq::post(&url).timeout(Duration::from_secs(60)))?;
+            let _ = map_ureq(request.send_json(json!({ "photoIds": chunk })))?;
+        }
+        Ok(())
+    }
+
+    pub fn copy_photos(&self, photo_ids: &[String], gallery_id: &str) -> Result<u32, ApiError> {
+        self.transfer_photos("/api/v1/photos/copy", photo_ids, gallery_id, "copied")
+    }
+
+    pub fn move_photos(&self, photo_ids: &[String], gallery_id: &str) -> Result<u32, ApiError> {
+        self.transfer_photos("/api/v1/photos/move", photo_ids, gallery_id, "moved")
+    }
+
+    fn transfer_photos(
+        &self,
+        path: &str,
+        photo_ids: &[String],
+        gallery_id: &str,
+        field: &str,
+    ) -> Result<u32, ApiError> {
+        let mut count = 0;
+        for chunk in photo_ids.chunks(100) {
+            let url = format!("{}{path}", self.base_url);
+            let request =
+                self.authorized_json(ureq::post(&url).timeout(Duration::from_secs(120)))?;
+            let response = map_ureq(request.send_json(json!({
+                "photoIds": chunk,
+                "galleryId": gallery_id,
+            })))?;
+            let body: serde_json::Value = response.into_json().map_err(|err| {
+                ApiError::new(format!("Photo transfer response was invalid: {err}"))
+            })?;
+            count += body
+                .get(field)
+                .and_then(|value| value.as_array())
+                .map(|items| items.len() as u32)
+                .unwrap_or(0);
+        }
+        Ok(count)
+    }
+
     pub fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>, ApiError> {
         let response = map_ureq(ureq::get(url).timeout(Duration::from_secs(30)).call())?;
         let mut bytes = Vec::new();
@@ -284,7 +334,12 @@ impl ApiClient {
             .map_err(|err| ApiError::new(format!("Presign response was invalid: {err}")))
     }
 
-    pub fn put_bytes(&self, upload_url: &str, content_type: &str, bytes: &[u8]) -> Result<(), ApiError> {
+    pub fn put_bytes(
+        &self,
+        upload_url: &str,
+        content_type: &str,
+        bytes: &[u8],
+    ) -> Result<(), ApiError> {
         let response = ureq::put(upload_url)
             .timeout(Duration::from_secs(120))
             .set("Content-Type", content_type)
@@ -302,10 +357,7 @@ impl ApiClient {
         preview_r2_key: Option<&str>,
         rating: Option<u8>,
     ) -> Result<RegisteredPhoto, ApiError> {
-        let url = format!(
-            "{}/api/v1/galleries/{gallery_id}/photos",
-            self.base_url
-        );
+        let url = format!("{}/api/v1/galleries/{gallery_id}/photos", self.base_url);
         let request = self.authorized_json(ureq::post(&url).timeout(Duration::from_secs(30)))?;
         let mut body = json!({
             "r2Key": r2_key,
@@ -499,7 +551,9 @@ mod tests {
     }
 
     impl MockServer {
-        fn start(handler: impl Fn(&Captured) -> (u16, String, &'static str) + Send + 'static) -> Self {
+        fn start(
+            handler: impl Fn(&Captured) -> (u16, String, &'static str) + Send + 'static,
+        ) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let captured = Arc::new(Mutex::new(Vec::new()));
@@ -508,7 +562,9 @@ mod tests {
                 listener.set_nonblocking(false).ok();
                 for stream in listener.incoming() {
                     let Ok(mut stream) = stream else { continue };
-                    stream.set_read_timeout(Some(StdDuration::from_secs(2))).ok();
+                    stream
+                        .set_read_timeout(Some(StdDuration::from_secs(2)))
+                        .ok();
                     let Some(request) = read_request(&mut stream) else {
                         continue;
                     };
@@ -636,50 +692,48 @@ mod tests {
 
     #[test]
     fn lists_creates_presigns_puts_and_registers() {
-        let server = MockServer::start(|req| {
-            match (req.method.as_str(), req.path.as_str()) {
-                ("GET", "/api/v1/galleries") => {
-                    assert_eq!(req.authorization.as_deref(), Some("Bearer tok-1"));
+        let server = MockServer::start(|req| match (req.method.as_str(), req.path.as_str()) {
+            ("GET", "/api/v1/galleries") => {
+                assert_eq!(req.authorization.as_deref(), Some("Bearer tok-1"));
+                (
+                    200,
+                    r#"{"galleries":[{"id":"g1","name":"Wedding","slug":"wedding"}]}"#.into(),
+                    "application/json",
+                )
+            }
+            ("POST", "/api/v1/galleries") => {
+                let body = String::from_utf8_lossy(&req.body);
+                if body.contains("Taken") {
                     (
-                        200,
-                        r#"{"galleries":[{"id":"g1","name":"Wedding","slug":"wedding"}]}"#.into(),
+                        409,
+                        r#"{"error":"A gallery with this name already exists"}"#.into(),
+                        "application/json",
+                    )
+                } else {
+                    (
+                        201,
+                        r#"{"gallery":{"id":"g2","name":"Fresh","slug":"fresh"}}"#.into(),
                         "application/json",
                     )
                 }
-                ("POST", "/api/v1/galleries") => {
-                    let body = String::from_utf8_lossy(&req.body);
-                    if body.contains("Taken") {
-                        (
-                            409,
-                            r#"{"error":"A gallery with this name already exists"}"#.into(),
-                            "application/json",
-                        )
-                    } else {
-                        (
-                            201,
-                            r#"{"gallery":{"id":"g2","name":"Fresh","slug":"fresh"}}"#.into(),
-                            "application/json",
-                        )
-                    }
-                }
-                ("POST", "/api/v1/uploads") => (
-                    200,
-                    r#"{"uploadUrl":"PLACEHOLDER","key":"1-shot.jpg","contentType":"image/jpeg"}"#
-                        .into(),
-                    "application/json",
-                ),
-                ("PUT", path) if path.starts_with("/put/") => {
-                    assert_eq!(req.content_type.as_deref(), Some("image/jpeg"));
-                    assert_eq!(req.body, b"jpeg-bytes");
-                    (200, String::new(), "text/plain")
-                }
-                ("POST", "/api/v1/galleries/g2/photos") => (
-                    201,
-                    r#"{"photo":{"id":"p1","galleryId":"g2","gallerySlug":"fresh"}}"#.into(),
-                    "application/json",
-                ),
-                _ => (404, r#"{"error":"missing"}"#.into(), "application/json"),
             }
+            ("POST", "/api/v1/uploads") => (
+                200,
+                r#"{"uploadUrl":"PLACEHOLDER","key":"1-shot.jpg","contentType":"image/jpeg"}"#
+                    .into(),
+                "application/json",
+            ),
+            ("PUT", path) if path.starts_with("/put/") => {
+                assert_eq!(req.content_type.as_deref(), Some("image/jpeg"));
+                assert_eq!(req.body, b"jpeg-bytes");
+                (200, String::new(), "text/plain")
+            }
+            ("POST", "/api/v1/galleries/g2/photos") => (
+                201,
+                r#"{"photo":{"id":"p1","galleryId":"g2","gallerySlug":"fresh"}}"#.into(),
+                "application/json",
+            ),
+            _ => (404, r#"{"error":"missing"}"#.into(), "application/json"),
         });
 
         let put_url = format!("{}/put/object", server.url);
@@ -708,9 +762,7 @@ mod tests {
 
         let mut upload_client = ApiClient::new(&server_for_presign.url);
         upload_client.set_token(Some("tok-1".into()));
-        let presign = upload_client
-            .presign("shot.jpg", "image/jpeg", 10)
-            .unwrap();
+        let presign = upload_client.presign("shot.jpg", "image/jpeg", 10).unwrap();
         assert_eq!(presign.key, "1-shot.jpg");
         client
             .put_bytes(&presign.upload_url, &presign.content_type, b"jpeg-bytes")
@@ -742,8 +794,12 @@ mod tests {
                 r#"{"gallery":{"id":"g1","name":"Renamed","slug":"wedding"}}"#.into(),
                 "application/json",
             ),
-            ("DELETE", "/api/v1/galleries/g1") => (200, r#"{"success":true}"#.into(), "application/json"),
-            ("DELETE", "/api/v1/photos/p1") => (200, r#"{"success":true}"#.into(), "application/json"),
+            ("DELETE", "/api/v1/galleries/g1") => {
+                (200, r#"{"success":true}"#.into(), "application/json")
+            }
+            ("DELETE", "/api/v1/photos/p1") => {
+                (200, r#"{"success":true}"#.into(), "application/json")
+            }
             _ => (404, r#"{"error":"missing"}"#.into(), "application/json"),
         });
         let mut client = ApiClient::new(&server.url);

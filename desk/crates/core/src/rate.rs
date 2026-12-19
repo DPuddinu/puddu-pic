@@ -145,8 +145,7 @@ fn read_jpeg_header_rating(path: &Path) -> io::Result<Option<u8>> {
                 exif_container.extend_from_slice(&[0xff, 0xe1]);
                 exif_container.extend_from_slice(&len_bytes);
                 exif_container.extend_from_slice(&payload);
-            } else if xmp_rating.is_none()
-                && payload.starts_with(b"http://ns.adobe.com/xap/1.0/\0")
+            } else if xmp_rating.is_none() && payload.starts_with(b"http://ns.adobe.com/xap/1.0/\0")
             {
                 xmp_rating = read_xmp_rating_from_bytes(&payload);
             }
@@ -164,10 +163,7 @@ fn read_jpeg_header_rating(path: &Path) -> io::Result<Option<u8>> {
     Ok(xmp_rating)
 }
 
-fn read_exif_rating_from_bytes(
-    data: &Vec<u8>,
-    file_type: FileExtension,
-) -> io::Result<Option<u8>> {
+fn read_exif_rating_from_bytes(data: &Vec<u8>, file_type: FileExtension) -> io::Result<Option<u8>> {
     let Some(metadata) = load_metadata(data, file_type)? else {
         return Ok(None);
     };
@@ -234,12 +230,10 @@ fn rating_from_tag(tag: &ExifTag) -> Option<u8> {
         ExifTag::UnknownINT16U(values, hex, _) if *hex == RATING_TAG => {
             values.first().copied().and_then(normalize_rating)
         }
-        ExifTag::UnknownINT32U(values, hex, _) if *hex == RATING_TAG => {
-            values
-                .first()
-                .copied()
-                .and_then(|v| normalize_rating(v as u16))
-        }
+        ExifTag::UnknownINT32U(values, hex, _) if *hex == RATING_TAG => values
+            .first()
+            .copied()
+            .and_then(|v| normalize_rating(v as u16)),
         ExifTag::UnknownINT8U(values, hex, _) if *hex == RATING_TAG => values
             .first()
             .copied()
@@ -259,7 +253,12 @@ fn normalize_rating(value: u16) -> Option<u8> {
 
 fn read_xmp_rating_from_bytes(data: &[u8]) -> Option<u8> {
     let text = String::from_utf8_lossy(data);
-    for key in ["xmp:Rating=\"", "xmp:Rating='", ">xmp:Rating<", "xmp:Rating>"] {
+    for key in [
+        "xmp:Rating=\"",
+        "xmp:Rating='",
+        ">xmp:Rating<",
+        "xmp:Rating>",
+    ] {
         if let Some(rating) = extract_xmp_rating(&text, key) {
             return Some(rating);
         }

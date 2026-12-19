@@ -7,21 +7,23 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use gpui::{
-    App, Application, Bounds, Context, CursorStyle, FocusHandle, Focusable, KeyBinding, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point,
-    RenderImage, ScrollWheelEvent, SharedString, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, actions, div, img, prelude::*, px, relative, rgb, size,
+    App, Application, Bounds, Context, CursorStyle, FocusHandle, Focusable, KeyBinding,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels,
+    Point, RenderImage, ScrollWheelEvent, SharedString, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, actions, div, img, prelude::*, px, relative, rgb, rgba, size,
 };
 use image::{Frame, RgbaImage};
 use puddupic_core::{
-    CompressOptions, CompressProgress, CullMark, PhotoId, PhotoIndex, PhotoKind, PhotoMeta, Raster,
-    ViewFilter, compress_many, copy_many, decode_fit, default_compressed_dir,
-    default_selects_dir, load_thumb, move_many, read_rating, scan_dir, write_rating,
+    CompressOptions, CompressProgress, CullMark, PhotoId, PhotoIndex, PhotoKind, PhotoMeta,
+    RAW_EXTENSIONS, Raster, ViewFilter, classify, compress_many, copy_many, decode_fit,
+    decode_jpeg_bytes, default_compressed_dir, default_selects_dir, load_thumb, move_many,
+    read_rating, scan_dir, write_rating,
 };
 use smallvec::smallvec;
 
 mod api;
 mod galleries;
+mod gallery_data_cache;
 mod gallery_name;
 mod selection_store;
 mod text_field;
@@ -30,12 +32,17 @@ mod upload;
 
 use api::{ApiClient, login_with_env};
 use galleries::{
-    ConfirmDelete, GalleryBrowser, GalleryColor, GallerySort, append_unique_photos, should_load_more,
+    CardRect, ClipboardMode, ConfirmDelete, GalleryBrowser, GalleryClipboard, GalleryColor,
+    GalleryMarquee, GallerySort, append_unique_photos, drag_exceeds_threshold, photo_id_at,
+    photo_ids_in_marquee, prune_selection, should_load_more,
 };
-use gallery_name::{NOTHING_TO_UPLOAD_ERROR, validate_gallery_name};
+use gallery_name::{
+    DUPLICATE_GALLERY_NAME_ERROR, NOTHING_TO_UPLOAD_ERROR, is_duplicate_gallery_name,
+    validate_gallery_name,
+};
 use text_field::{FieldKeyAction, TextFieldState, apply_field_key};
-use toast::{ToastHost, ToastRequest, TOAST_ENTER_MS, TOAST_EXIT_MS, toast_overlay};
-use upload::{KeptPhoto, UploadProgress, publish_kept_photos};
+use toast::{TOAST_ENTER_MS, TOAST_EXIT_MS, ToastHost, ToastRequest, toast_overlay};
+use upload::{KeptPhoto, UploadProgress, append_photos_to_gallery, publish_kept_photos};
 
 actions!(
     desk,
@@ -55,13 +62,19 @@ actions!(
         SelectAll,
         DeselectAll,
         ToggleCompare,
-        ExitCompare
+        ExitCompare,
+        CopyGalleryPhotos,
+        CutGalleryPhotos,
+        PasteGalleryPhotos,
+        DeleteGalleryPhotos,
+        ClearGallerySelection
     ]
 );
 
 const PREVIEW_MAX_EDGE: u32 = 4096;
 const PREVIEW_CACHE_CAP: usize = 5;
 const THUMB_MAX_EDGE: u32 = 160;
+const GALLERY_THUMB_MAX_EDGE: u32 = 512;
 const FILMSTRIP_VISIBLE: usize = 16;
 const THUMB_PREFETCH_HALF: usize = 16;
 const MAX_THUMBS_IN_FLIGHT: usize = 4;
@@ -88,14 +101,8 @@ impl Mode {
     }
 
     fn all() -> [Mode; 4] {
-        [
-            Self::Review,
-            Self::Compress,
-            Self::Upload,
-            Self::Galleries,
-        ]
+        [Self::Review, Self::Compress, Self::Upload, Self::Galleries]
     }
-
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,13 +126,7 @@ impl HeaderFilter {
     }
 
     fn all() -> [HeaderFilter; 5] {
-        [
-            Self::All,
-            Self::Jpeg,
-            Self::Raw,
-            Self::Kept,
-            Self::Unrated,
-        ]
+        [Self::All, Self::Jpeg, Self::Raw, Self::Kept, Self::Unrated]
     }
 
     fn matches(self, meta: &PhotoMeta) -> bool {
@@ -353,6 +354,7 @@ struct DeskRoot {
     gallery_name_focus: FocusHandle,
     gallery_search_focus: FocusHandle,
     gallery_rename_focus: FocusHandle,
+    gallery_create_focus: FocusHandle,
 }
 
 impl DeskRoot {
@@ -363,6 +365,7 @@ impl DeskRoot {
             gallery_name_focus: cx.focus_handle(),
             gallery_search_focus: cx.focus_handle(),
             gallery_rename_focus: cx.focus_handle(),
+            gallery_create_focus: cx.focus_handle(),
         }
     }
 
@@ -373,7 +376,7 @@ impl DeskRoot {
         } else if mode == Mode::Compress {
             self.ensure_compress_session();
         } else if mode == Mode::Galleries {
-            self.load_galleries(cx);
+            self.load_galleries(cx, false);
         }
         cx.notify();
     }
@@ -539,10 +542,7 @@ impl DeskRoot {
                     let mut client = match ApiClient::from_env() {
                         Ok(client) => client,
                         Err(err) => {
-                            return (
-                                None,
-                                upload::UploadOutcome::Failed(err.message),
-                            );
+                            return (None, upload::UploadOutcome::Failed(err.message));
                         }
                     };
                     client.set_token(token);
@@ -585,6 +585,7 @@ impl DeskRoot {
                         this.state.upload_message =
                             Some(format!("Uploaded {uploaded} photos to {name}"));
                         this.state.status = format!("Uploaded {uploaded} photos").into();
+                        gallery_data_cache::invalidate_list();
                     }
                     upload::UploadOutcome::Succeeded {
                         uploaded,
@@ -599,6 +600,7 @@ impl DeskRoot {
                             )),
                             cx,
                         );
+                        gallery_data_cache::invalidate_list();
                     }
                 }
                 cx.notify();
@@ -607,9 +609,176 @@ impl DeskRoot {
         .detach();
     }
 
-    fn load_galleries(&mut self, cx: &mut Context<Self>) {
-        self.state.galleries.loading = true;
-        self.state.galleries.error = None;
+    fn start_gallery_upload(&mut self, cx: &mut Context<Self>) {
+        if self.state.upload_running {
+            return;
+        }
+        let Some(open) = self.state.galleries.open.clone() else {
+            self.show_toast(ToastRequest::error("Open a gallery first"), cx);
+            return;
+        };
+        let mut extensions: Vec<&str> = vec!["jpg", "jpeg", "png"];
+        extensions.extend_from_slice(RAW_EXTENSIONS);
+        let Some(paths) = rfd::FileDialog::new()
+            .add_filter("Photos", &extensions)
+            .pick_files()
+        else {
+            return;
+        };
+        let photos: Vec<KeptPhoto> = paths
+            .into_iter()
+            .filter_map(|path| {
+                let kind = classify(&path)?;
+                let rating = read_rating(&path).ok().flatten();
+                Some(KeptPhoto { path, kind, rating })
+            })
+            .collect();
+        if photos.is_empty() {
+            self.show_toast(ToastRequest::error("No photos selected"), cx);
+            return;
+        }
+
+        let gallery_id = open.id;
+        let gallery_name = open.name;
+        let progress = Arc::new(Mutex::new(UploadProgress::new(
+            photos.len(),
+            gallery_name.clone(),
+        )));
+        let preview_warning = Arc::new(Mutex::new(None::<String>));
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.state.upload_running = true;
+        self.state.upload_message = None;
+        self.state.upload_progress = Some(Arc::clone(&progress));
+        self.state.status = format!("Uploading 0/{}…", photos.len()).into();
+        cx.notify();
+
+        let progress_poll = Arc::clone(&progress);
+        let warning_poll = Arc::clone(&preview_warning);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(80))
+                    .await;
+                let cont = this
+                    .update(cx, |this, cx| {
+                        if !this.state.upload_running {
+                            return false;
+                        }
+                        if let Ok(guard) = progress_poll.lock() {
+                            this.state.status =
+                                format!("Uploading {}/{}…", guard.done, guard.total).into();
+                        }
+                        if let Ok(mut guard) = warning_poll.lock() {
+                            if let Some(message) = guard.take() {
+                                this.show_toast(ToastRequest::error(message), cx);
+                            }
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !cont {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        let token = self.state.api_token.clone();
+        cx.spawn(async move |this, cx| {
+            let progress_bg = Arc::clone(&progress);
+            let warning_bg = Arc::clone(&preview_warning);
+            let cancel_bg = Arc::clone(&cancel);
+            let gallery_id_bg = gallery_id.clone();
+            let gallery_name_bg = gallery_name.clone();
+            let result = cx
+                .background_spawn(async move {
+                    let mut client = match ApiClient::from_env() {
+                        Ok(client) => client,
+                        Err(err) => {
+                            return (None, upload::UploadOutcome::Failed(err.message));
+                        }
+                    };
+                    client.set_token(token);
+                    let outcome = append_photos_to_gallery(
+                        &mut client,
+                        &gallery_id_bg,
+                        &gallery_name_bg,
+                        &photos,
+                        &progress_bg,
+                        &cancel_bg,
+                        &warning_bg,
+                    );
+                    (client.token().map(|value| value.to_string()), outcome)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.state.upload_running = false;
+                if let Some(token) = result.0 {
+                    this.state.api_token = Some(token);
+                }
+                match result.1 {
+                    upload::UploadOutcome::DuplicateName => {
+                        this.state.status = "Gallery name already exists".into();
+                    }
+                    upload::UploadOutcome::Failed(message) => {
+                        this.show_toast(ToastRequest::error(message.clone()), cx);
+                        this.state.status = message.into();
+                    }
+                    upload::UploadOutcome::PreviewWarning(message) => {
+                        this.show_toast(ToastRequest::error(message), cx);
+                        let uploaded = this
+                            .state
+                            .upload_progress
+                            .as_ref()
+                            .and_then(|progress| progress.lock().ok().map(|guard| guard.done))
+                            .unwrap_or(0);
+                        this.state.upload_message =
+                            Some(format!("Uploaded {uploaded} photos to {gallery_name}"));
+                        this.state.status = format!("Uploaded {uploaded} photos").into();
+                        gallery_data_cache::invalidate_list();
+                        gallery_data_cache::invalidate_gallery_photos(&gallery_id);
+                        this.reload_open_gallery(cx, true);
+                    }
+                    upload::UploadOutcome::Succeeded {
+                        uploaded,
+                        gallery_name,
+                    } => {
+                        this.state.upload_message =
+                            Some(format!("Uploaded {uploaded} photos to {gallery_name}"));
+                        this.state.status = format!("Uploaded {uploaded} photos").into();
+                        this.show_toast(
+                            ToastRequest::success(format!(
+                                "Uploaded {uploaded} photos to {gallery_name}"
+                            )),
+                            cx,
+                        );
+                        gallery_data_cache::invalidate_list();
+                        gallery_data_cache::invalidate_gallery_photos(&gallery_id);
+                        this.reload_open_gallery(cx, true);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_galleries(&mut self, cx: &mut Context<Self>, force: bool) {
+        let mut showed_cache = false;
+        if !force {
+            if let Some(galleries) = gallery_data_cache::read_list() {
+                self.state.galleries.loading = false;
+                self.state.galleries.error = None;
+                self.state.galleries.galleries = galleries;
+                self.prefetch_gallery_images(cx);
+                showed_cache = true;
+            }
+        }
+        if !showed_cache {
+            self.state.galleries.loading = true;
+            self.state.galleries.error = None;
+        }
         self.state.galleries.request_gen = self.state.galleries.request_gen.wrapping_add(1);
         let request_gen = self.state.galleries.request_gen;
         let token = self.state.api_token.clone();
@@ -634,11 +803,15 @@ impl DeskRoot {
                         if let Some(token) = token {
                             this.state.api_token = Some(token);
                         }
+                        gallery_data_cache::prune_missing_galleries(&galleries);
+                        gallery_data_cache::write_list(&galleries);
                         this.state.galleries.galleries = galleries;
                         this.prefetch_gallery_images(cx);
                     }
                     Err(err) => {
-                        this.state.galleries.error = Some(err.message.clone());
+                        if this.state.galleries.galleries.is_empty() {
+                            this.state.galleries.error = Some(err.message.clone());
+                        }
                         this.show_toast(ToastRequest::error(err.message), cx);
                     }
                 }
@@ -651,24 +824,35 @@ impl DeskRoot {
     fn prefetch_gallery_images(&mut self, cx: &mut Context<Self>) {
         let mut urls = Vec::new();
         if let Some(open) = self.state.galleries.open.as_ref() {
+            let gallery_id = open.id.clone();
             for photo in &open.photos {
                 if let Some(url) = photo.url.clone() {
-                    urls.push((photo.id.clone(), url));
+                    urls.push((photo.id.clone(), url, Some(gallery_id.clone())));
                 }
             }
         } else {
             for gallery in &self.state.galleries.galleries {
                 if let Some(url) = gallery.preview_url.clone() {
-                    urls.push((format!("gallery-{}", gallery.id), url));
+                    urls.push((
+                        format!("gallery-{}", gallery.id),
+                        url,
+                        Some(gallery.id.clone()),
+                    ));
                 }
             }
         }
-        for (key, url) in urls {
-            self.request_remote_image(key, url, cx);
+        for (key, url, gallery_id) in urls {
+            self.request_remote_image(key, url, gallery_id, cx);
         }
     }
 
-    fn request_remote_image(&mut self, key: String, url: String, cx: &mut Context<Self>) {
+    fn request_remote_image(
+        &mut self,
+        key: String,
+        url: String,
+        gallery_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if self.state.galleries.images.contains_key(&key)
             || !self.state.galleries.images_in_flight.insert(key.clone())
         {
@@ -676,10 +860,42 @@ impl DeskRoot {
         }
         cx.spawn(async move |this, cx| {
             let decoded = cx
-                .background_spawn(async move {
-                    let client = ApiClient::from_env().ok()?;
-                    let bytes = client.fetch_bytes(&url).ok()?;
-                    decode_remote_image(&bytes).ok()
+                .background_spawn({
+                    let key = key.clone();
+                    async move {
+                        if let Some(gallery_id) = gallery_id.as_deref() {
+                            if key.starts_with("gallery-") {
+                                if let Some(raster) =
+                                    gallery_data_cache::read_gallery_thumb(gallery_id)
+                                {
+                                    return Some(raster);
+                                }
+                            } else if let Some(raster) =
+                                gallery_data_cache::read_photo_thumb(gallery_id, &key)
+                            {
+                                return Some(raster);
+                            }
+                        } else if let Some(raster) = gallery_data_cache::read_thumb(&key) {
+                            return Some(raster);
+                        }
+                        let bytes = if let Some(bytes) = gallery_data_cache::read_image(&key) {
+                            bytes
+                        } else {
+                            let client = ApiClient::from_env().ok()?;
+                            client.fetch_bytes(&url).ok()?
+                        };
+                        let raster = decode_remote_thumb(&bytes, GALLERY_THUMB_MAX_EDGE).ok()?;
+                        if let Some(gallery_id) = gallery_id.as_deref() {
+                            if key.starts_with("gallery-") {
+                                gallery_data_cache::write_gallery_thumb(gallery_id, &raster);
+                            } else {
+                                gallery_data_cache::write_photo_thumb(gallery_id, &key, &raster);
+                            }
+                        } else {
+                            gallery_data_cache::write_thumb(&key, &raster);
+                        }
+                        Some(raster)
+                    }
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -709,20 +925,49 @@ impl DeskRoot {
         self.state.galleries.rename.value = name;
         self.state.galleries.rename.clear_error();
         self.state.galleries.renaming = false;
-        self.reload_open_gallery(cx);
+        self.state.galleries.creating = false;
+        self.state.galleries.create.value.clear();
+        self.state.galleries.create.clear_error();
+        self.state.galleries.selected.clear();
+        self.state.galleries.marquee = None;
+        self.reload_open_gallery(cx, false);
     }
 
     fn close_gallery(&mut self, cx: &mut Context<Self>) {
         self.state.galleries.open = None;
         self.state.galleries.renaming = false;
-        self.load_galleries(cx);
+        self.state.galleries.creating = false;
+        self.state.galleries.create.value.clear();
+        self.state.galleries.create.clear_error();
+        self.state.galleries.selected.clear();
+        self.state.galleries.marquee = None;
+        self.load_galleries(cx, false);
     }
 
-    fn reload_open_gallery(&mut self, cx: &mut Context<Self>) {
+    fn reload_open_gallery(&mut self, cx: &mut Context<Self>, force: bool) {
         if let Some(open) = self.state.galleries.open.as_mut() {
             open.photos.clear();
             open.has_more = true;
             open.loading = false;
+        }
+        if !force {
+            if let Some(open) = self.state.galleries.open.as_ref() {
+                let query = self.state.galleries.photo_query(0);
+                if let Some(cached) = gallery_data_cache::read_photos(&open.id, &query) {
+                    if let Some(open) = self.state.galleries.open.as_mut() {
+                        open.photos = cached.photos;
+                        open.total_count = cached.total_count;
+                        open.has_more = false;
+                        open.loading = false;
+                    }
+                    if let Some(open) = self.state.galleries.open.as_ref() {
+                        prune_selection(&mut self.state.galleries.selected, &open.photos);
+                    }
+                    self.prefetch_gallery_images(cx);
+                    cx.notify();
+                    return;
+                }
+            }
         }
         self.load_more_photos(cx);
     }
@@ -770,7 +1015,21 @@ impl DeskRoot {
                         }
                     }
                 }
+                if let Some(open) = this.state.galleries.open.as_ref() {
+                    if !open.loading && !open.has_more {
+                        let query = this.state.galleries.photo_query(0);
+                        gallery_data_cache::write_photos(
+                            &open.id,
+                            &query,
+                            &open.photos,
+                            open.total_count,
+                        );
+                    }
+                }
                 this.prefetch_gallery_images(cx);
+                if let Some(open) = this.state.galleries.open.as_ref() {
+                    prune_selection(&mut this.state.galleries.selected, &open.photos);
+                }
                 if this
                     .state
                     .galleries
@@ -791,7 +1050,7 @@ impl DeskRoot {
             return;
         }
         self.state.galleries.sort = sort;
-        self.reload_open_gallery(cx);
+        self.reload_open_gallery(cx, false);
     }
 
     fn set_gallery_rating_filter(&mut self, rating: u8, cx: &mut Context<Self>) {
@@ -800,7 +1059,7 @@ impl DeskRoot {
         } else {
             Some(rating)
         };
-        self.reload_open_gallery(cx);
+        self.reload_open_gallery(cx, false);
     }
 
     fn set_gallery_color_filter(&mut self, color: GalleryColor, cx: &mut Context<Self>) {
@@ -809,11 +1068,105 @@ impl DeskRoot {
         } else {
             Some(color)
         };
-        self.reload_open_gallery(cx);
+        self.reload_open_gallery(cx, false);
     }
 
     fn apply_gallery_search(&mut self, cx: &mut Context<Self>) {
-        self.reload_open_gallery(cx);
+        self.reload_open_gallery(cx, false);
+    }
+
+    fn start_new_gallery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.galleries.creating_running {
+            return;
+        }
+        self.state.galleries.creating = true;
+        self.state.galleries.create.value.clear();
+        self.state.galleries.create.clear_error();
+        window.focus(&self.gallery_create_focus);
+        cx.notify();
+    }
+
+    fn cancel_new_gallery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.state.galleries.creating || self.state.galleries.creating_running {
+            return;
+        }
+        self.state.galleries.creating = false;
+        self.state.galleries.create.value.clear();
+        self.state.galleries.create.clear_error();
+        window.focus(&self.focus_handle);
+        cx.notify();
+    }
+
+    fn save_new_gallery(&mut self, cx: &mut Context<Self>) {
+        if self.state.galleries.creating_running {
+            return;
+        }
+        let name = match validate_gallery_name(&self.state.galleries.create.value) {
+            Ok(name) => name,
+            Err(err) => {
+                self.state.galleries.create.set_error(err.message());
+                cx.notify();
+                return;
+            }
+        };
+        if is_duplicate_gallery_name(
+            &name,
+            self.state
+                .galleries
+                .galleries
+                .iter()
+                .map(|gallery| gallery.name.as_str()),
+        ) {
+            self.state
+                .galleries
+                .create
+                .set_error(DUPLICATE_GALLERY_NAME_ERROR);
+            cx.notify();
+            return;
+        }
+        self.state.galleries.creating_running = true;
+        self.state.galleries.create.clear_error();
+        cx.notify();
+        let token = self.state.api_token.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let mut client = ApiClient::from_env()?;
+                    client.set_token(token);
+                    login_with_env(&mut client)?;
+                    let gallery = client.create_gallery(&name)?;
+                    Ok::<_, api::ApiError>((client.token().map(str::to_string), gallery))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.state.galleries.creating_running = false;
+                match result {
+                    Ok((token, gallery)) => {
+                        if let Some(token) = token {
+                            this.state.api_token = Some(token);
+                        }
+                        this.state.galleries.galleries.insert(0, gallery.clone());
+                        gallery_data_cache::write_list(&this.state.galleries.galleries);
+                        this.state.galleries.creating = false;
+                        this.state.galleries.create.value.clear();
+                        this.state.galleries.create.clear_error();
+                        this.open_gallery(gallery.id, gallery.name, cx);
+                    }
+                    Err(err) if err.is_conflict() => {
+                        this.state
+                            .galleries
+                            .create
+                            .set_error(DUPLICATE_GALLERY_NAME_ERROR);
+                        cx.notify();
+                    }
+                    Err(err) => {
+                        this.show_toast(ToastRequest::error(err.message), cx);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     fn start_gallery_rename(&mut self, cx: &mut Context<Self>) {
@@ -866,6 +1219,7 @@ impl DeskRoot {
                     {
                         card.name = gallery.name;
                     }
+                    gallery_data_cache::write_list(&this.state.galleries.galleries);
                     this.state.galleries.renaming = false;
                     this.state.galleries.rename.clear_error();
                     cx.notify();
@@ -896,6 +1250,292 @@ impl DeskRoot {
         cx.notify();
     }
 
+    fn gallery_shortcuts_active(&self, window: &Window) -> bool {
+        self.state.mode == Mode::Galleries
+            && self.state.galleries.open.is_some()
+            && self.state.galleries.confirm.is_none()
+            && !self.state.galleries.creating
+            && !self.gallery_search_focus.is_focused(window)
+            && !self.gallery_rename_focus.is_focused(window)
+            && !self.gallery_create_focus.is_focused(window)
+    }
+
+    fn gallery_card_bounds(&self) -> Vec<(String, CardRect)> {
+        self.state
+            .galleries
+            .card_bounds
+            .lock()
+            .map(|bounds| bounds.clone())
+            .unwrap_or_default()
+    }
+
+    fn remove_open_gallery_photos(&mut self, ids: &[String]) {
+        let removed: HashSet<String> = ids.iter().cloned().collect();
+        if let Some(open) = self.state.galleries.open.as_mut() {
+            let before = open.photos.len();
+            open.photos.retain(|photo| !removed.contains(&photo.id));
+            let deleted = before.saturating_sub(open.photos.len()) as u32;
+            open.total_count = open.total_count.saturating_sub(deleted);
+        }
+        for id in ids {
+            self.state.galleries.selected.remove(id);
+            self.state.galleries.images.remove(id);
+        }
+        gallery_data_cache::invalidate_list();
+        if let Some(open) = self.state.galleries.open.as_ref() {
+            gallery_data_cache::invalidate_gallery_photos(&open.id);
+            let query = self.state.galleries.photo_query(0);
+            gallery_data_cache::write_photos(&open.id, &query, &open.photos, open.total_count);
+        }
+    }
+
+    fn start_gallery_marquee(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.galleries.open.is_none()
+            || self.state.galleries.confirm.is_some()
+            || self.state.galleries.creating
+        {
+            return;
+        }
+        window.focus(&self.focus_handle);
+        let x = f32::from(event.position.x);
+        let y = f32::from(event.position.y);
+        let bounds = self.gallery_card_bounds();
+        let origin_id = photo_id_at(&bounds, x, y);
+        let additive = event.modifiers.secondary();
+        if !additive && origin_id.is_none() {
+            self.state.galleries.selected.clear();
+        }
+        self.state.galleries.marquee = Some(GalleryMarquee {
+            start_x: x,
+            start_y: y,
+            current_x: x,
+            current_y: y,
+            additive,
+            dragging: false,
+            origin_id,
+            base_selection: self.state.galleries.selected.clone(),
+        });
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn update_gallery_marquee(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(marquee) = self.state.galleries.marquee.as_mut() else {
+            return;
+        };
+        marquee.current_x = f32::from(pos.x);
+        marquee.current_y = f32::from(pos.y);
+        if !marquee.dragging
+            && drag_exceeds_threshold(
+                marquee.start_x,
+                marquee.start_y,
+                marquee.current_x,
+                marquee.current_y,
+            )
+        {
+            marquee.dragging = true;
+        }
+        if !marquee.dragging {
+            return;
+        }
+        let additive = marquee.additive;
+        let base = marquee.base_selection.clone();
+        let rect = marquee.rect();
+        let hit = photo_ids_in_marquee(&self.gallery_card_bounds(), rect);
+        self.state.galleries.selected = if additive {
+            base.union(&hit).cloned().collect()
+        } else {
+            hit
+        };
+        cx.notify();
+    }
+
+    fn end_gallery_marquee(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(mut marquee) = self.state.galleries.marquee.take() else {
+            return;
+        };
+        marquee.current_x = f32::from(pos.x);
+        marquee.current_y = f32::from(pos.y);
+        if marquee.dragging
+            || drag_exceeds_threshold(
+                marquee.start_x,
+                marquee.start_y,
+                marquee.current_x,
+                marquee.current_y,
+            )
+        {
+            let hit = photo_ids_in_marquee(&self.gallery_card_bounds(), marquee.rect());
+            self.state.galleries.selected = if marquee.additive {
+                marquee.base_selection.union(&hit).cloned().collect()
+            } else {
+                hit
+            };
+        } else if let Some(id) = marquee.origin_id {
+            if marquee.additive {
+                if !self.state.galleries.selected.remove(&id) {
+                    self.state.galleries.selected.insert(id);
+                }
+            } else {
+                self.state.galleries.selected.clear();
+                self.state.galleries.selected.insert(id);
+            }
+        } else if !marquee.additive {
+            self.state.galleries.selected.clear();
+        }
+        cx.notify();
+    }
+
+    fn copy_gallery_photos(&mut self, cx: &mut Context<Self>) {
+        self.store_gallery_clipboard(ClipboardMode::Copy, cx);
+    }
+
+    fn cut_gallery_photos(&mut self, cx: &mut Context<Self>) {
+        self.store_gallery_clipboard(ClipboardMode::Cut, cx);
+    }
+
+    fn store_gallery_clipboard(&mut self, mode: ClipboardMode, cx: &mut Context<Self>) {
+        let Some(open) = self.state.galleries.open.as_ref() else {
+            return;
+        };
+        if self.state.galleries.selected.is_empty() {
+            self.show_toast(ToastRequest::error("No photos selected"), cx);
+            return;
+        }
+        let photo_ids: Vec<String> = open
+            .photos
+            .iter()
+            .filter(|photo| self.state.galleries.selected.contains(&photo.id))
+            .map(|photo| photo.id.clone())
+            .collect();
+        if photo_ids.is_empty() {
+            self.show_toast(ToastRequest::error("No photos selected"), cx);
+            return;
+        }
+        let count = photo_ids.len();
+        self.state.galleries.clipboard = Some(GalleryClipboard {
+            mode,
+            photo_ids,
+            source_gallery_id: open.id.clone(),
+        });
+        let verb = if mode == ClipboardMode::Cut {
+            "Cut"
+        } else {
+            "Copied"
+        };
+        self.show_toast(
+            ToastRequest::success(format!(
+                "{verb} {count} photo{}",
+                if count == 1 { "" } else { "s" }
+            )),
+            cx,
+        );
+    }
+
+    fn paste_gallery_photos(&mut self, cx: &mut Context<Self>) {
+        if self.state.galleries.transfer_running {
+            return;
+        }
+        let Some(open) = self.state.galleries.open.as_ref() else {
+            self.show_toast(ToastRequest::error("Open a gallery first"), cx);
+            return;
+        };
+        let Some(clipboard) = self.state.galleries.clipboard.clone() else {
+            return;
+        };
+        if clipboard.photo_ids.is_empty() {
+            return;
+        }
+        if clipboard.mode == ClipboardMode::Cut && clipboard.source_gallery_id == open.id {
+            self.show_toast(
+                ToastRequest::error("Photos are already in this gallery"),
+                cx,
+            );
+            return;
+        }
+        let gallery_id = open.id.clone();
+        let source_gallery_id = clipboard.source_gallery_id.clone();
+        let photo_ids = clipboard.photo_ids.clone();
+        let is_move = clipboard.mode == ClipboardMode::Cut;
+        let token = self.state.api_token.clone();
+        self.state.galleries.transfer_running = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let mut client = ApiClient::from_env()?;
+                    client.set_token(token);
+                    login_with_env(&mut client)?;
+                    let count = if is_move {
+                        client.move_photos(&photo_ids, &gallery_id)?
+                    } else {
+                        client.copy_photos(&photo_ids, &gallery_id)?
+                    };
+                    Ok::<_, api::ApiError>((client.token().map(str::to_string), count))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.state.galleries.transfer_running = false;
+                match result {
+                    Ok((token, count)) => {
+                        if let Some(token) = token {
+                            this.state.api_token = Some(token);
+                        }
+                        gallery_data_cache::invalidate_list();
+                        gallery_data_cache::invalidate_gallery_photos(&source_gallery_id);
+                        if let Some(open) = this.state.galleries.open.as_ref() {
+                            gallery_data_cache::invalidate_gallery_photos(&open.id);
+                        }
+                        if is_move {
+                            this.state.galleries.clipboard = None;
+                            this.state.galleries.selected.clear();
+                        }
+                        this.reload_open_gallery(cx, true);
+                        this.load_galleries(cx, true);
+                        let verb = if is_move { "Moved" } else { "Copied" };
+                        this.show_toast(
+                            ToastRequest::success(format!(
+                                "{verb} {count} photo{}",
+                                if count == 1 { "" } else { "s" }
+                            )),
+                            cx,
+                        );
+                    }
+                    Err(err) => {
+                        this.show_toast(ToastRequest::error(err.message), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn ask_delete_selected_photos(&mut self, cx: &mut Context<Self>) {
+        if self.state.galleries.selected.is_empty() {
+            return;
+        }
+        let ids: Vec<String> = self.state.galleries.selected.iter().cloned().collect();
+        self.state.galleries.confirm = Some(ConfirmDelete::Photos { ids });
+        cx.notify();
+    }
+
+    fn clear_gallery_selection(&mut self, cx: &mut Context<Self>) {
+        if self.state.mode != Mode::Galleries || self.state.galleries.open.is_none() {
+            return;
+        }
+        if self.state.galleries.selected.is_empty() && self.state.galleries.marquee.is_none() {
+            return;
+        }
+        self.state.galleries.selected.clear();
+        self.state.galleries.marquee = None;
+        cx.notify();
+    }
+
     fn cancel_confirm(&mut self, cx: &mut Context<Self>) {
         self.state.galleries.confirm = None;
         cx.notify();
@@ -918,6 +1558,7 @@ impl DeskRoot {
                         match &confirm {
                             ConfirmDelete::Gallery { id, .. } => client.delete_gallery(id)?,
                             ConfirmDelete::Photo { id, .. } => client.delete_photo(id)?,
+                            ConfirmDelete::Photos { ids } => client.delete_photos(ids)?,
                         }
                         Ok::<_, api::ApiError>((client.token().map(str::to_string), confirm))
                     }
@@ -930,7 +1571,10 @@ impl DeskRoot {
                     }
                     match confirm {
                         ConfirmDelete::Gallery { id, .. } => {
-                            this.state.galleries.galleries.retain(|gallery| gallery.id != id);
+                            this.state
+                                .galleries
+                                .galleries
+                                .retain(|gallery| gallery.id != id);
                             if this
                                 .state
                                 .galleries
@@ -940,13 +1584,16 @@ impl DeskRoot {
                             {
                                 this.state.galleries.open = None;
                             }
-                            this.load_galleries(cx);
+                            gallery_data_cache::invalidate_list();
+                            gallery_data_cache::invalidate_gallery_photos(&id);
+                            gallery_data_cache::invalidate_gallery_thumbs(&id);
+                            this.load_galleries(cx, false);
                         }
                         ConfirmDelete::Photo { id, .. } => {
-                            if let Some(open) = this.state.galleries.open.as_mut() {
-                                open.photos.retain(|photo| photo.id != id);
-                                open.total_count = open.total_count.saturating_sub(1);
-                            }
+                            this.remove_open_gallery_photos(&[id]);
+                        }
+                        ConfirmDelete::Photos { ids } => {
+                            this.remove_open_gallery_photos(&ids);
                         }
                     }
                     cx.notify();
@@ -965,7 +1612,7 @@ impl DeskRoot {
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
-        rename: bool,
+        field: GalleryField,
     ) {
         if event.keystroke.modifiers.control
             || event.keystroke.modifiers.platform
@@ -973,31 +1620,39 @@ impl DeskRoot {
         {
             return;
         }
-        let action = if rename {
-            apply_field_key(
+        let action = match field {
+            GalleryField::Rename => apply_field_key(
                 &mut self.state.galleries.rename,
                 &event.keystroke.key,
                 event.keystroke.key_char.as_deref(),
-            )
-        } else {
-            apply_field_key(
+            ),
+            GalleryField::Create => apply_field_key(
+                &mut self.state.galleries.create,
+                &event.keystroke.key,
+                event.keystroke.key_char.as_deref(),
+            ),
+            GalleryField::Search => apply_field_key(
                 &mut self.state.galleries.search,
                 &event.keystroke.key,
                 event.keystroke.key_char.as_deref(),
-            )
+            ),
         };
         cx.stop_propagation();
         match action {
-            FieldKeyAction::Submit => {
-                if rename {
-                    self.save_gallery_rename(cx);
-                } else {
-                    self.apply_gallery_search(cx);
+            FieldKeyAction::Submit => match field {
+                GalleryField::Rename => self.save_gallery_rename(cx),
+                GalleryField::Create => self.save_new_gallery(cx),
+                GalleryField::Search => self.apply_gallery_search(cx),
+            },
+            FieldKeyAction::Blur => {
+                if field == GalleryField::Create {
+                    self.cancel_new_gallery(window, cx);
+                    return;
                 }
+                window.focus(&self.focus_handle);
             }
-            FieldKeyAction::Blur => window.focus(&self.focus_handle),
             FieldKeyAction::Consumed => {
-                if !rename {
+                if field == GalleryField::Search {
                     self.apply_gallery_search(cx);
                 }
             }
@@ -1352,6 +2007,14 @@ impl DeskRoot {
     }
 
     fn select_all(&mut self, cx: &mut Context<Self>) {
+        if self.state.mode == Mode::Galleries {
+            if let Some(open) = self.state.galleries.open.as_ref() {
+                self.state.galleries.selected =
+                    open.photos.iter().map(|photo| photo.id.clone()).collect();
+                cx.notify();
+            }
+            return;
+        }
         let mut targets = Vec::with_capacity(self.state.visible.len());
         for &raw_idx in &self.state.visible {
             if let Some(meta) = self.state.index.get_index(raw_idx) {
@@ -1372,6 +2035,11 @@ impl DeskRoot {
     }
 
     fn deselect_all(&mut self, cx: &mut Context<Self>) {
+        if self.state.mode == Mode::Galleries {
+            self.state.galleries.selected.clear();
+            cx.notify();
+            return;
+        }
         let mut targets = Vec::with_capacity(self.state.visible.len());
         for &raw_idx in &self.state.visible {
             if let Some(meta) = self.state.index.get_index(raw_idx) {
@@ -1504,10 +2172,7 @@ impl DeskRoot {
         let Some(dest_dir) = self.state.cull.as_ref().map(|c| c.dest_dir.clone()) else {
             return;
         };
-        let jobs = self
-            .state
-            .index
-            .kept_jobs_with_pairs(self.state.pair_sync);
+        let jobs = self.state.index.kept_jobs_with_pairs(self.state.pair_sync);
         if jobs.is_empty() {
             self.state.status = "No kept photos (Space to mark)".into();
             cx.notify();
@@ -1669,9 +2334,7 @@ impl DeskRoot {
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let scanned = cx
-                .background_spawn(async move { scan_dir(&path) })
-                .await;
+            let scanned = cx.background_spawn(async move { scan_dir(&path) }).await;
             this.update(cx, |this, cx| {
                 if this.state.folder_gen != folder_gen {
                     return;
@@ -1679,9 +2342,7 @@ impl DeskRoot {
                 match scanned {
                     Ok(index) => {
                         let count = index.len();
-                        let name = index
-                            .folder_name()
-                            .unwrap_or_else(|| "Folder".to_string());
+                        let name = index.folder_name().unwrap_or_else(|| "Folder".to_string());
                         this.state.index = index;
                         selection_store::apply(&mut this.state.index);
                         this.state.cursor = 0;
@@ -2058,16 +2719,18 @@ impl DeskRoot {
         let Some(&raw_idx) = self.state.visible.get(self.state.cursor) else {
             return;
         };
-        let Some((id, path, kind, pair, next)) = self.state.index.get_index_mut(raw_idx).map(|meta| {
-            let next = if meta.rating == Some(stars) {
-                None
-            } else {
-                Some(stars)
-            };
-            meta.rating = next;
-            meta.rating_loaded = true;
-            (meta.id, meta.path.clone(), meta.kind, meta.pair, next)
-        }) else {
+        let Some((id, path, kind, pair, next)) =
+            self.state.index.get_index_mut(raw_idx).map(|meta| {
+                let next = if meta.rating == Some(stars) {
+                    None
+                } else {
+                    Some(stars)
+                };
+                meta.rating = next;
+                meta.rating_loaded = true;
+                (meta.id, meta.path.clone(), meta.kind, meta.pair, next)
+            })
+        else {
             return;
         };
 
@@ -2125,9 +2788,7 @@ impl DeskRoot {
         let id = meta.id;
         let path = meta.path.clone();
         cx.spawn(async move |this, cx| {
-            let rating = cx
-                .background_spawn(async move { read_rating(&path) })
-                .await;
+            let rating = cx.background_spawn(async move { read_rating(&path) }).await;
             this.update(cx, |this, cx| {
                 if this.state.folder_gen != folder_gen {
                     return;
@@ -2212,8 +2873,7 @@ impl DeskRoot {
                 continue;
             };
             let id = meta.id;
-            if self.state.previews.contains_key(&id)
-                || self.state.preview_prefetching.contains(&id)
+            if self.state.previews.contains_key(&id) || self.state.preview_prefetching.contains(&id)
             {
                 continue;
             }
@@ -2230,7 +2890,8 @@ impl DeskRoot {
                     }
                     this.state.preview_prefetching.remove(&id);
                     if let Ok(raster) = decoded {
-                        this.state.insert_preview(id, raster_to_render_image(raster));
+                        this.state
+                            .insert_preview(id, raster_to_render_image(raster));
                     }
                     this.prefetch_neighbors(cx);
                 })
@@ -2326,7 +2987,9 @@ impl DeskRoot {
             checked += 1;
             if let Some(old) = self.state.thumb_order.pop_front() {
                 let vis_pos = self.state.visible_pos_of(old);
-                if !vis_pos.is_some_and(|p| in_visible_window(p, self.state.cursor, strip_offset, len)) {
+                if !vis_pos
+                    .is_some_and(|p| in_visible_window(p, self.state.cursor, strip_offset, len))
+                {
                     if let Some(old_img) = self.state.thumbs.remove(&old) {
                         self.state.pending_drops.push(old_img);
                     }
@@ -2351,7 +3014,6 @@ impl Render for DeskRoot {
         }
 
         let mode = self.state.mode;
-        let status = self.state.status.clone();
         let photo_count = self.state.visible.len();
         let cursor = self.state.cursor;
         let preview = self.state.preview.clone();
@@ -2382,19 +3044,24 @@ impl Render for DeskRoot {
         let thumb_a = compare_a.and_then(|id| self.state.thumbs.get(&id).cloned());
         let thumb_b = compare_b.and_then(|id| self.state.thumbs.get(&id).cloned());
         let (start, end) = visible_range(self.state.strip_offset, photo_count);
-        let thumbs: Vec<(usize, PhotoId, Option<Arc<RenderImage>>, Option<CullMark>, bool)> =
-            (start..end)
-                .filter_map(|vis_idx| {
-                    let meta = self.state.visible_meta(vis_idx)?;
-                    Some((
-                        vis_idx,
-                        meta.id,
-                        self.state.thumbs.get(&meta.id).cloned(),
-                        meta.cull,
-                        meta.kind == PhotoKind::Raw,
-                    ))
-                })
-                .collect();
+        let thumbs: Vec<(
+            usize,
+            PhotoId,
+            Option<Arc<RenderImage>>,
+            Option<CullMark>,
+            bool,
+        )> = (start..end)
+            .filter_map(|vis_idx| {
+                let meta = self.state.visible_meta(vis_idx)?;
+                Some((
+                    vis_idx,
+                    meta.id,
+                    self.state.thumbs.get(&meta.id).cloned(),
+                    meta.cull,
+                    meta.kind == PhotoKind::Raw,
+                ))
+            })
+            .collect();
         let pair_count = self.state.index.pair_count();
         let header_filter = self.state.header_filter;
         let pair_sync = self.state.pair_sync;
@@ -2450,6 +3117,12 @@ impl Render for DeskRoot {
         let name_focused = self.gallery_name_focus.is_focused(window);
         let search_focused = self.gallery_search_focus.is_focused(window);
         let rename_focused = self.gallery_rename_focus.is_focused(window);
+        let create_focused = self.gallery_create_focus.is_focused(window);
+        let upload_progress = self
+            .state
+            .upload_progress
+            .as_ref()
+            .and_then(|progress| progress.lock().ok().map(|guard| guard.clone()));
         let gallery_ui = GalleryUi {
             galleries: self.state.galleries.galleries.clone(),
             open: self.state.galleries.open.clone(),
@@ -2466,11 +3139,20 @@ impl Render for DeskRoot {
             rename_error: self.state.galleries.rename.error.clone(),
             rename_focused,
             renaming: self.state.galleries.renaming,
+            create: self.state.galleries.create.value.clone(),
+            create_error: self.state.galleries.create.error.clone(),
+            create_focused,
+            creating: self.state.galleries.creating,
+            creating_running: self.state.galleries.creating_running,
             confirm: self.state.galleries.confirm.clone(),
+            uploading: self.state.upload_running,
+            upload_progress: upload_progress.clone(),
+            upload_message: self.state.upload_message.clone(),
+            selected: self.state.galleries.selected.clone(),
+            clipboard: self.state.galleries.clipboard.clone(),
+            marquee: self.state.galleries.marquee.clone(),
+            card_bounds: Arc::clone(&self.state.galleries.card_bounds),
         };
-        let upload_progress = self.state.upload_progress.as_ref().and_then(|progress| {
-            progress.lock().ok().map(|guard| guard.clone())
-        });
         let upload_ui = UploadSidebarInfo {
             name: self.state.gallery_name.value.clone(),
             error: self.state.gallery_name.error.clone(),
@@ -2492,7 +3174,7 @@ impl Render for DeskRoot {
             .bg(rgb(0x0d0d0d))
             .text_color(rgb(0xe8e6e1))
             .text_sm()
-            .key_context(if name_focused || search_focused || rename_focused {
+            .key_context(if name_focused || search_focused || rename_focused || create_focused {
                 "GalleryName"
             } else if comparing {
                 "Compare"
@@ -2505,9 +3187,27 @@ impl Render for DeskRoot {
                     if this.gallery_name_focus.is_focused(window)
                         || this.gallery_search_focus.is_focused(window)
                         || this.gallery_rename_focus.is_focused(window)
+                        || this.gallery_create_focus.is_focused(window)
                     {
                         window.focus(&this.focus_handle);
                     }
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if event.dragging() {
+                    this.update_gallery_marquee(event.position, cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                    this.end_gallery_marquee(event.position, cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                    this.end_gallery_marquee(event.position, cx);
                 }),
             )
             .on_action(cx.listener(|this, _: &OpenFolder, _, cx| this.open_folder(cx)))
@@ -2525,14 +3225,32 @@ impl Render for DeskRoot {
             .on_action(cx.listener(|this, _: &DeselectAll, _, cx| this.deselect_all(cx)))
             .on_action(cx.listener(|this, _: &ToggleCompare, _, cx| this.toggle_compare(cx)))
             .on_action(cx.listener(|this, _: &ExitCompare, _, cx| this.exit_compare(cx)))
-            .child(header(
-                photo_count,
-                cursor,
-                &folder_label,
-                kept_count,
-                unrated_count,
-                &status,
-            ))
+            .on_action(cx.listener(|this, _: &CopyGalleryPhotos, window, cx| {
+                if this.gallery_shortcuts_active(window) {
+                    this.copy_gallery_photos(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CutGalleryPhotos, window, cx| {
+                if this.gallery_shortcuts_active(window) {
+                    this.cut_gallery_photos(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PasteGalleryPhotos, window, cx| {
+                if this.gallery_shortcuts_active(window) {
+                    this.paste_gallery_photos(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &DeleteGalleryPhotos, window, cx| {
+                if this.gallery_shortcuts_active(window) {
+                    this.ask_delete_selected_photos(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ClearGallerySelection, window, cx| {
+                if this.gallery_shortcuts_active(window) {
+                    this.clear_gallery_selection(cx);
+                }
+            }))
+            .child(header())
             .child(
                 div()
                     .flex_1()
@@ -2557,8 +3275,16 @@ impl Render for DeskRoot {
                     } else if mode == Mode::Galleries {
                         gallery_stage(gallery_ui.clone(), cx).into_any_element()
                     } else {
-                        stage(preview, current_thumb, current_name.clone(), zoom, pan_x, pan_y, cx)
-                            .into_any_element()
+                        stage(
+                            preview,
+                            current_thumb,
+                            current_name.clone(),
+                            zoom,
+                            pan_x,
+                            pan_y,
+                            cx,
+                        )
+                        .into_any_element()
                     })
                     .child(inspector(
                         folder_label.clone(),
@@ -2596,9 +3322,24 @@ impl Render for DeskRoot {
                 cx,
             ))
             .when_some(toast_layer, |el, toast| el.child(toast))
+            .when(gallery_ui.creating, |el| {
+                el.child(create_gallery_overlay(
+                    gallery_ui.clone(),
+                    self.gallery_create_focus.clone(),
+                    cx,
+                ))
+            })
             .when_some(gallery_ui.confirm.clone(), |el, confirm| {
                 el.child(confirm_overlay(confirm, cx))
             })
+            .when_some(
+                gallery_ui
+                    .marquee
+                    .as_ref()
+                    .filter(|marquee| marquee.dragging)
+                    .cloned(),
+                |el, marquee| el.child(marquee_overlay(marquee)),
+            )
     }
 }
 
@@ -2710,22 +3451,12 @@ fn upload_sidebar(
                                         }),
                                 )
                                 .when(upload.focused && !upload.disabled, |el| {
-                                    el.child(
-                                        div()
-                                            .w(px(1.))
-                                            .h(px(16.))
-                                            .bg(rgb(0xe67e22)),
-                                    )
+                                    el.child(div().w(px(1.)).h(px(16.)).bg(rgb(0xe67e22)))
                                 }),
                         ),
                 )
                 .when_some(helper, |el, message| {
-                    el.child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(0xc47a70))
-                            .child(message),
-                    )
+                    el.child(div().text_xs().text_color(rgb(0xc47a70)).child(message))
                 }),
         )
         .child(
@@ -2749,7 +3480,11 @@ fn upload_sidebar(
                         .hover(|h| h.bg(rgb(0xf0a04a)))
                         .on_click(cx.listener(|this, _, _, cx| this.start_upload(cx)))
                 })
-                .child(if upload.running { "Uploading…" } else { "Upload" }),
+                .child(if upload.running {
+                    "Uploading…"
+                } else {
+                    "Upload"
+                }),
         )
         .when(upload.running, |el| {
             el.child(
@@ -2785,21 +3520,7 @@ fn desk_logo(edge: f32) -> impl IntoElement {
     img(LOGO.clone()).size(px(edge)).flex_shrink_0()
 }
 
-fn header(
-    photo_count: usize,
-    cursor: usize,
-    folder_label: &str,
-    kept_count: usize,
-    unrated_count: usize,
-    status: &SharedString,
-) -> impl IntoElement {
-    let position = if photo_count == 0 {
-        "0".to_string()
-    } else {
-        format!("{} / {photo_count}", cursor + 1)
-    };
-    let meta = format!("{folder_label} · {position} · {kept_count} kept · {unrated_count} unrated · {status}");
-
+fn header() -> impl IntoElement {
     div()
         .flex()
         .items_center()
@@ -2815,13 +3536,6 @@ fn header(
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(0xf3f1ec))
                 .child("PUDDUPICS DESK"),
-        )
-        .child(
-            div()
-                .ml_auto()
-                .text_xs()
-                .text_color(rgb(0x9a968e))
-                .child(meta),
         )
 }
 
@@ -2890,33 +3604,36 @@ fn inspector(
             .on_click(cx.listener(move |this, _, _, cx| this.rate_current(stars, cx)))
     });
     let star_row = div().flex().gap_1().children(stars);
-    let filter_row = div().flex().flex_wrap().gap_1().children(HeaderFilter::all().into_iter().map(
-        |filter| {
-            let on = filter == header_filter;
-            div()
-                .id(SharedString::from(format!("filter-{}", filter.label())))
-                .px_2()
-                .py_1()
-                .text_xs()
-                .border_1()
-                .cursor_pointer()
-                .when(on, |el| {
-                    el.border_color(rgb(0xe67e22))
-                        .text_color(rgb(0xe67e22))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                })
-                .when(!on, |el| {
-                    el.bg(rgb(0x1a1a1a))
-                        .border_color(rgb(0x2a2a2a))
-                        .text_color(rgb(0x9a968e))
-                        .hover(|h| h.border_color(rgb(0x3a3a3a)).text_color(rgb(0xe8e6e1)))
-                })
-                .child(filter.label())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_header_filter(filter, cx);
-                }))
-        },
-    ));
+    let filter_row =
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .children(HeaderFilter::all().into_iter().map(|filter| {
+                let on = filter == header_filter;
+                div()
+                    .id(SharedString::from(format!("filter-{}", filter.label())))
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .border_1()
+                    .cursor_pointer()
+                    .when(on, |el| {
+                        el.border_color(rgb(0xe67e22))
+                            .text_color(rgb(0xe67e22))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                    })
+                    .when(!on, |el| {
+                        el.bg(rgb(0x1a1a1a))
+                            .border_color(rgb(0x2a2a2a))
+                            .text_color(rgb(0x9a968e))
+                            .hover(|h| h.border_color(rgb(0x3a3a3a)).text_color(rgb(0xe8e6e1)))
+                    })
+                    .child(filter.label())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_header_filter(filter, cx);
+                    }))
+            }));
 
     div()
         .w(px(280.))
@@ -2933,58 +3650,64 @@ fn inspector(
         } else {
             mode.label()
         }))
-        .child(
-            div()
-                .id("open-folder")
-                .mt(px(16.))
-                .px_2()
-                .py_2()
-                .bg(rgb(0x1a1a1a))
-                .border_1()
-                .border_color(rgb(0x2a2a2a))
-                .text_color(rgb(0xe8e6e1))
-                .cursor_pointer()
-                .hover(|el| el.border_color(rgb(0xe67e22)))
-                .child(folder_label.clone())
-                .on_click(cx.listener(|this, _, _, cx| this.open_folder(cx))),
-        )
-        .when(!current_name.is_empty(), |el| {
-            let el = el.child(div().text_color(rgb(0xf3f1ec)).child(current_name.to_string()));
-            if mode != Mode::Review {
-                el
-            } else {
-                el.child(star_row).child(
+        .when(mode != Mode::Galleries, |el| {
+            el.child(
+                div()
+                    .id("open-folder")
+                    .mt(px(16.))
+                    .px_2()
+                    .py_2()
+                    .bg(rgb(0x1a1a1a))
+                    .border_1()
+                    .border_color(rgb(0x2a2a2a))
+                    .text_color(rgb(0xe8e6e1))
+                    .cursor_pointer()
+                    .hover(|el| el.border_color(rgb(0xe67e22)))
+                    .child(folder_label.clone())
+                    .on_click(cx.listener(|this, _, _, cx| this.open_folder(cx))),
+            )
+            .when(!current_name.is_empty(), |el| {
+                let el = el.child(
                     div()
-                        .flex()
-                        .gap_2()
-                        .child(mark_button(
-                            "mark-keep",
-                            "Keep",
-                            kept,
-                            0x3d8b6e,
-                            cx,
-                            CullMark::Kept,
-                        ))
-                        .child(mark_button(
-                            "mark-reject",
-                            "Reject",
-                            rejected,
-                            0xc47a70,
-                            cx,
-                            CullMark::Rejected,
-                        )),
-                )
-            }
+                        .text_color(rgb(0xf3f1ec))
+                        .child(current_name.to_string()),
+                );
+                if mode != Mode::Review {
+                    el
+                } else {
+                    el.child(star_row).child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(mark_button(
+                                "mark-keep",
+                                "Keep",
+                                kept,
+                                0x3d8b6e,
+                                cx,
+                                CullMark::Kept,
+                            ))
+                            .child(mark_button(
+                                "mark-reject",
+                                "Reject",
+                                rejected,
+                                0xc47a70,
+                                cx,
+                                CullMark::Rejected,
+                            )),
+                    )
+                }
+            })
+            .child(
+                div()
+                    .mt(px(16.))
+                    .text_xs()
+                    .text_color(rgb(0x9a968e))
+                    .child(format!(
+                        "{photo_count} visible · {kept_count} kept · {unrated_count} unrated"
+                    )),
+            )
         })
-        .child(
-            div()
-                .mt(px(16.))
-                .text_xs()
-                .text_color(rgb(0x9a968e))
-                .child(format!(
-                    "{photo_count} visible · {kept_count} kept · {unrated_count} unrated"
-                )),
-        )
         .when(mode == Mode::Upload, |el| {
             el.child(upload_sidebar(upload, gallery_name_focus, cx))
         })
@@ -3007,36 +3730,36 @@ fn inspector(
                     .child(filter_row),
             )
             .child(
-            div()
-                .id("pair-sync-toggle")
-                .mt_2()
-                .px_2()
-                .py_1()
-                .rounded_sm()
-                .bg(rgb(0x2f2f2f))
-                .border_1()
-                .border_color(if pair_sync {
-                    rgb(0xe67e22)
-                } else {
-                    rgb(0x3a3a3a)
-                })
-                .cursor_pointer()
-                .hover(|el| el.bg(rgb(0x383838)))
-                .text_xs()
-                .text_color(if pair_sync {
-                    rgb(0xf0f0f0)
-                } else {
-                    rgb(0x888888)
-                })
-                .child(if pair_count > 0 {
-                    format!(
-                        "Pair sync: {} ({pair_count})",
-                        if pair_sync { "ON" } else { "OFF" }
-                    )
-                } else {
-                    format!("Pair sync: {}", if pair_sync { "ON" } else { "OFF" })
-                })
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_pair_sync(cx))),
+                div()
+                    .id("pair-sync-toggle")
+                    .mt_2()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(rgb(0x2f2f2f))
+                    .border_1()
+                    .border_color(if pair_sync {
+                        rgb(0xe67e22)
+                    } else {
+                        rgb(0x3a3a3a)
+                    })
+                    .cursor_pointer()
+                    .hover(|el| el.bg(rgb(0x383838)))
+                    .text_xs()
+                    .text_color(if pair_sync {
+                        rgb(0xf0f0f0)
+                    } else {
+                        rgb(0x888888)
+                    })
+                    .child(if pair_count > 0 {
+                        format!(
+                            "Pair sync: {} ({pair_count})",
+                            if pair_sync { "ON" } else { "OFF" }
+                        )
+                    } else {
+                        format!("Pair sync: {}", if pair_sync { "ON" } else { "OFF" })
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_pair_sync(cx))),
             )
         })
         .when(mode == Mode::Review, |el| {
@@ -3091,7 +3814,9 @@ fn inspector(
                             .py_2()
                             .rounded_sm()
                             .bg(rgb(0x333333))
-                            .when(!is_running, |b| b.cursor_pointer().hover(|h| h.bg(rgb(0x3d3d3d))))
+                            .when(!is_running, |b| {
+                                b.cursor_pointer().hover(|h| h.bg(rgb(0x3d3d3d)))
+                            })
                             .child("New pass")
                             .on_click(cx.listener(|this, _, _, cx| this.refine_cull_pass(cx))),
                     )
@@ -3118,9 +3843,13 @@ fn inspector(
                             .py_2()
                             .rounded_sm()
                             .bg(rgb(0x2d4a3e))
-                            .when(!is_running, |b| b.cursor_pointer().hover(|h| h.bg(rgb(0x365b4c))))
+                            .when(!is_running, |b| {
+                                b.cursor_pointer().hover(|h| h.bg(rgb(0x365b4c)))
+                            })
                             .child("Copy selected")
-                            .on_click(cx.listener(|this, _, _, cx| this.start_cull_transfer(false, cx))),
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.start_cull_transfer(false, cx)),
+                            ),
                     )
                     .child(
                         div()
@@ -3131,9 +3860,13 @@ fn inspector(
                             .bg(rgb(0xe67e22))
                             .text_color(rgb(0x111111))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .when(!is_running, |b| b.cursor_pointer().hover(|h| h.bg(rgb(0xf39c12))))
+                            .when(!is_running, |b| {
+                                b.cursor_pointer().hover(|h| h.bg(rgb(0xf39c12)))
+                            })
                             .child("Move selected")
-                            .on_click(cx.listener(|this, _, _, cx| this.start_cull_transfer(true, cx))),
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.start_cull_transfer(true, cx)),
+                            ),
                     )
                     .when_some(cull.running, |el, (is_move, done, total)| {
                         el.child(
@@ -3197,33 +3930,38 @@ fn inspector(
                     .child(format!("Q{q}"))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_compress_quality(q, cx)))
             });
-            let edge_buttons = [(1600u32, "1600"), (2048, "2048"), (3000, "3000"), (0, "Orig")]
-                .into_iter()
-                .map(|(edge, label)| {
-                    let on = comp.max_long_edge == edge;
-                    div()
-                        .id(SharedString::from(format!("edge-{edge}")))
-                        .flex_1()
-                        .py_1()
-                        .rounded_sm()
-                        .text_xs()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .when(!is_running, |b| b.cursor_pointer())
-                        .when(on, |b| {
-                            b.bg(rgb(0xe67e22))
-                                .text_color(rgb(0x111111))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                        })
-                        .when(!on, |b| {
-                            b.bg(rgb(0x2f2f2f))
-                                .text_color(rgb(0xaaaaaa))
-                                .hover(|h| h.bg(rgb(0x383838)))
-                        })
-                        .child(label)
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_compress_edge(edge, cx)))
-                });
+            let edge_buttons = [
+                (1600u32, "1600"),
+                (2048, "2048"),
+                (3000, "3000"),
+                (0, "Orig"),
+            ]
+            .into_iter()
+            .map(|(edge, label)| {
+                let on = comp.max_long_edge == edge;
+                div()
+                    .id(SharedString::from(format!("edge-{edge}")))
+                    .flex_1()
+                    .py_1()
+                    .rounded_sm()
+                    .text_xs()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(!is_running, |b| b.cursor_pointer())
+                    .when(on, |b| {
+                        b.bg(rgb(0xe67e22))
+                            .text_color(rgb(0x111111))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                    })
+                    .when(!on, |b| {
+                        b.bg(rgb(0x2f2f2f))
+                            .text_color(rgb(0xaaaaaa))
+                            .hover(|h| h.bg(rgb(0x383838)))
+                    })
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_compress_edge(edge, cx)))
+            });
             el.child(
                 div()
                     .mt_5()
@@ -3260,16 +3998,20 @@ fn inspector(
                                 } else {
                                     rgb(0x3a3a3a)
                                 })
-                                .when(!is_running, |b| b.cursor_pointer().hover(|h| h.bg(rgb(0x383838))))
+                                .when(!is_running, |b| {
+                                    b.cursor_pointer().hover(|h| h.bg(rgb(0x383838)))
+                                })
                                 .text_xs()
                                 .child(if comp.kept_only {
                                     format!("Scope: Selected ({})", comp.kept_count)
                                 } else {
                                     "Scope: Visible strip".to_string()
                                 })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.toggle_compress_kept_only(cx)
-                                })),
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.toggle_compress_kept_only(cx)
+                                    }),
+                                ),
                         )
                     })
                     .child(
@@ -3288,7 +4030,9 @@ fn inspector(
                             .bg(rgb(0x2f2f2f))
                             .border_1()
                             .border_color(rgb(0x3a3a3a))
-                            .when(!is_running, |b| b.cursor_pointer().hover(|h| h.bg(rgb(0x383838))))
+                            .when(!is_running, |b| {
+                                b.cursor_pointer().hover(|h| h.bg(rgb(0x383838)))
+                            })
                             .text_xs()
                             .child(format!("📁 {}", comp.dest_label))
                             .on_click(cx.listener(|this, _, _, cx| this.change_compress_dest(cx))),
@@ -3303,7 +4047,9 @@ fn inspector(
                             .bg(rgb(0xe67e22))
                             .text_color(rgb(0x111111))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .when(!is_running, |b| b.cursor_pointer().hover(|h| h.bg(rgb(0xf39c12))))
+                            .when(!is_running, |b| {
+                                b.cursor_pointer().hover(|h| h.bg(rgb(0xf39c12)))
+                            })
                             .child("Compress")
                             .on_click(cx.listener(|this, _, _, cx| this.start_compress(cx))),
                     )
@@ -3328,9 +4074,9 @@ fn inspector(
                                         .cursor_pointer()
                                         .text_xs()
                                         .child("Cancel")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.cancel_compress(cx)
-                                        })),
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.cancel_compress(cx)),
+                                        ),
                                 ),
                         )
                     }),
@@ -3403,12 +4149,7 @@ fn page_bar(
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(mode.label()),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(0x8d8a84))
-                    .child(detail),
-            )
+            .child(div().text_xs().text_color(rgb(0x8d8a84)).child(detail))
             .on_click(cx.listener(move |this, _, _, cx| this.set_mode(mode, cx)))
     });
 
@@ -3747,7 +4488,13 @@ fn preview_frame(
 }
 
 fn filmstrip(
-    thumbs: Vec<(usize, PhotoId, Option<Arc<RenderImage>>, Option<CullMark>, bool)>,
+    thumbs: Vec<(
+        usize,
+        PhotoId,
+        Option<Arc<RenderImage>>,
+        Option<CullMark>,
+        bool,
+    )>,
     cursor: usize,
     compare_a: Option<PhotoId>,
     compare_b: Option<PhotoId>,
@@ -3786,7 +4533,9 @@ fn filmstrip(
                 .overflow_hidden()
                 .cursor_pointer()
                 .relative()
-                .when(selected || is_a, |el| el.border_2().border_color(rgb(0xe67e22)))
+                .when(selected || is_a, |el| {
+                    el.border_2().border_color(rgb(0xe67e22))
+                })
                 .when(is_b, |el| el.border_2().border_color(rgb(0x5dade2)))
                 .when(cull == Some(CullMark::Rejected), |el| el.opacity(0.35))
                 .child(match image {
@@ -3866,11 +4615,60 @@ struct GalleryUi {
     rename_error: Option<String>,
     rename_focused: bool,
     renaming: bool,
+    create: String,
+    create_error: Option<String>,
+    create_focused: bool,
+    creating: bool,
+    creating_running: bool,
     confirm: Option<ConfirmDelete>,
+    uploading: bool,
+    upload_progress: Option<UploadProgress>,
+    upload_message: Option<String>,
+    selected: HashSet<String>,
+    clipboard: Option<GalleryClipboard>,
+    marquee: Option<GalleryMarquee>,
+    card_bounds: Arc<Mutex<Vec<(String, CardRect)>>>,
+}
+
+fn photo_count_label(count: u32) -> String {
+    if count == 1 {
+        "1 photo".to_string()
+    } else {
+        format!("{count} photos")
+    }
+}
+
+fn photo_rating_label(avg: f32, votes: u32) -> String {
+    match votes {
+        0 => "No votes".to_string(),
+        1 => format!("{avg:.1} · 1 vote"),
+        _ => format!("{avg:.1} · {votes} votes"),
+    }
+}
+
+fn gallery_swatch(color: &str) -> Option<u32> {
+    GalleryColor::all()
+        .into_iter()
+        .find(|swatch| swatch.api_value() == color)
+        .map(|swatch| swatch.rgb())
+}
+
+fn gallery_initial(name: &str) -> String {
+    name.chars()
+        .next()
+        .map(|ch| ch.to_uppercase().to_string())
+        .unwrap_or_else(|| "G".to_string())
 }
 
 fn gallery_stage(gallery: GalleryUi, cx: &mut Context<DeskRoot>) -> impl IntoElement {
     let body = if let Some(open) = gallery.open.clone() {
+        let cut_ids: HashSet<String> = gallery
+            .clipboard
+            .as_ref()
+            .filter(|clipboard| clipboard.mode == ClipboardMode::Cut)
+            .map(|clipboard| clipboard.photo_ids.iter().cloned().collect())
+            .unwrap_or_default();
+        let selected = gallery.selected.clone();
         let cards = open.photos.iter().map(|photo| {
             let image = gallery.images.get(&photo.id).cloned();
             let photo_id = photo.id.clone();
@@ -3878,48 +4676,108 @@ fn gallery_stage(gallery: GalleryUi, cx: &mut Context<DeskRoot>) -> impl IntoEle
                 .filename
                 .clone()
                 .unwrap_or_else(|| "Photo".to_string());
-            let rating = if photo.total_ratings == 0 {
-                "No votes".to_string()
-            } else {
-                format!("{:.1} · {} votes", photo.avg_rating, photo.total_ratings)
-            };
+            let rating = photo_rating_label(photo.avg_rating, photo.total_ratings);
+            let is_selected = selected.contains(&photo.id);
+            let is_cut = cut_ids.contains(&photo.id);
+            let swatch = photo.color.as_deref().and_then(gallery_swatch);
             div()
-                .w(px(180.))
+                .id(SharedString::from(format!("photo-card-{}", photo.id)))
+                .w(px(196.))
                 .flex()
                 .flex_col()
-                .gap_1()
+                .rounded_lg()
+                .overflow_hidden()
+                .bg(rgb(0x161616))
+                .border_1()
+                .border_color(if is_selected {
+                    rgb(0xe67e22)
+                } else {
+                    rgb(0x2a2a2a)
+                })
+                .hover(|el| {
+                    el.border_color(if is_selected {
+                        rgb(0xe67e22)
+                    } else {
+                        rgb(0x3a3a3a)
+                    })
+                })
+                .when(is_cut, |el| el.opacity(0.45))
                 .child(
                     div()
-                        .h(px(140.))
+                        .relative()
+                        .h(px(148.))
                         .w_full()
-                        .bg(rgb(0x161616))
+                        .bg(rgb(0x101010))
                         .overflow_hidden()
                         .when_some(image, |el, image| {
                             el.child(img(image).size_full().object_fit(ObjectFit::Cover))
+                        })
+                        .child(
+                            div()
+                                .absolute()
+                                .left_1()
+                                .bottom_1()
+                                .px_2()
+                                .py_1()
+                                .rounded_sm()
+                                .bg(rgba(0x000000b3))
+                                .text_xs()
+                                .text_color(rgb(0xe8e6e1))
+                                .child(rating),
+                        )
+                        .when_some(swatch, |el, color| {
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .right_1()
+                                    .bottom_1()
+                                    .size(px(10.))
+                                    .rounded_sm()
+                                    .bg(rgb(color))
+                                    .border_1()
+                                    .border_color(rgb(0x111111)),
+                            )
                         }),
                 )
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(rgb(0xe8e6e1))
-                        .child(filename.clone()),
-                )
-                .child(div().text_xs().text_color(rgb(0x9a968e)).child(rating))
-                .when_some(photo.color.clone(), |el, color| {
-                    el.child(div().text_xs().text_color(rgb(0x9a968e)).child(color))
-                })
-                .child(
-                    div()
-                        .id(SharedString::from(format!("delete-photo-{}", photo.id)))
-                        .text_xs()
-                        .text_color(rgb(0xc47a70))
-                        .cursor_pointer()
-                        .child("Delete")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.ask_delete_photo(photo_id.clone(), filename.clone(), cx);
-                        })),
+                        .px_2()
+                        .py_2()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(rgb(0xe8e6e1))
+                                .child(filename.clone()),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("delete-photo-{}", photo.id)))
+                                .flex_shrink_0()
+                                .text_xs()
+                                .text_color(rgb(0x8a6a64))
+                                .cursor_pointer()
+                                .hover(|el| el.text_color(rgb(0xc47a70)))
+                                .child("Delete")
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|_, _, _, cx| {
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.ask_delete_photo(photo_id.clone(), filename.clone(), cx);
+                                })),
+                        ),
                 )
         });
+        let photo_ids: Vec<String> = open.photos.iter().map(|photo| photo.id.clone()).collect();
+        let card_bounds = Arc::clone(&gallery.card_bounds);
         div()
             .id("gallery-photos")
             .flex()
@@ -3935,9 +4793,17 @@ fn gallery_stage(gallery: GalleryUi, cx: &mut Context<DeskRoot>) -> impl IntoEle
                             .id("gallery-back")
                             .px_2()
                             .py_1()
+                            .rounded_sm()
                             .bg(rgb(0x1a1a1a))
                             .cursor_pointer()
+                            .hover(|el| el.bg(rgb(0x222222)))
                             .child("Back")
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|_, _, _, cx| {
+                                    cx.stop_propagation();
+                                }),
+                            )
                             .on_click(cx.listener(|this, _, _, cx| this.close_gallery(cx))),
                     )
                     .child(div().text_lg().child(open.name.clone()))
@@ -3945,12 +4811,41 @@ fn gallery_stage(gallery: GalleryUi, cx: &mut Context<DeskRoot>) -> impl IntoEle
                         div()
                             .text_xs()
                             .text_color(rgb(0x9a968e))
-                            .child(format!("{} photos", open.total_count)),
+                            .child(photo_count_label(open.total_count)),
                     ),
             )
-            .child(div().flex().flex_wrap().gap_3().children(cards))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_4()
+                    .min_h(px(160.))
+                    .on_children_prepainted(move |children, _, _| {
+                        let mut next = Vec::with_capacity(photo_ids.len());
+                        for (id, bounds) in photo_ids.iter().zip(children.iter()) {
+                            next.push((
+                                id.clone(),
+                                CardRect {
+                                    x: f32::from(bounds.origin.x),
+                                    y: f32::from(bounds.origin.y),
+                                    w: f32::from(bounds.size.width),
+                                    h: f32::from(bounds.size.height),
+                                },
+                            ));
+                        }
+                        if let Ok(mut stored) = card_bounds.lock() {
+                            *stored = next;
+                        }
+                    })
+                    .children(cards),
+            )
             .when(open.loading, |el| {
-                el.child(div().text_xs().text_color(rgb(0x9a968e)).child("Loading photos…"))
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(0x9a968e))
+                        .child("Loading photos…"),
+                )
             })
             .when(!open.loading && open.photos.is_empty(), |el| {
                 let empty = if gallery.search.trim().is_empty()
@@ -3971,55 +4866,93 @@ fn gallery_stage(gallery: GalleryUi, cx: &mut Context<DeskRoot>) -> impl IntoEle
             let name = card.name.clone();
             let delete_id = card.id.clone();
             let delete_name = card.name.clone();
+            let initial = gallery_initial(&card.name);
+            let has_preview = image.is_some();
             div()
-                .w(px(220.))
+                .id(SharedString::from(format!("open-gallery-{}", card.id)))
+                .w(px(256.))
                 .flex()
                 .flex_col()
+                .rounded_lg()
+                .overflow_hidden()
                 .bg(rgb(0x161616))
                 .border_1()
                 .border_color(rgb(0x2a2a2a))
+                .cursor_pointer()
+                .hover(|el| el.border_color(rgb(0xe67e22)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_gallery(id.clone(), name.clone(), cx);
+                }))
                 .child(
                     div()
-                        .id(SharedString::from(format!("open-gallery-{}", card.id)))
-                        .h(px(124.))
+                        .relative()
+                        .h(px(152.))
                         .w_full()
                         .bg(rgb(0x101010))
-                        .cursor_pointer()
                         .overflow_hidden()
                         .when_some(image, |el, image| {
                             el.child(img(image).size_full().object_fit(ObjectFit::Cover))
                         })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_gallery(id.clone(), name.clone(), cx);
-                        })),
+                        .when(!has_preview, |el| {
+                            el.child(
+                                div()
+                                    .size_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_lg()
+                                    .text_color(rgb(0x5c5954))
+                                    .child(initial),
+                            )
+                        })
+                        .child(
+                            div()
+                                .absolute()
+                                .right_2()
+                                .bottom_2()
+                                .px_2()
+                                .py_1()
+                                .rounded_sm()
+                                .bg(rgba(0x000000b3))
+                                .text_xs()
+                                .text_color(rgb(0xe8e6e1))
+                                .child(photo_count_label(card.photo_count)),
+                        ),
                 )
                 .child(
                     div()
-                        .p_3()
+                        .px_3()
+                        .py_2()
                         .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().text_sm().child(card.name.clone()))
+                        .items_center()
+                        .gap_2()
                         .child(
                             div()
-                                .text_xs()
-                                .text_color(rgb(0x6a6660))
-                                .child(card.slug.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(0x9a968e))
-                                .child(format!("{} photos", card.photo_count)),
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(0xe8e6e1))
+                                .child(card.name.clone()),
                         )
                         .child(
                             div()
                                 .id(SharedString::from(format!("delete-gallery-{}", card.id)))
+                                .flex_shrink_0()
                                 .text_xs()
-                                .text_color(rgb(0xc47a70))
+                                .text_color(rgb(0x8a6a64))
                                 .cursor_pointer()
+                                .hover(|el| el.text_color(rgb(0xc47a70)))
                                 .child("Delete")
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|_, _, _, cx| {
+                                        cx.stop_propagation();
+                                    }),
+                                )
                                 .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
                                     this.ask_delete_gallery(
                                         delete_id.clone(),
                                         delete_name.clone(),
@@ -4035,21 +4968,29 @@ fn gallery_stage(gallery: GalleryUi, cx: &mut Context<DeskRoot>) -> impl IntoEle
             .flex_col()
             .gap_3()
             .child(div().text_lg().child("Galleries"))
-            .when(gallery.loading, |el| {
-                el.child(div().text_xs().text_color(rgb(0x9a968e)).child("Loading galleries…"))
+            .when(gallery.loading && gallery.galleries.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(0x9a968e))
+                        .child("Loading galleries…"),
+                )
             })
             .when_some(gallery.error.clone(), |el, error| {
                 el.child(div().text_sm().text_color(rgb(0xc47a70)).child(error))
             })
-            .child(div().flex().flex_wrap().gap_3().children(cards))
-            .when(!gallery.loading && gallery.galleries.is_empty() && gallery.error.is_none(), |el| {
-                el.child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(0x9a968e))
-                        .child("No galleries yet."),
-                )
-            })
+            .child(div().flex().flex_wrap().gap_4().children(cards))
+            .when(
+                !gallery.loading && gallery.galleries.is_empty() && gallery.error.is_none(),
+                |el| {
+                    el.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0x9a968e))
+                            .child("No galleries yet."),
+                    )
+                },
+            )
             .into_any_element()
     };
 
@@ -4064,7 +5005,33 @@ fn gallery_stage(gallery: GalleryUi, cx: &mut Context<DeskRoot>) -> impl IntoEle
                 this.load_more_photos(cx);
             }
         }))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                this.start_gallery_marquee(event, window, cx);
+            }),
+        )
         .child(body)
+}
+
+fn marquee_overlay(marquee: GalleryMarquee) -> impl IntoElement {
+    let rect = marquee.rect();
+    div()
+        .absolute()
+        .left(px(rect.x))
+        .top(px(rect.y))
+        .w(px(rect.w.max(1.0)))
+        .h(px(rect.h.max(1.0)))
+        .bg(rgba(0xe67e2233))
+        .border_1()
+        .border_color(rgb(0xe67e22))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GalleryField {
+    Search,
+    Rename,
+    Create,
 }
 
 fn gallery_sidebar(
@@ -4073,11 +5040,17 @@ fn gallery_sidebar(
     rename_focus: FocusHandle,
     cx: &mut Context<DeskRoot>,
 ) -> impl IntoElement {
-    let sort_row = div().flex().flex_wrap().gap_1().children(GallerySort::all().into_iter().map(
-        |sort| {
+    let sort_row = div()
+        .flex()
+        .flex_wrap()
+        .gap_1()
+        .children(GallerySort::all().into_iter().map(|sort| {
             let on = gallery.sort == sort;
             div()
-                .id(SharedString::from(format!("gallery-sort-{}", sort.api_value())))
+                .id(SharedString::from(format!(
+                    "gallery-sort-{}",
+                    sort.api_value()
+                )))
                 .px_2()
                 .py_1()
                 .text_xs()
@@ -4091,8 +5064,7 @@ fn gallery_sidebar(
                 })
                 .child(sort.label())
                 .on_click(cx.listener(move |this, _, _, cx| this.set_gallery_sort(sort, cx)))
-        },
-    ));
+        }));
     let rating_row = div().flex().gap_1().children((1..=5u8).map(|rating| {
         let on = gallery.min_rating == Some(rating);
         div()
@@ -4105,26 +5077,131 @@ fn gallery_sidebar(
                 this.set_gallery_rating_filter(rating, cx);
             }))
     }));
-    let color_row = div().flex().gap_1().children(GalleryColor::all().into_iter().map(|color| {
-        let on = gallery.color == Some(color);
-        div()
-            .id(SharedString::from(format!("gallery-color-{}", color.api_value())))
-            .size(px(16.))
-            .rounded_sm()
-            .bg(rgb(color.rgb()))
-            .border_1()
-            .border_color(if on { rgb(0xe67e22) } else { rgb(0x2a2a2a) })
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.set_gallery_color_filter(color, cx);
-            }))
-    }));
+    let color_row = div()
+        .flex()
+        .gap_1()
+        .children(GalleryColor::all().into_iter().map(|color| {
+            let on = gallery.color == Some(color);
+            div()
+                .id(SharedString::from(format!(
+                    "gallery-color-{}",
+                    color.api_value()
+                )))
+                .size(px(16.))
+                .rounded_sm()
+                .bg(rgb(color.rgb()))
+                .border_1()
+                .border_color(if on { rgb(0xe67e22) } else { rgb(0x2a2a2a) })
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_gallery_color_filter(color, cx);
+                }))
+        }));
+
+    let uploading = gallery.uploading;
+    let creating_running = gallery.creating_running;
+    let progress = gallery.upload_progress.clone();
+    let fraction = progress.as_ref().map(|p| p.fraction()).unwrap_or(0.0);
+    let progress_label = if uploading {
+        progress
+            .as_ref()
+            .map(|p| p.label())
+            .unwrap_or_else(|| "0/0".to_string())
+    } else if let Some(message) = gallery.upload_message.clone() {
+        message
+    } else if let Some(progress) = progress.as_ref().filter(|p| p.finished) {
+        progress.label()
+    } else {
+        String::new()
+    };
+    let open = gallery.open.is_some();
 
     div()
         .flex()
         .flex_col()
         .gap_3()
-        .child(section_label("Galleries"))
+        .when(!open, |el| {
+            el.child(
+                div()
+                    .id("new-gallery")
+                    .mt(px(16.))
+                    .px_3()
+                    .py_2()
+                    .rounded_sm()
+                    .bg(if creating_running {
+                        rgb(0x2a2a2a)
+                    } else {
+                        rgb(0xe67e22)
+                    })
+                    .text_color(if creating_running {
+                        rgb(0x8a8680)
+                    } else {
+                        rgb(0x111111)
+                    })
+                    .when(!creating_running, |el| {
+                        el.cursor_pointer()
+                            .hover(|h| h.bg(rgb(0xf0a04a)))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.start_new_gallery(window, cx)
+                            }))
+                    })
+                    .child(if creating_running {
+                        "Creating…"
+                    } else {
+                        "New gallery"
+                    }),
+            )
+        })
+        .when(open, |el| {
+            el.child(
+                div()
+                    .id("upload-gallery-files")
+                    .mt(px(16.))
+                    .px_3()
+                    .py_2()
+                    .rounded_sm()
+                    .bg(if uploading {
+                        rgb(0x2a2a2a)
+                    } else {
+                        rgb(0xe67e22)
+                    })
+                    .text_color(if uploading {
+                        rgb(0x8a8680)
+                    } else {
+                        rgb(0x111111)
+                    })
+                    .when(!uploading, |el| {
+                        el.cursor_pointer()
+                            .hover(|h| h.bg(rgb(0xf0a04a)))
+                            .on_click(cx.listener(|this, _, _, cx| this.start_gallery_upload(cx)))
+                    })
+                    .child(if uploading { "Uploading…" } else { "Upload" }),
+            )
+            .when(uploading, |el| {
+                el.child(
+                    div()
+                        .h(px(6.))
+                        .w_full()
+                        .bg(rgb(0x2a2a2a))
+                        .rounded_sm()
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(fraction))
+                                .bg(rgb(0x3d8b6e))
+                                .rounded_sm(),
+                        ),
+                )
+            })
+            .when(!progress_label.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(0x9a968e))
+                        .child(progress_label),
+                )
+            })
+        })
         .child(
             div()
                 .id("reload-galleries")
@@ -4134,10 +5211,13 @@ fn gallery_sidebar(
                 .cursor_pointer()
                 .child("Refresh")
                 .on_click(cx.listener(|this, _, _, cx| {
+                    gallery_data_cache::clear();
+                    this.state.galleries.images.clear();
+                    this.state.galleries.images_in_flight.clear();
                     if this.state.galleries.open.is_some() {
-                        this.reload_open_gallery(cx);
+                        this.reload_open_gallery(cx, true);
                     } else {
-                        this.load_galleries(cx);
+                        this.load_galleries(cx, true);
                     }
                 })),
         )
@@ -4150,7 +5230,7 @@ fn gallery_sidebar(
                     gallery.search_focused,
                     "File name",
                     search_focus,
-                    false,
+                    GalleryField::Search,
                     cx,
                 ))
                 .child(section_label("Sort"))
@@ -4168,7 +5248,7 @@ fn gallery_sidebar(
                         gallery.rename_focused,
                         "Gallery name",
                         rename_focus.clone(),
-                        true,
+                        GalleryField::Rename,
                         cx,
                     ))
                     .child(
@@ -4219,7 +5299,7 @@ fn gallery_text_field(
     focused: bool,
     placeholder: &'static str,
     focus: FocusHandle,
-    rename: bool,
+    field: GalleryField,
     cx: &mut Context<DeskRoot>,
 ) -> impl IntoElement {
     let border = if error.is_some() {
@@ -4246,26 +5326,130 @@ fn gallery_text_field(
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, window, cx| {
-                        if rename {
-                            window.focus(&this.gallery_rename_focus);
-                        } else {
-                            window.focus(&this.gallery_search_focus);
+                        match field {
+                            GalleryField::Rename => window.focus(&this.gallery_rename_focus),
+                            GalleryField::Create => window.focus(&this.gallery_create_focus),
+                            GalleryField::Search => window.focus(&this.gallery_search_focus),
                         }
                         cx.stop_propagation();
                     }),
                 )
                 .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                    this.handle_gallery_field_key(event, window, cx, rename);
+                    this.handle_gallery_field_key(event, window, cx, field);
                 }))
-                .child(if value.is_empty() {
-                    placeholder.to_string()
-                } else {
-                    value.to_string()
-                }),
+                .child(
+                    div()
+                        .when(value.is_empty(), |el| el.text_color(rgb(0x5c5954)))
+                        .child(if value.is_empty() {
+                            placeholder.to_string()
+                        } else {
+                            value.to_string()
+                        }),
+                ),
         )
         .when_some(error, |el, message| {
             el.child(div().text_xs().text_color(rgb(0xc47a70)).child(message))
         })
+}
+
+fn create_gallery_overlay(
+    gallery: GalleryUi,
+    create_focus: FocusHandle,
+    cx: &mut Context<DeskRoot>,
+) -> impl IntoElement {
+    let creating_running = gallery.creating_running;
+    div()
+        .id("create-gallery-overlay")
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(gpui::rgba(0x00000099))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                this.cancel_new_gallery(window, cx);
+                cx.stop_propagation();
+            }),
+        )
+        .child(
+            div()
+                .id("create-gallery-modal")
+                .w(px(360.))
+                .p_4()
+                .bg(rgb(0x161616))
+                .border_1()
+                .border_color(rgb(0x2a2a2a))
+                .flex()
+                .flex_col()
+                .gap_3()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_, _, _, cx| {
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(div().text_lg().child("New gallery"))
+                .child(gallery_text_field(
+                    "gallery-create-field",
+                    &gallery.create,
+                    gallery.create_error.clone(),
+                    gallery.create_focused,
+                    "Gallery name",
+                    create_focus,
+                    GalleryField::Create,
+                    cx,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("create-gallery-cancel")
+                                .px_3()
+                                .py_1()
+                                .bg(rgb(0x2a2a2a))
+                                .when(!creating_running, |el| {
+                                    el.cursor_pointer().on_click(cx.listener(
+                                        |this, _, window, cx| this.cancel_new_gallery(window, cx),
+                                    ))
+                                })
+                                .child("Cancel"),
+                        )
+                        .child(
+                            div()
+                                .id("create-gallery-submit")
+                                .px_3()
+                                .py_1()
+                                .bg(if creating_running {
+                                    rgb(0x2a2a2a)
+                                } else {
+                                    rgb(0xe67e22)
+                                })
+                                .text_color(if creating_running {
+                                    rgb(0x8a8680)
+                                } else {
+                                    rgb(0x111111)
+                                })
+                                .when(!creating_running, |el| {
+                                    el.cursor_pointer()
+                                        .hover(|h| h.bg(rgb(0xf0a04a)))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.save_new_gallery(cx)
+                                        }))
+                                })
+                                .child(if creating_running {
+                                    "Creating…"
+                                } else {
+                                    "Create"
+                                }),
+                        ),
+                ),
+        )
 }
 
 fn confirm_overlay(confirm: ConfirmDelete, cx: &mut Context<DeskRoot>) -> impl IntoElement {
@@ -4324,9 +5508,17 @@ fn confirm_overlay(confirm: ConfirmDelete, cx: &mut Context<DeskRoot>) -> impl I
         )
 }
 
-fn decode_remote_image(bytes: &[u8]) -> Result<Raster, String> {
+fn decode_remote_thumb(bytes: &[u8], max_edge: u32) -> Result<Raster, String> {
+    if bytes.starts_with(&[0xff, 0xd8]) {
+        return decode_jpeg_bytes(bytes, max_edge).map_err(|err| err.to_string());
+    }
     let image = image::load_from_memory(bytes).map_err(|err| err.to_string())?;
-    let rgba = image.to_rgba8();
+    let fitted = if image.width().max(image.height()) > max_edge {
+        image.thumbnail(max_edge, max_edge)
+    } else {
+        image
+    };
+    let rgba = fitted.to_rgba8();
     let (width, height) = rgba.dimensions();
     let mut bgra = Vec::with_capacity((width * height * 4) as usize);
     for pixel in rgba.pixels() {
@@ -4369,6 +5561,16 @@ fn main() {
             KeyBinding::new("cmd-a", SelectAll, Some("Desk")),
             KeyBinding::new("ctrl-d", DeselectAll, Some("Desk")),
             KeyBinding::new("cmd-d", DeselectAll, Some("Desk")),
+            KeyBinding::new("ctrl-c", CopyGalleryPhotos, Some("Desk")),
+            KeyBinding::new("cmd-c", CopyGalleryPhotos, Some("Desk")),
+            KeyBinding::new("ctrl-x", CutGalleryPhotos, Some("Desk")),
+            KeyBinding::new("cmd-x", CutGalleryPhotos, Some("Desk")),
+            KeyBinding::new("ctrl-v", PasteGalleryPhotos, Some("Desk")),
+            KeyBinding::new("cmd-v", PasteGalleryPhotos, Some("Desk")),
+            KeyBinding::new("delete", DeleteGalleryPhotos, Some("Desk")),
+            KeyBinding::new("backspace", DeleteGalleryPhotos, Some("Desk")),
+            KeyBinding::new("cmd-backspace", DeleteGalleryPhotos, Some("Desk")),
+            KeyBinding::new("escape", ClearGallerySelection, Some("Desk")),
             KeyBinding::new("c", ToggleCompare, Some("Desk")),
             KeyBinding::new("c", ToggleCompare, Some("Compare")),
             KeyBinding::new("escape", ExitCompare, Some("Compare")),

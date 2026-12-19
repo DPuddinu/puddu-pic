@@ -92,39 +92,41 @@ fn run_many(
             let next_idx = Arc::clone(&next_idx);
             let on_progress = &on_progress;
 
-            s.spawn(move |_| loop {
-                if cancel.load(Ordering::Relaxed) {
-                    break;
-                }
-                let idx = next_idx.fetch_add(1, Ordering::Relaxed);
-                if idx >= total {
-                    break;
-                }
-                let (id, ref src) = jobs[idx];
-                let res = transfer_one(src, dest_dir, is_move, &reserved);
-                match res {
-                    Ok(()) => {
-                        ok_count.fetch_add(1, Ordering::Relaxed);
-                        if let Ok(mut guard) = outcome.lock() {
-                            guard.succeeded_ids.push(id);
+            s.spawn(move |_| {
+                loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                    if idx >= total {
+                        break;
+                    }
+                    let (id, ref src) = jobs[idx];
+                    let res = transfer_one(src, dest_dir, is_move, &reserved);
+                    match res {
+                        Ok(()) => {
+                            ok_count.fetch_add(1, Ordering::Relaxed);
+                            if let Ok(mut guard) = outcome.lock() {
+                                guard.succeeded_ids.push(id);
+                            }
+                        }
+                        Err(err) => {
+                            err_count.fetch_add(1, Ordering::Relaxed);
+                            if let Ok(mut guard) = outcome.lock() {
+                                guard.errors.push((id, err.to_string()));
+                            }
                         }
                     }
-                    Err(err) => {
-                        err_count.fetch_add(1, Ordering::Relaxed);
-                        if let Ok(mut guard) = outcome.lock() {
-                            guard.errors.push((id, err.to_string()));
-                        }
-                    }
+                    let done = done_count.fetch_add(1, Ordering::Relaxed) + 1;
+                    on_progress(CullProgress {
+                        done,
+                        total,
+                        current: src.clone(),
+                        succeeded: ok_count.load(Ordering::Relaxed),
+                        errors: err_count.load(Ordering::Relaxed),
+                        cancelled: cancel.load(Ordering::Relaxed),
+                    });
                 }
-                let done = done_count.fetch_add(1, Ordering::Relaxed) + 1;
-                on_progress(CullProgress {
-                    done,
-                    total,
-                    current: src.clone(),
-                    succeeded: ok_count.load(Ordering::Relaxed),
-                    errors: err_count.load(Ordering::Relaxed),
-                    cancelled: cancel.load(Ordering::Relaxed),
-                });
             });
         }
     });
@@ -184,10 +186,7 @@ fn reserve_unique_dest(
     let file_name = src
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing file name"))?;
-    let stem = src
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("file");
+    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
     let ext = src.extension().and_then(|e| e.to_str());
 
     let mut guard = reserved

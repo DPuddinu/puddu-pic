@@ -40,7 +40,11 @@ impl TextFieldState {
     }
 }
 
-pub fn apply_field_key(state: &mut TextFieldState, key: &str, key_char: Option<&str>) -> FieldKeyAction {
+pub fn apply_field_key(
+    state: &mut TextFieldState,
+    key: &str,
+    key_char: Option<&str>,
+) -> FieldKeyAction {
     if state.disabled {
         return FieldKeyAction::Consumed;
     }

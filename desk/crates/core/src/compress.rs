@@ -94,40 +94,42 @@ pub fn compress_many(
             let next_idx = Arc::clone(&next_idx);
             let on_progress = &on_progress;
 
-            s.spawn(move |_| loop {
-                if cancel.load(Ordering::Relaxed) {
-                    break;
-                }
-                let idx = next_idx.fetch_add(1, Ordering::Relaxed);
-                if idx >= total {
-                    break;
-                }
-                let src = &jobs[idx];
-                match compress_one(src, dest_dir, quality, max_long_edge, &reserved) {
-                    Ok((b_in, b_out)) => {
-                        bytes_out_total.fetch_add(b_out, Ordering::Relaxed);
-                        if let Ok(mut guard) = outcome.lock() {
-                            guard.succeeded += 1;
-                            guard.bytes_in += b_in;
-                            guard.bytes_out += b_out;
+            s.spawn(move |_| {
+                loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                    if idx >= total {
+                        break;
+                    }
+                    let src = &jobs[idx];
+                    match compress_one(src, dest_dir, quality, max_long_edge, &reserved) {
+                        Ok((b_in, b_out)) => {
+                            bytes_out_total.fetch_add(b_out, Ordering::Relaxed);
+                            if let Ok(mut guard) = outcome.lock() {
+                                guard.succeeded += 1;
+                                guard.bytes_in += b_in;
+                                guard.bytes_out += b_out;
+                            }
+                        }
+                        Err(err) => {
+                            err_count.fetch_add(1, Ordering::Relaxed);
+                            if let Ok(mut guard) = outcome.lock() {
+                                guard.errors.push((src.clone(), err.to_string()));
+                            }
                         }
                     }
-                    Err(err) => {
-                        err_count.fetch_add(1, Ordering::Relaxed);
-                        if let Ok(mut guard) = outcome.lock() {
-                            guard.errors.push((src.clone(), err.to_string()));
-                        }
-                    }
+                    let done = done_count.fetch_add(1, Ordering::Relaxed) + 1;
+                    on_progress(CompressProgress {
+                        done,
+                        total,
+                        bytes_out: bytes_out_total.load(Ordering::Relaxed),
+                        current: src.clone(),
+                        errors: err_count.load(Ordering::Relaxed),
+                        cancelled: cancel.load(Ordering::Relaxed),
+                    });
                 }
-                let done = done_count.fetch_add(1, Ordering::Relaxed) + 1;
-                on_progress(CompressProgress {
-                    done,
-                    total,
-                    bytes_out: bytes_out_total.load(Ordering::Relaxed),
-                    current: src.clone(),
-                    errors: err_count.load(Ordering::Relaxed),
-                    cancelled: cancel.load(Ordering::Relaxed),
-                });
             });
         }
     });
