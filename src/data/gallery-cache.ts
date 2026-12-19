@@ -26,7 +26,7 @@ export type GallerySummary = {
   createdAt: string;
 };
 
-async function listGalleriesWithPreviews(): Promise<GalleryListItem[]> {
+export async function listGalleriesWithPreviews(): Promise<GalleryListItem[]> {
   const allGalleries = await db.select().from(galleries).orderBy(desc(galleries.createdAt));
 
   return Promise.all(
@@ -73,11 +73,4 @@ export async function getCachedGalleryBySlug(slug: string): Promise<GallerySumma
     slug: gallery.slug,
     createdAt: gallery.createdAt.toISOString(),
   };
-}
-
-export async function getCachedGalleries(): Promise<GalleryListItem[]> {
-  'use cache';
-  cacheTag('galleries');
-  cacheLife('max');
-  return listGalleriesWithPreviews();
 }

@@ -2,8 +2,8 @@ import 'server-only';
 
 import { eq } from 'drizzle-orm';
 import {
-  getCachedGalleries,
   getCachedGalleryBySlug,
+  listGalleriesWithPreviews,
   type GalleryListItem,
   type GallerySummary,
 } from '@/data/gallery-cache';
@@ -41,7 +41,7 @@ export async function getGalleryBySlug(slug: string): Promise<GallerySummary | n
 
 export async function getAdminGalleries(): Promise<GalleryListItem[]> {
   await requireAdmin();
-  return getCachedGalleries();
+  return listGalleriesWithPreviews();
 }
 
 export async function createGallery(name: string): Promise<GalleryMutationResult> {
