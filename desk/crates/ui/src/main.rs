@@ -3616,7 +3616,6 @@ impl Render for DeskRoot {
                     this.clear_gallery_selection(cx);
                 }
             }))
-            .child(header())
             .child(
                 div()
                     .flex_1()
@@ -3884,25 +3883,6 @@ fn desk_logo(edge: f32) -> impl IntoElement {
         ))
     });
     img(LOGO.clone()).size(px(edge)).flex_shrink_0()
-}
-
-fn header() -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .h(px(44.))
-        .px_4()
-        .bg(rgb(0x121212))
-        .border_b_1()
-        .border_color(rgb(0x242424))
-        .child(
-            div()
-                .text_xs()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(0xf3f1ec))
-                .child("PUDDUPICS DESK"),
-        )
 }
 
 struct CullSidebarInfo {
