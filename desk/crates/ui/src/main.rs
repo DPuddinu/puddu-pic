@@ -1002,7 +1002,7 @@ impl DeskRoot {
             if let Some(open) = self.state.galleries.open.clone() {
                 let gallery_id = open.id.clone();
                 for photo in open.photos.get(range.clone()).unwrap_or(&[]) {
-                    if let Some(url) = photo.thumb_url.clone() {
+                    if let Some(url) = photo.thumb_url.clone().or_else(|| photo.url.clone()) {
                         if self.state.galleries.images.contains_key(&photo.id)
                             || self.state.galleries.images_in_flight.contains(&photo.id)
                         {
@@ -1034,15 +1034,17 @@ impl DeskRoot {
                 .map(|gallery| gallery.preview_url.clone())
                 .collect();
             for gallery in self.state.galleries.galleries.iter() {
-                if let Some(url) = gallery.preview_url.clone() {
-                    let key = gallery_preview_image_key(&gallery.id);
-                    if self.state.galleries.images.contains_key(&key)
-                        || self.state.galleries.images_in_flight.contains(&key)
-                    {
-                        continue;
-                    }
-                    queued.push((key, url, Some(gallery.id.clone())));
+                let key = gallery_preview_image_key(&gallery.id);
+                if self.state.galleries.images.contains_key(&key)
+                    || self.state.galleries.images_in_flight.contains(&key)
+                {
+                    continue;
                 }
+                queued.push((
+                    key,
+                    gallery.preview_url.clone().unwrap_or_default(),
+                    Some(gallery.id.clone()),
+                ));
             }
             self.state.gallery_image_window = Some(GalleryImageWindow::List {
                 gallery_ids,
@@ -1105,6 +1107,8 @@ impl DeskRoot {
                         }
                         let bytes = if let Some(bytes) = gallery_data_cache::read_image(&key) {
                             bytes
+                        } else if url.is_empty() {
+                            return None;
                         } else {
                             let client = client.as_ref()?;
                             client.fetch_bytes(&url).ok()?
