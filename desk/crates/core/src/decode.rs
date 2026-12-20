@@ -160,22 +160,6 @@ pub fn decode_jpeg_bytes(data: &[u8], max_edge: u32) -> io::Result<Raster> {
     decode_jpeg_bytes_with_orientation(data, max_edge, orientation)
 }
 
-pub(crate) fn decode_exif_thumb_jpeg(
-    data: &[u8],
-    max_edge: u32,
-    orientation: u16,
-) -> io::Result<Raster> {
-    let (raw, icc) = decode_jpeg_zune_bgra(data).or_else(|_| {
-        let icc = extract_jpeg_icc(data);
-        decode_jpeg_scaled_fallback(data, max_edge).map(|raw| (raw, icc))
-    })?;
-    let mut fitted = fit_bgra(raw, max_edge);
-    if let Some(icc_bytes) = icc.as_deref() {
-        apply_icc_bgra_to_srgb(&mut fitted.bgra, icc_bytes);
-    }
-    Ok(apply_orientation(fitted, orientation))
-}
-
 pub fn decode_jpeg_bytes_with_orientation(
     data: &[u8],
     max_edge: u32,
@@ -816,12 +800,6 @@ fn apply_icc_bgra_to_srgb(bgra: &mut [u8], icc_bytes: &[u8]) {
     }
 }
 
-fn swap_rb_in_place(pixels: &mut [u8]) {
-    for px in pixels.chunks_exact_mut(4) {
-        px.swap(0, 2);
-    }
-}
-
 fn decode_jpeg_zune_bgra(data: &[u8]) -> io::Result<(Raster, Option<Vec<u8>>)> {
     decode_jpeg_zune_bgra_with_orientation(data).map(|(raster, icc, _)| (raster, icc))
 }
@@ -1047,97 +1025,6 @@ fn decode_png_fast(data: &[u8], channels: usize) -> io::Result<(u32, u32, Vec<u8
         )),
     }
 }
-
-fn png_raw_to_channels(
-    w: u32,
-    h: u32,
-    color: image::ColorType,
-    raw: &[u8],
-    channels: usize,
-) -> io::Result<Vec<u8>> {
-    let pixels = (w as usize)
-        .checked_mul(h as usize)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "png too large"))?;
-    let mut out = Vec::with_capacity(pixels.saturating_mul(channels));
-    match color {
-        image::ColorType::L8 => {
-            for &y in raw.iter().take(pixels) {
-                push_png_pixel(&mut out, y, y, y, 255, channels);
-            }
-        }
-        image::ColorType::La8 => {
-            for px in raw.chunks_exact(2).take(pixels) {
-                push_png_pixel(&mut out, px[0], px[0], px[0], px[1], channels);
-            }
-        }
-        image::ColorType::Rgb8 => {
-            for px in raw.chunks_exact(3).take(pixels) {
-                push_png_pixel(&mut out, px[0], px[1], px[2], 255, channels);
-            }
-        }
-        image::ColorType::Rgba8 => {
-            for px in raw.chunks_exact(4).take(pixels) {
-                push_png_pixel(&mut out, px[0], px[1], px[2], px[3], channels);
-            }
-        }
-        image::ColorType::L16 => {
-            for px in raw.chunks_exact(2).take(pixels) {
-                let y = u16_to_u8(u16::from_ne_bytes([px[0], px[1]]));
-                push_png_pixel(&mut out, y, y, y, 255, channels);
-            }
-        }
-        image::ColorType::La16 => {
-            for px in raw.chunks_exact(4).take(pixels) {
-                let y = u16_to_u8(u16::from_ne_bytes([px[0], px[1]]));
-                let a = u16_to_u8(u16::from_ne_bytes([px[2], px[3]]));
-                push_png_pixel(&mut out, y, y, y, a, channels);
-            }
-        }
-        image::ColorType::Rgb16 => {
-            for px in raw.chunks_exact(6).take(pixels) {
-                let r = u16_to_u8(u16::from_ne_bytes([px[0], px[1]]));
-                let g = u16_to_u8(u16::from_ne_bytes([px[2], px[3]]));
-                let b = u16_to_u8(u16::from_ne_bytes([px[4], px[5]]));
-                push_png_pixel(&mut out, r, g, b, 255, channels);
-            }
-        }
-        image::ColorType::Rgba16 => {
-            for px in raw.chunks_exact(8).take(pixels) {
-                let r = u16_to_u8(u16::from_ne_bytes([px[0], px[1]]));
-                let g = u16_to_u8(u16::from_ne_bytes([px[2], px[3]]));
-                let b = u16_to_u8(u16::from_ne_bytes([px[4], px[5]]));
-                let a = u16_to_u8(u16::from_ne_bytes([px[6], px[7]]));
-                push_png_pixel(&mut out, r, g, b, a, channels);
-            }
-        }
-        _ => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "unsupported png color type",
-            ));
-        }
-    }
-    if out.len() != pixels.saturating_mul(channels) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "short png pixel data",
-        ));
-    }
-    Ok(out)
-}
-
-fn u16_to_u8(v: u16) -> u8 {
-    ((u32::from(v) + 128) / 257) as u8
-}
-
-fn push_png_pixel(out: &mut Vec<u8>, r: u8, g: u8, b: u8, a: u8, channels: usize) {
-    if channels == 3 {
-        out.extend_from_slice(&[r, g, b]);
-    } else {
-        out.extend_from_slice(&[b, g, r, a]);
-    }
-}
-
 
 fn pixels_to_bgra(
     pixels: &[u8],
