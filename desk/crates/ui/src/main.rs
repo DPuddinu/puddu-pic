@@ -9,14 +9,15 @@ use std::time::Duration;
 use gpui::{
     App, Application, Bounds, Context, CursorStyle, FocusHandle, Focusable, KeyBinding,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels,
-    Point, RenderImage, ScrollWheelEvent, SharedString, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, actions, div, img, prelude::*, px, relative, rgb, rgba, size,
+    Point, RenderImage, ScrollStrategy, ScrollWheelEvent, SharedString, TitlebarOptions,
+    UniformListScrollHandle, Window, WindowBounds, WindowOptions, actions, div, img, prelude::*,
+    px, relative, rgb, rgba, size, uniform_list,
 };
 use image::{Frame, RgbaImage};
 use puddupic_core::{
     CompressOptions, CompressProgress, CullMark, PhotoId, PhotoIndex, PhotoKind, PhotoMeta,
     RAW_EXTENSIONS, Raster, ViewFilter, classify, compress_many, copy_many, decode_fit,
-    decode_jpeg_bytes, default_compressed_dir, default_selects_dir, load_thumb, move_many,
+    decode_jpeg_bytes, default_compressed_dir, default_selects_dir, load_thumbs_parallel, move_many,
     read_rating, scan_dir, write_rating,
 };
 use smallvec::smallvec;
@@ -33,8 +34,12 @@ mod upload;
 use api::{ApiClient, login_with_env};
 use galleries::{
     CardRect, ClipboardMode, ConfirmDelete, GalleryBrowser, GalleryClipboard, GalleryColor,
-    GalleryMarquee, GallerySort, append_unique_photos, drag_exceeds_threshold, photo_id_at,
-    photo_ids_in_marquee, prune_selection, should_load_more,
+    GalleryMarquee, GallerySort, append_unique_photos, drag_exceeds_threshold,
+    evict_gallery_image_map, gallery_grid_columns, gallery_list_image_keep_ids,
+    gallery_open_image_keep_ids, gallery_preview_image_key, gallery_row_count,
+    gallery_row_photo_range, gallery_visible_photo_range, photo_id_at, photo_ids_in_marquee,
+    prune_selection, should_load_more, GALLERY_GRID_MARGIN_ROWS, GALLERY_IMAGE_MEM_CAP,
+    MAX_GALLERY_IMAGE_FETCHES,
 };
 use gallery_name::{
     DUPLICATE_GALLERY_NAME_ERROR, NOTHING_TO_UPLOAD_ERROR, is_duplicate_gallery_name,
@@ -71,13 +76,14 @@ actions!(
     ]
 );
 
-const PREVIEW_MAX_EDGE: u32 = 4096;
+const PREVIEW_MAX_EDGE: u32 = 2560;
 const PREVIEW_CACHE_CAP: usize = 5;
 const THUMB_MAX_EDGE: u32 = 160;
 const GALLERY_THUMB_MAX_EDGE: u32 = 512;
 const FILMSTRIP_VISIBLE: usize = 16;
 const THUMB_PREFETCH_HALF: usize = 16;
 const MAX_THUMBS_IN_FLIGHT: usize = 4;
+const MAX_RATING_WORKERS: usize = 4;
 const THUMB_MEM_CAP: usize = 96;
 const THUMB_W: f32 = 96.0;
 const THUMB_H: f32 = 72.0;
@@ -185,6 +191,20 @@ struct CompressSession {
     running: Option<CompressRunState>,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+enum GalleryImageWindow {
+    Open {
+        gallery_id: String,
+        start: usize,
+        end: usize,
+        photos_len: usize,
+    },
+    List {
+        gallery_ids: Vec<String>,
+        preview_urls: Vec<Option<String>>,
+    },
+}
+
 struct AppState {
     mode: Mode,
     index: PhotoIndex,
@@ -218,10 +238,16 @@ struct AppState {
     gallery_name: TextFieldState,
     toast: ToastHost,
     api_token: Option<String>,
+    api_client: Option<ApiClient>,
     upload_running: bool,
     upload_progress: Option<Arc<Mutex<UploadProgress>>>,
     upload_message: Option<String>,
     galleries: GalleryBrowser,
+    gallery_image_queue: VecDeque<(String, String, Option<String>)>,
+    gallery_image_window: Option<GalleryImageWindow>,
+    selection_save_gen: u64,
+    ratings_gen: u64,
+    rating_cancel: Arc<AtomicBool>,
 }
 
 impl AppState {
@@ -259,10 +285,41 @@ impl AppState {
             gallery_name: TextFieldState::new(),
             toast: ToastHost::new(),
             api_token: None,
+            api_client: None,
             upload_running: false,
             upload_progress: None,
             upload_message: None,
             galleries: GalleryBrowser::new(),
+            gallery_image_queue: VecDeque::new(),
+            gallery_image_window: None,
+            selection_save_gen: 0,
+            ratings_gen: 0,
+            rating_cancel: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn cloned_api_client(&mut self) -> Result<ApiClient, api::ApiError> {
+        if self.api_client.is_none() {
+            self.api_client = Some(ApiClient::from_env()?);
+        }
+        let token = self.api_token.clone();
+        let client = self
+            .api_client
+            .as_mut()
+            .ok_or_else(|| api::ApiError::new("API client unavailable"))?;
+        if client.token() != token.as_deref() {
+            client.set_token(token);
+        }
+        Ok(client.clone())
+    }
+
+    fn remember_api_token(&mut self, token: Option<String>) {
+        let Some(token) = token else {
+            return;
+        };
+        self.api_token = Some(token.clone());
+        if let Some(client) = self.api_client.as_mut() {
+            client.set_token(Some(token));
         }
     }
 
@@ -369,6 +426,16 @@ impl DeskRoot {
         }
     }
 
+    fn spawn_disk_io(cx: &mut Context<Self>, work: impl FnOnce() + Send + 'static) {
+        cx.spawn(async move |_, cx| {
+            cx.background_spawn(async move {
+                work();
+            })
+            .await;
+        })
+        .detach();
+    }
+
     fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         self.state.mode = mode;
         if mode == Mode::Review {
@@ -472,15 +539,10 @@ impl DeskRoot {
             .into_iter()
             .filter_map(|(id, path)| {
                 let meta = self.state.index.get(id)?;
-                let rating = if meta.rating_loaded {
-                    meta.rating
-                } else {
-                    read_rating(&path).ok().flatten()
-                };
                 Some(KeptPhoto {
                     path,
                     kind: meta.kind,
-                    rating,
+                    rating: meta.rating,
                 })
             })
             .collect();
@@ -531,7 +593,7 @@ impl DeskRoot {
         })
         .detach();
 
-        let token = self.state.api_token.clone();
+        let client = self.state.cloned_api_client();
         cx.spawn(async move |this, cx| {
             let progress_bg = Arc::clone(&progress);
             let warning_bg = Arc::clone(&preview_warning);
@@ -539,13 +601,12 @@ impl DeskRoot {
             let name_bg = name.clone();
             let result = cx
                 .background_spawn(async move {
-                    let mut client = match ApiClient::from_env() {
+                    let mut client = match client {
                         Ok(client) => client,
                         Err(err) => {
                             return (None, upload::UploadOutcome::Failed(err.message));
                         }
                     };
-                    client.set_token(token);
                     let outcome = publish_kept_photos(
                         &mut client,
                         &name_bg,
@@ -560,9 +621,7 @@ impl DeskRoot {
             let _ = this.update(cx, |this, cx| {
                 this.state.upload_running = false;
                 this.state.gallery_name.disabled = false;
-                if let Some(token) = result.0 {
-                    this.state.api_token = Some(token);
-                }
+                this.state.remember_api_token(result.0);
                 match result.1 {
                     upload::UploadOutcome::DuplicateName => {
                         this.state
@@ -585,7 +644,7 @@ impl DeskRoot {
                         this.state.upload_message =
                             Some(format!("Uploaded {uploaded} photos to {name}"));
                         this.state.status = format!("Uploaded {uploaded} photos").into();
-                        gallery_data_cache::invalidate_list();
+                        Self::spawn_disk_io(cx, gallery_data_cache::invalidate_list);
                     }
                     upload::UploadOutcome::Succeeded {
                         uploaded,
@@ -600,7 +659,7 @@ impl DeskRoot {
                             )),
                             cx,
                         );
-                        gallery_data_cache::invalidate_list();
+                        Self::spawn_disk_io(cx, gallery_data_cache::invalidate_list);
                     }
                 }
                 cx.notify();
@@ -629,8 +688,11 @@ impl DeskRoot {
             .into_iter()
             .filter_map(|path| {
                 let kind = classify(&path)?;
-                let rating = read_rating(&path).ok().flatten();
-                Some(KeptPhoto { path, kind, rating })
+                Some(KeptPhoto {
+                    path,
+                    kind,
+                    rating: None,
+                })
             })
             .collect();
         if photos.is_empty() {
@@ -638,8 +700,8 @@ impl DeskRoot {
             return;
         }
 
-        let gallery_id = open.id;
-        let gallery_name = open.name;
+        let gallery_id = open.id.clone();
+        let gallery_name = open.name.clone();
         let progress = Arc::new(Mutex::new(UploadProgress::new(
             photos.len(),
             gallery_name.clone(),
@@ -684,7 +746,7 @@ impl DeskRoot {
         })
         .detach();
 
-        let token = self.state.api_token.clone();
+        let client = self.state.cloned_api_client();
         cx.spawn(async move |this, cx| {
             let progress_bg = Arc::clone(&progress);
             let warning_bg = Arc::clone(&preview_warning);
@@ -693,13 +755,12 @@ impl DeskRoot {
             let gallery_name_bg = gallery_name.clone();
             let result = cx
                 .background_spawn(async move {
-                    let mut client = match ApiClient::from_env() {
+                    let mut client = match client {
                         Ok(client) => client,
                         Err(err) => {
                             return (None, upload::UploadOutcome::Failed(err.message));
                         }
                     };
-                    client.set_token(token);
                     let outcome = append_photos_to_gallery(
                         &mut client,
                         &gallery_id_bg,
@@ -714,9 +775,7 @@ impl DeskRoot {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.state.upload_running = false;
-                if let Some(token) = result.0 {
-                    this.state.api_token = Some(token);
-                }
+                this.state.remember_api_token(result.0);
                 match result.1 {
                     upload::UploadOutcome::DuplicateName => {
                         this.state.status = "Gallery name already exists".into();
@@ -736,8 +795,11 @@ impl DeskRoot {
                         this.state.upload_message =
                             Some(format!("Uploaded {uploaded} photos to {gallery_name}"));
                         this.state.status = format!("Uploaded {uploaded} photos").into();
-                        gallery_data_cache::invalidate_list();
-                        gallery_data_cache::invalidate_gallery_photos(&gallery_id);
+                        let gallery_id = gallery_id.clone();
+                        Self::spawn_disk_io(cx, move || {
+                            gallery_data_cache::invalidate_list();
+                            gallery_data_cache::invalidate_gallery_photos(&gallery_id);
+                        });
                         this.reload_open_gallery(cx, true);
                     }
                     upload::UploadOutcome::Succeeded {
@@ -753,8 +815,11 @@ impl DeskRoot {
                             )),
                             cx,
                         );
-                        gallery_data_cache::invalidate_list();
-                        gallery_data_cache::invalidate_gallery_photos(&gallery_id);
+                        let gallery_id = gallery_id.clone();
+                        Self::spawn_disk_io(cx, move || {
+                            gallery_data_cache::invalidate_list();
+                            gallery_data_cache::invalidate_gallery_photos(&gallery_id);
+                        });
                         this.reload_open_gallery(cx, true);
                     }
                 }
@@ -765,29 +830,36 @@ impl DeskRoot {
     }
 
     fn load_galleries(&mut self, cx: &mut Context<Self>, force: bool) {
-        let mut showed_cache = false;
-        if !force {
-            if let Some(galleries) = gallery_data_cache::read_list() {
-                self.state.galleries.loading = false;
-                self.state.galleries.error = None;
-                self.state.galleries.galleries = galleries;
-                self.prefetch_gallery_images(cx);
-                showed_cache = true;
-            }
-        }
-        if !showed_cache {
+        if self.state.galleries.galleries.is_empty() {
             self.state.galleries.loading = true;
             self.state.galleries.error = None;
         }
         self.state.galleries.request_gen = self.state.galleries.request_gen.wrapping_add(1);
         let request_gen = self.state.galleries.request_gen;
-        let token = self.state.api_token.clone();
+        let client = self.state.cloned_api_client();
         cx.notify();
         cx.spawn(async move |this, cx| {
+            if !force {
+                let cached = cx
+                    .background_spawn(async { gallery_data_cache::read_list() })
+                    .await;
+                if let Some(galleries) = cached {
+                    let _ = this.update(cx, |this, cx| {
+                        if this.state.galleries.request_gen != request_gen {
+                            return;
+                        }
+                        this.state.galleries.loading = false;
+                        this.state.galleries.error = None;
+                        this.state.galleries.galleries = Arc::new(galleries);
+                        this.prefetch_gallery_images(cx);
+                        this.evict_gallery_images();
+                        cx.notify();
+                    });
+                }
+            }
             let result = cx
                 .background_spawn(async move {
-                    let mut client = ApiClient::from_env()?;
-                    client.set_token(token);
+                    let mut client = client?;
                     login_with_env(&mut client)?;
                     let galleries = client.list_galleries()?;
                     Ok::<_, api::ApiError>((client.token().map(str::to_string), galleries))
@@ -800,13 +872,19 @@ impl DeskRoot {
                 this.state.galleries.loading = false;
                 match result {
                     Ok((token, galleries)) => {
-                        if let Some(token) = token {
-                            this.state.api_token = Some(token);
-                        }
-                        gallery_data_cache::prune_missing_galleries(&galleries);
-                        gallery_data_cache::write_list(&galleries);
-                        this.state.galleries.galleries = galleries;
+                        this.state.remember_api_token(token);
+                        let galleries_for_cache = galleries.clone();
+                        this.state.galleries.galleries = Arc::new(galleries);
                         this.prefetch_gallery_images(cx);
+                        this.evict_gallery_images();
+                        cx.spawn(async move |_, cx| {
+                            cx.background_spawn(async move {
+                                gallery_data_cache::prune_missing_galleries(&galleries_for_cache);
+                                gallery_data_cache::write_list(&galleries_for_cache);
+                            })
+                            .await;
+                        })
+                        .detach();
                     }
                     Err(err) => {
                         if this.state.galleries.galleries.is_empty() {
@@ -821,29 +899,173 @@ impl DeskRoot {
         .detach();
     }
 
-    fn prefetch_gallery_images(&mut self, cx: &mut Context<Self>) {
-        let mut urls = Vec::new();
-        if let Some(open) = self.state.galleries.open.as_ref() {
-            let gallery_id = open.id.clone();
-            for photo in &open.photos {
-                if let Some(url) = photo.url.clone() {
-                    urls.push((photo.id.clone(), url, Some(gallery_id.clone())));
+    fn gallery_grid_width(&self) -> f32 {
+        if self.state.galleries.grid_width > 1.0 {
+            return self.state.galleries.grid_width;
+        }
+        self.state
+            .galleries
+            .photo_scroll
+            .0
+            .borrow()
+            .last_item_size
+            .map(|size| f32::from(size.item.width))
+            .unwrap_or(0.0)
+    }
+
+    fn gallery_prefetch_photo_range(&self) -> std::ops::Range<usize> {
+        let Some(open) = self.state.galleries.open.as_ref() else {
+            return 0..0;
+        };
+        let columns = gallery_grid_columns(self.gallery_grid_width());
+        let handle = self.state.galleries.photo_scroll.0.borrow();
+        let scroll_y = -f32::from(handle.base_handle.offset().y);
+        let rows = gallery_row_count(open.photos.len(), columns).max(1);
+        let (viewport_h, row_h) = handle
+            .last_item_size
+            .map(|size| {
+                (
+                    f32::from(size.item.height),
+                    f32::from(size.contents.height) / rows as f32,
+                )
+            })
+            .unwrap_or((0.0, 0.0));
+        gallery_visible_photo_range(
+            open.photos.len(),
+            columns,
+            scroll_y,
+            viewport_h,
+            row_h,
+            GALLERY_GRID_MARGIN_ROWS,
+        )
+    }
+
+    fn reset_gallery_photo_scroll(&self) {
+        self.state
+            .galleries
+            .photo_scroll
+            .scroll_to_item(0, ScrollStrategy::Top);
+    }
+
+    fn gallery_image_window_stale(&self) -> bool {
+        match (
+            self.state.galleries.open.as_ref(),
+            self.state.gallery_image_window.as_ref(),
+        ) {
+            (
+                Some(open),
+                Some(GalleryImageWindow::Open {
+                    gallery_id,
+                    start,
+                    end,
+                    photos_len,
+                }),
+            ) => {
+                let range = self.gallery_prefetch_photo_range();
+                open.id != *gallery_id
+                    || range.start != *start
+                    || range.end != *end
+                    || open.photos.len() != *photos_len
+            }
+            (
+                None,
+                Some(GalleryImageWindow::List {
+                    gallery_ids,
+                    preview_urls,
+                }),
+            ) => {
+                let galleries = self.state.galleries.galleries.as_ref();
+                galleries.len() != gallery_ids.len()
+                    || galleries
+                        .iter()
+                        .zip(gallery_ids.iter())
+                        .any(|(gallery, id)| gallery.id != *id)
+                    || galleries
+                        .iter()
+                        .zip(preview_urls.iter())
+                        .any(|(gallery, url)| gallery.preview_url != *url)
+            }
+            _ => true,
+        }
+    }
+
+    fn invalidate_gallery_image_queue(&mut self) {
+        self.state.gallery_image_queue.clear();
+        self.state.gallery_image_window = None;
+    }
+
+    fn rebuild_gallery_image_queue(&mut self) {
+        self.state.gallery_image_queue.clear();
+        let mut queued = Vec::new();
+        if self.state.galleries.open.is_some() {
+            let range = self.gallery_prefetch_photo_range();
+            if let Some(open) = self.state.galleries.open.clone() {
+                let gallery_id = open.id.clone();
+                for photo in open.photos.get(range.clone()).unwrap_or(&[]) {
+                    if let Some(url) = photo.thumb_url.clone() {
+                        if self.state.galleries.images.contains_key(&photo.id)
+                            || self.state.galleries.images_in_flight.contains(&photo.id)
+                        {
+                            continue;
+                        }
+                        queued.push((photo.id.clone(), url, Some(gallery_id.clone())));
+                    }
                 }
+                self.state.gallery_image_window = Some(GalleryImageWindow::Open {
+                    gallery_id,
+                    start: range.start,
+                    end: range.end,
+                    photos_len: open.photos.len(),
+                });
             }
         } else {
-            for gallery in &self.state.galleries.galleries {
+            let gallery_ids = self
+                .state
+                .galleries
+                .galleries
+                .iter()
+                .map(|gallery| gallery.id.clone())
+                .collect();
+            let preview_urls = self
+                .state
+                .galleries
+                .galleries
+                .iter()
+                .map(|gallery| gallery.preview_url.clone())
+                .collect();
+            for gallery in self.state.galleries.galleries.iter() {
                 if let Some(url) = gallery.preview_url.clone() {
-                    urls.push((
-                        format!("gallery-{}", gallery.id),
-                        url,
-                        Some(gallery.id.clone()),
-                    ));
+                    let key = gallery_preview_image_key(&gallery.id);
+                    if self.state.galleries.images.contains_key(&key)
+                        || self.state.galleries.images_in_flight.contains(&key)
+                    {
+                        continue;
+                    }
+                    queued.push((key, url, Some(gallery.id.clone())));
                 }
             }
+            self.state.gallery_image_window = Some(GalleryImageWindow::List {
+                gallery_ids,
+                preview_urls,
+            });
         }
-        for (key, url, gallery_id) in urls {
+        self.state.gallery_image_queue.extend(queued);
+    }
+
+    fn drain_gallery_image_queue(&mut self, cx: &mut Context<Self>) {
+        while self.state.galleries.images_in_flight.len() < MAX_GALLERY_IMAGE_FETCHES {
+            let Some((key, url, gallery_id)) = self.state.gallery_image_queue.pop_front() else {
+                break;
+            };
             self.request_remote_image(key, url, gallery_id, cx);
         }
+    }
+
+    fn prefetch_gallery_images(&mut self, cx: &mut Context<Self>) {
+        if self.gallery_image_window_stale() {
+            self.rebuild_gallery_image_queue();
+        }
+        self.drain_gallery_image_queue(cx);
     }
 
     fn request_remote_image(
@@ -854,10 +1076,13 @@ impl DeskRoot {
         cx: &mut Context<Self>,
     ) {
         if self.state.galleries.images.contains_key(&key)
+            || self.state.galleries.images_in_flight.contains(&key)
+            || self.state.galleries.images_in_flight.len() >= MAX_GALLERY_IMAGE_FETCHES
             || !self.state.galleries.images_in_flight.insert(key.clone())
         {
             return;
         }
+        let client = self.state.cloned_api_client().ok();
         cx.spawn(async move |this, cx| {
             let decoded = cx
                 .background_spawn({
@@ -881,7 +1106,7 @@ impl DeskRoot {
                         let bytes = if let Some(bytes) = gallery_data_cache::read_image(&key) {
                             bytes
                         } else {
-                            let client = ApiClient::from_env().ok()?;
+                            let client = client.as_ref()?;
                             client.fetch_bytes(&url).ok()?
                         };
                         let raster = decode_remote_thumb(&bytes, GALLERY_THUMB_MAX_EDGE).ok()?;
@@ -903,10 +1128,12 @@ impl DeskRoot {
                 if let Some(raster) = decoded {
                     this.state
                         .galleries
-                        .images
+                        .images_mut()
                         .insert(key, raster_to_render_image(raster));
+                    this.evict_gallery_images();
                     cx.notify();
                 }
+                this.drain_gallery_image_queue(cx);
             });
         })
         .detach();
@@ -914,59 +1141,88 @@ impl DeskRoot {
 
     fn open_gallery(&mut self, id: String, name: String, cx: &mut Context<Self>) {
         self.state.galleries.reset_filters();
-        self.state.galleries.open = Some(galleries::OpenGallery {
+        self.state.galleries.open = Some(Arc::new(galleries::OpenGallery {
             id,
             name: name.clone(),
             photos: Vec::new(),
             has_more: true,
             total_count: 0,
             loading: false,
-        });
+        }));
         self.state.galleries.rename.value = name;
         self.state.galleries.rename.clear_error();
         self.state.galleries.renaming = false;
         self.state.galleries.creating = false;
         self.state.galleries.create.value.clear();
         self.state.galleries.create.clear_error();
-        self.state.galleries.selected.clear();
+        self.state.galleries.selected_mut().clear();
         self.state.galleries.marquee = None;
+        self.reset_gallery_photo_scroll();
+        self.invalidate_gallery_image_queue();
+        self.evict_gallery_images();
         self.reload_open_gallery(cx, false);
     }
 
     fn close_gallery(&mut self, cx: &mut Context<Self>) {
         self.state.galleries.open = None;
+        self.invalidate_gallery_image_queue();
         self.state.galleries.renaming = false;
         self.state.galleries.creating = false;
         self.state.galleries.create.value.clear();
         self.state.galleries.create.clear_error();
-        self.state.galleries.selected.clear();
+        self.state.galleries.selected_mut().clear();
         self.state.galleries.marquee = None;
+        self.reset_gallery_photo_scroll();
+        self.evict_gallery_images();
         self.load_galleries(cx, false);
     }
 
     fn reload_open_gallery(&mut self, cx: &mut Context<Self>, force: bool) {
-        if let Some(open) = self.state.galleries.open.as_mut() {
+        if let Some(open) = self.state.galleries.open_mut() {
             open.photos.clear();
             open.has_more = true;
             open.loading = false;
         }
+        self.invalidate_gallery_image_queue();
+        self.reset_gallery_photo_scroll();
         if !force {
             if let Some(open) = self.state.galleries.open.as_ref() {
+                let gallery_id = open.id.clone();
                 let query = self.state.galleries.photo_query(0);
-                if let Some(cached) = gallery_data_cache::read_photos(&open.id, &query) {
-                    if let Some(open) = self.state.galleries.open.as_mut() {
-                        open.photos = cached.photos;
-                        open.total_count = cached.total_count;
-                        open.has_more = false;
-                        open.loading = false;
-                    }
-                    if let Some(open) = self.state.galleries.open.as_ref() {
-                        prune_selection(&mut self.state.galleries.selected, &open.photos);
-                    }
-                    self.prefetch_gallery_images(cx);
-                    cx.notify();
-                    return;
-                }
+                let request_gen = self.state.galleries.request_gen.wrapping_add(1);
+                self.state.galleries.request_gen = request_gen;
+                cx.spawn(async move |this, cx| {
+                    let cached = cx
+                        .background_spawn({
+                            let gallery_id = gallery_id.clone();
+                            let query = query.clone();
+                            async move { gallery_data_cache::read_photos(&gallery_id, &query) }
+                        })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.state.galleries.request_gen != request_gen {
+                            return;
+                        }
+                        if let Some(cached) = cached {
+                            if let Some(open) = this.state.galleries.open_mut() {
+                                open.photos = cached.photos;
+                                open.total_count = cached.total_count;
+                                open.has_more = false;
+                                open.loading = false;
+                            }
+                            if let Some(open) = this.state.galleries.open.clone() {
+                                prune_selection(this.state.galleries.selected_mut(), &open.photos);
+                            }
+                            this.prefetch_gallery_images(cx);
+                            this.evict_gallery_images();
+                            cx.notify();
+                        } else {
+                            this.load_more_photos(cx);
+                        }
+                    });
+                })
+                .detach();
+                return;
             }
         }
         self.load_more_photos(cx);
@@ -985,16 +1241,17 @@ impl DeskRoot {
         let gallery_id = open.id.clone();
         let offset = open.photos.len() as u32;
         let query = self.state.galleries.photo_query(offset);
-        if let Some(open) = self.state.galleries.open.as_mut() {
+        if let Some(open) = self.state.galleries.open_mut() {
             open.loading = true;
         }
         self.state.galleries.request_gen = self.state.galleries.request_gen.wrapping_add(1);
         let request_gen = self.state.galleries.request_gen;
+        let client = self.state.cloned_api_client();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    let client = ApiClient::from_env()?;
+                    let client = client?;
                     client.list_photos(&gallery_id, &query)
                 })
                 .await;
@@ -1002,7 +1259,7 @@ impl DeskRoot {
                 if this.state.galleries.request_gen != request_gen {
                     return;
                 }
-                if let Some(open) = this.state.galleries.open.as_mut() {
+                if let Some(open) = this.state.galleries.open_mut() {
                     open.loading = false;
                     match result {
                         Ok(page) => {
@@ -1018,26 +1275,27 @@ impl DeskRoot {
                 if let Some(open) = this.state.galleries.open.as_ref() {
                     if !open.loading && !open.has_more {
                         let query = this.state.galleries.photo_query(0);
-                        gallery_data_cache::write_photos(
-                            &open.id,
-                            &query,
-                            &open.photos,
-                            open.total_count,
-                        );
+                        let gallery_id = open.id.clone();
+                        let photos = open.photos.clone();
+                        let total_count = open.total_count;
+                        cx.spawn(async move |_, cx| {
+                            cx.background_spawn(async move {
+                                gallery_data_cache::write_photos(
+                                    &gallery_id,
+                                    &query,
+                                    &photos,
+                                    total_count,
+                                );
+                            })
+                            .await;
+                        })
+                        .detach();
                     }
                 }
                 this.prefetch_gallery_images(cx);
-                if let Some(open) = this.state.galleries.open.as_ref() {
-                    prune_selection(&mut this.state.galleries.selected, &open.photos);
-                }
-                if this
-                    .state
-                    .galleries
-                    .open
-                    .as_ref()
-                    .is_some_and(|open| open.has_more)
-                {
-                    this.load_more_photos(cx);
+                this.evict_gallery_images();
+                if let Some(open) = this.state.galleries.open.clone() {
+                    prune_selection(this.state.galleries.selected_mut(), &open.photos);
                 }
                 cx.notify();
             });
@@ -1127,12 +1385,11 @@ impl DeskRoot {
         self.state.galleries.creating_running = true;
         self.state.galleries.create.clear_error();
         cx.notify();
-        let token = self.state.api_token.clone();
+        let client = self.state.cloned_api_client();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    let mut client = ApiClient::from_env()?;
-                    client.set_token(token);
+                    let mut client = client?;
                     login_with_env(&mut client)?;
                     let gallery = client.create_gallery(&name)?;
                     Ok::<_, api::ApiError>((client.token().map(str::to_string), gallery))
@@ -1142,11 +1399,12 @@ impl DeskRoot {
                 this.state.galleries.creating_running = false;
                 match result {
                     Ok((token, gallery)) => {
-                        if let Some(token) = token {
-                            this.state.api_token = Some(token);
-                        }
-                        this.state.galleries.galleries.insert(0, gallery.clone());
-                        gallery_data_cache::write_list(&this.state.galleries.galleries);
+                        this.state.remember_api_token(token);
+                        this.state.galleries.galleries_mut().insert(0, gallery.clone());
+                        let galleries = this.state.galleries.galleries.as_ref().clone();
+                        Self::spawn_disk_io(cx, move || {
+                            gallery_data_cache::write_list(&galleries);
+                        });
                         this.state.galleries.creating = false;
                         this.state.galleries.create.value.clear();
                         this.state.galleries.create.clear_error();
@@ -1191,12 +1449,11 @@ impl DeskRoot {
                 return;
             }
         };
-        let token = self.state.api_token.clone();
+        let client = self.state.cloned_api_client();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    let mut client = ApiClient::from_env()?;
-                    client.set_token(token);
+                    let mut client = client?;
                     login_with_env(&mut client)?;
                     let gallery = client.rename_gallery(&id, &name)?;
                     Ok::<_, api::ApiError>((client.token().map(str::to_string), gallery))
@@ -1204,22 +1461,23 @@ impl DeskRoot {
                 .await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok((token, gallery)) => {
-                    if let Some(token) = token {
-                        this.state.api_token = Some(token);
-                    }
-                    if let Some(open) = this.state.galleries.open.as_mut() {
+                    this.state.remember_api_token(token);
+                    if let Some(open) = this.state.galleries.open_mut() {
                         open.name = gallery.name.clone();
                     }
                     if let Some(card) = this
                         .state
                         .galleries
-                        .galleries
+                        .galleries_mut()
                         .iter_mut()
                         .find(|card| card.id == gallery.id)
                     {
                         card.name = gallery.name;
                     }
-                    gallery_data_cache::write_list(&this.state.galleries.galleries);
+                    let galleries = this.state.galleries.galleries.as_ref().clone();
+                    Self::spawn_disk_io(cx, move || {
+                        gallery_data_cache::write_list(&galleries);
+                    });
                     this.state.galleries.renaming = false;
                     this.state.galleries.rename.clear_error();
                     cx.notify();
@@ -1271,21 +1529,29 @@ impl DeskRoot {
 
     fn remove_open_gallery_photos(&mut self, ids: &[String]) {
         let removed: HashSet<String> = ids.iter().cloned().collect();
-        if let Some(open) = self.state.galleries.open.as_mut() {
+        if let Some(open) = self.state.galleries.open_mut() {
             let before = open.photos.len();
             open.photos.retain(|photo| !removed.contains(&photo.id));
             let deleted = before.saturating_sub(open.photos.len()) as u32;
             open.total_count = open.total_count.saturating_sub(deleted);
         }
         for id in ids {
-            self.state.galleries.selected.remove(id);
-            self.state.galleries.images.remove(id);
+            self.state.galleries.selected_mut().remove(id);
+            self.state.galleries.images_mut().remove(id);
         }
-        gallery_data_cache::invalidate_list();
+        self.invalidate_gallery_image_queue();
         if let Some(open) = self.state.galleries.open.as_ref() {
-            gallery_data_cache::invalidate_gallery_photos(&open.id);
             let query = self.state.galleries.photo_query(0);
-            gallery_data_cache::write_photos(&open.id, &query, &open.photos, open.total_count);
+            let gallery_id = open.id.clone();
+            let photos = open.photos.clone();
+            let total_count = open.total_count;
+            std::thread::spawn(move || {
+                gallery_data_cache::invalidate_list();
+                gallery_data_cache::invalidate_gallery_photos(&gallery_id);
+                gallery_data_cache::write_photos(&gallery_id, &query, &photos, total_count);
+            });
+        } else {
+            std::thread::spawn(gallery_data_cache::invalidate_list);
         }
     }
 
@@ -1308,7 +1574,7 @@ impl DeskRoot {
         let origin_id = photo_id_at(&bounds, x, y);
         let additive = event.modifiers.secondary();
         if !additive && origin_id.is_none() {
-            self.state.galleries.selected.clear();
+            self.state.galleries.selected_mut().clear();
         }
         self.state.galleries.marquee = Some(GalleryMarquee {
             start_x: x,
@@ -1318,7 +1584,7 @@ impl DeskRoot {
             additive,
             dragging: false,
             origin_id,
-            base_selection: self.state.galleries.selected.clone(),
+            base_selection: (*self.state.galleries.selected).clone(),
         });
         cx.stop_propagation();
         cx.notify();
@@ -1347,11 +1613,11 @@ impl DeskRoot {
         let base = marquee.base_selection.clone();
         let rect = marquee.rect();
         let hit = photo_ids_in_marquee(&self.gallery_card_bounds(), rect);
-        self.state.galleries.selected = if additive {
+        self.state.galleries.selected = Arc::new(if additive {
             base.union(&hit).cloned().collect()
         } else {
             hit
-        };
+        });
         cx.notify();
     }
 
@@ -1370,22 +1636,22 @@ impl DeskRoot {
             )
         {
             let hit = photo_ids_in_marquee(&self.gallery_card_bounds(), marquee.rect());
-            self.state.galleries.selected = if marquee.additive {
+            self.state.galleries.selected = Arc::new(if marquee.additive {
                 marquee.base_selection.union(&hit).cloned().collect()
             } else {
                 hit
-            };
+            });
         } else if let Some(id) = marquee.origin_id {
             if marquee.additive {
-                if !self.state.galleries.selected.remove(&id) {
-                    self.state.galleries.selected.insert(id);
+                if !self.state.galleries.selected_mut().remove(&id) {
+                    self.state.galleries.selected_mut().insert(id);
                 }
             } else {
-                self.state.galleries.selected.clear();
-                self.state.galleries.selected.insert(id);
+                self.state.galleries.selected_mut().clear();
+                self.state.galleries.selected_mut().insert(id);
             }
         } else if !marquee.additive {
-            self.state.galleries.selected.clear();
+            self.state.galleries.selected_mut().clear();
         }
         cx.notify();
     }
@@ -1461,14 +1727,13 @@ impl DeskRoot {
         let source_gallery_id = clipboard.source_gallery_id.clone();
         let photo_ids = clipboard.photo_ids.clone();
         let is_move = clipboard.mode == ClipboardMode::Cut;
-        let token = self.state.api_token.clone();
+        let client = self.state.cloned_api_client();
         self.state.galleries.transfer_running = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    let mut client = ApiClient::from_env()?;
-                    client.set_token(token);
+                    let mut client = client?;
                     login_with_env(&mut client)?;
                     let count = if is_move {
                         client.move_photos(&photo_ids, &gallery_id)?
@@ -1482,17 +1747,24 @@ impl DeskRoot {
                 this.state.galleries.transfer_running = false;
                 match result {
                     Ok((token, count)) => {
-                        if let Some(token) = token {
-                            this.state.api_token = Some(token);
-                        }
-                        gallery_data_cache::invalidate_list();
-                        gallery_data_cache::invalidate_gallery_photos(&source_gallery_id);
-                        if let Some(open) = this.state.galleries.open.as_ref() {
-                            gallery_data_cache::invalidate_gallery_photos(&open.id);
-                        }
+                        this.state.remember_api_token(token);
+                        let source_gallery_id = source_gallery_id.clone();
+                        let open_gallery_id = this
+                            .state
+                            .galleries
+                            .open
+                            .as_ref()
+                            .map(|open| open.id.clone());
+                        Self::spawn_disk_io(cx, move || {
+                            gallery_data_cache::invalidate_list();
+                            gallery_data_cache::invalidate_gallery_photos(&source_gallery_id);
+                            if let Some(open_gallery_id) = open_gallery_id {
+                                gallery_data_cache::invalidate_gallery_photos(&open_gallery_id);
+                            }
+                        });
                         if is_move {
                             this.state.galleries.clipboard = None;
-                            this.state.galleries.selected.clear();
+                            this.state.galleries.selected_mut().clear();
                         }
                         this.reload_open_gallery(cx, true);
                         this.load_galleries(cx, true);
@@ -1531,7 +1803,7 @@ impl DeskRoot {
         if self.state.galleries.selected.is_empty() && self.state.galleries.marquee.is_none() {
             return;
         }
-        self.state.galleries.selected.clear();
+        self.state.galleries.selected_mut().clear();
         self.state.galleries.marquee = None;
         cx.notify();
     }
@@ -1545,15 +1817,14 @@ impl DeskRoot {
         let Some(confirm) = self.state.galleries.confirm.take() else {
             return;
         };
-        let token = self.state.api_token.clone();
+        let client = self.state.cloned_api_client();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn({
                     let confirm = confirm.clone();
                     async move {
-                        let mut client = ApiClient::from_env()?;
-                        client.set_token(token);
+                        let mut client = client?;
                         login_with_env(&mut client)?;
                         match &confirm {
                             ConfirmDelete::Gallery { id, .. } => client.delete_gallery(id)?,
@@ -1566,15 +1837,14 @@ impl DeskRoot {
                 .await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok((token, confirm)) => {
-                    if let Some(token) = token {
-                        this.state.api_token = Some(token);
-                    }
+                    this.state.remember_api_token(token);
                     match confirm {
                         ConfirmDelete::Gallery { id, .. } => {
                             this.state
                                 .galleries
-                                .galleries
+                                .galleries_mut()
                                 .retain(|gallery| gallery.id != id);
+                            this.invalidate_gallery_image_queue();
                             if this
                                 .state
                                 .galleries
@@ -1584,10 +1854,13 @@ impl DeskRoot {
                             {
                                 this.state.galleries.open = None;
                             }
-                            gallery_data_cache::invalidate_list();
-                            gallery_data_cache::invalidate_gallery_photos(&id);
-                            gallery_data_cache::invalidate_gallery_thumbs(&id);
-                            this.load_galleries(cx, false);
+                            let gallery_id = id.clone();
+                            Self::spawn_disk_io(cx, move || {
+                                gallery_data_cache::invalidate_list();
+                                gallery_data_cache::invalidate_gallery_photos(&gallery_id);
+                                gallery_data_cache::invalidate_gallery_thumbs(&gallery_id);
+                            });
+                            this.load_galleries(cx, true);
                         }
                         ConfirmDelete::Photo { id, .. } => {
                             this.remove_open_gallery_photos(&[id]);
@@ -1955,7 +2228,7 @@ impl DeskRoot {
             }
         }
         self.refilter_strip(cx);
-        self.persist_selection();
+        self.persist_selection(cx);
         cx.notify();
     }
 
@@ -1979,7 +2252,7 @@ impl DeskRoot {
             }
         }
         self.refilter_strip(cx);
-        self.persist_selection();
+        self.persist_selection(cx);
         cx.notify();
     }
 
@@ -2009,8 +2282,9 @@ impl DeskRoot {
     fn select_all(&mut self, cx: &mut Context<Self>) {
         if self.state.mode == Mode::Galleries {
             if let Some(open) = self.state.galleries.open.as_ref() {
-                self.state.galleries.selected =
-                    open.photos.iter().map(|photo| photo.id.clone()).collect();
+                self.state.galleries.selected = Arc::new(
+                    open.photos.iter().map(|photo| photo.id.clone()).collect(),
+                );
                 cx.notify();
             }
             return;
@@ -2030,13 +2304,13 @@ impl DeskRoot {
             }
         }
         self.refilter_strip(cx);
-        self.persist_selection();
+        self.persist_selection(cx);
         cx.notify();
     }
 
     fn deselect_all(&mut self, cx: &mut Context<Self>) {
         if self.state.mode == Mode::Galleries {
-            self.state.galleries.selected.clear();
+            self.state.galleries.selected_mut().clear();
             cx.notify();
             return;
         }
@@ -2055,7 +2329,7 @@ impl DeskRoot {
             }
         }
         self.refilter_strip(cx);
-        self.persist_selection();
+        self.persist_selection(cx);
         cx.notify();
     }
 
@@ -2137,7 +2411,7 @@ impl DeskRoot {
         )
         .into();
         self.refresh_media(cx);
-        self.persist_selection();
+        self.persist_selection(cx);
         cx.notify();
     }
 
@@ -2274,7 +2548,7 @@ impl DeskRoot {
                             }
                             this.state.index.remove_ids(&outcome.succeeded_ids);
                             this.state.rebuild_visible();
-                            this.persist_selection();
+                            this.persist_selection(cx);
                             this.refresh_media(cx);
                         }
                         let verb = if is_move { "Moved" } else { "Copied" };
@@ -2305,19 +2579,104 @@ impl DeskRoot {
         }
     }
 
-    fn persist_selection(&self) {
-        if let Err(err) = selection_store::save_index(&self.state.index) {
-            eprintln!("selection save failed: {err}");
+    fn persist_selection(&mut self, cx: &mut Context<Self>) {
+        self.state.selection_save_gen = self.state.selection_save_gen.wrapping_add(1);
+        let save_gen = self.state.selection_save_gen;
+        let snapshot = snapshot_selection(&self.state.index);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(200))
+                .await;
+            let still_current = this
+                .update(cx, |this, _| this.state.selection_save_gen == save_gen)
+                .unwrap_or(false);
+            if still_current {
+                let index = index_from_selection_snapshot(snapshot);
+                let _ = cx
+                    .background_spawn(async move { selection_store::save_index(&index) })
+                    .await;
+            }
+        })
+        .detach();
+    }
+
+    fn gallery_visible_image_ids(&self) -> HashSet<String> {
+        if let Some(open) = self.state.galleries.open.as_ref() {
+            let photo_ids: HashSet<&str> = open.photos.iter().map(|photo| photo.id.as_str()).collect();
+            self.gallery_card_bounds()
+                .into_iter()
+                .map(|(id, _)| id)
+                .filter(|id| photo_ids.contains(id.as_str()))
+                .collect()
+        } else {
+            gallery_list_image_keep_ids(&self.state.galleries.galleries)
         }
     }
 
+    fn gallery_image_keep_ids(&self) -> HashSet<String> {
+        let visible = self.gallery_visible_image_ids();
+        if let Some(open) = self.state.galleries.open.as_ref() {
+            gallery_open_image_keep_ids(
+                &open.photos,
+                self.gallery_prefetch_photo_range(),
+                visible.iter().map(String::as_str),
+            )
+        } else {
+            gallery_list_image_keep_ids(&self.state.galleries.galleries)
+        }
+    }
+
+    fn evict_gallery_images(&mut self) {
+        let keep = self.gallery_image_keep_ids();
+        let pinned = self.gallery_visible_image_ids();
+        evict_gallery_image_map(
+            self.state.galleries.images_mut(),
+            &keep,
+            &pinned,
+            GALLERY_IMAGE_MEM_CAP,
+        );
+    }
+
+    fn prefetch_all_ratings(&mut self, cx: &mut Context<Self>) {
+        self.state.rating_cancel.store(true, Ordering::Relaxed);
+        self.state.ratings_gen = self.state.ratings_gen.wrapping_add(1);
+        let ratings_gen = self.state.ratings_gen;
+        let folder_gen = self.state.folder_gen;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.state.rating_cancel = Arc::clone(&cancel);
+        let jobs = rating_prefetch_jobs(&self.state);
+        if jobs.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let loaded = cx
+                .background_spawn(async move { read_ratings_bounded(jobs, cancel) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.state.folder_gen != folder_gen || this.state.ratings_gen != ratings_gen {
+                    return;
+                }
+                for (id, rating) in loaded {
+                    if this.state.index.get(id).is_some_and(|meta| !meta.rating_loaded) {
+                        this.state.index.set_rating(id, rating);
+                    }
+                }
+                this.refilter_strip(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn open_folder(&mut self, cx: &mut Context<Self>) {
-        self.persist_selection();
+        self.persist_selection(cx);
         let Some(path) = rfd::FileDialog::new().pick_folder() else {
             return;
         };
         self.state.folder_gen += 1;
         let folder_gen = self.state.folder_gen;
+        self.state.rating_cancel.store(true, Ordering::Relaxed);
+        self.state.ratings_gen = self.state.ratings_gen.wrapping_add(1);
         self.state.status = "Scanning…".into();
         self.state.folder_label = path
             .file_name()
@@ -2359,6 +2718,7 @@ impl DeskRoot {
                         } else {
                             format!("{count} photos").into()
                         };
+                        this.prefetch_all_ratings(cx);
                         this.refresh_media(cx);
                     }
                     Err(err) => {
@@ -2928,8 +3288,10 @@ impl DeskRoot {
             }
         }
 
+        let batch_limit = thumb_batch_limit();
+        let mut jobs = Vec::new();
         for idx in order {
-            if self.state.thumbs_in_flight.len() >= MAX_THUMBS_IN_FLIGHT {
+            if self.state.thumbs_in_flight.len() + jobs.len() >= batch_limit {
                 break;
             }
             let Some(meta) = self.state.visible_meta(idx) else {
@@ -2942,35 +3304,42 @@ impl DeskRoot {
             {
                 continue;
             }
-            let path = meta.path.clone();
-            let mtime = meta.mtime;
-            let size = meta.size;
+            jobs.push((id, meta.path.clone(), meta.mtime, meta.size));
             self.state.thumbs_in_flight.insert(id);
+        }
+        if jobs.is_empty() {
+            return;
+        }
 
-            cx.spawn(async move |this, cx| {
-                let decoded = cx
-                    .background_spawn(async move { load_thumb(&path, mtime, size, THUMB_MAX_EDGE) })
-                    .await;
-                this.update(cx, |this, cx| {
-                    if this.state.folder_gen != folder_gen {
-                        return;
-                    }
+        cx.spawn(async move |this, cx| {
+            let decoded = cx
+                .background_spawn(async move { load_thumbs_parallel(jobs, THUMB_MAX_EDGE) })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.state.folder_gen != folder_gen {
+                    return;
+                }
+                let mut inserted = false;
+                for (id, result) in decoded {
                     this.state.thumbs_in_flight.remove(&id);
-                    match decoded {
+                    match result {
                         Ok(raster) => {
                             this.insert_thumb(id, raster_to_render_image(raster));
-                            cx.notify();
+                            inserted = true;
                         }
                         Err(_) => {
                             this.state.thumb_failed.insert(id);
                         }
                     }
-                    this.pump_thumbs(cx);
-                })
-                .ok();
+                }
+                if inserted {
+                    cx.notify();
+                }
+                this.pump_thumbs(cx);
             })
-            .detach();
-        }
+            .ok();
+        })
+        .detach();
     }
 
     fn insert_thumb(&mut self, id: PhotoId, image: Arc<RenderImage>) {
@@ -3063,18 +3432,13 @@ impl Render for DeskRoot {
             })
             .collect();
         let pair_count = self.state.index.pair_count();
+        let unrated_count = self.state.index.unrated_count();
         let header_filter = self.state.header_filter;
         let pair_sync = self.state.pair_sync;
         let zoom = self.state.zoom;
         let pan_x = self.state.pan_x;
         let pan_y = self.state.pan_y;
         let kept_count = self.state.index.kept_count();
-        let unrated_count = self
-            .state
-            .index
-            .iter()
-            .filter(|m| m.rating.is_none())
-            .count();
         let folder_open = self.state.index.root().is_some();
         let current_rejected = current_meta.is_some_and(|m| m.cull == Some(CullMark::Rejected));
         let cull_ui = self.state.cull.as_ref().map(|c| CullSidebarInfo {
@@ -3124,9 +3488,9 @@ impl Render for DeskRoot {
             .as_ref()
             .and_then(|progress| progress.lock().ok().map(|guard| guard.clone()));
         let gallery_ui = GalleryUi {
-            galleries: self.state.galleries.galleries.clone(),
+            galleries: Arc::clone(&self.state.galleries.galleries),
             open: self.state.galleries.open.clone(),
-            images: self.state.galleries.images.clone(),
+            images: Arc::clone(&self.state.galleries.images),
             loading: self.state.galleries.loading,
             error: self.state.galleries.error.clone(),
             sort: self.state.galleries.sort,
@@ -3148,10 +3512,12 @@ impl Render for DeskRoot {
             uploading: self.state.upload_running,
             upload_progress: upload_progress.clone(),
             upload_message: self.state.upload_message.clone(),
-            selected: self.state.galleries.selected.clone(),
+            selected: Arc::clone(&self.state.galleries.selected),
             clipboard: self.state.galleries.clipboard.clone(),
             marquee: self.state.galleries.marquee.clone(),
             card_bounds: Arc::clone(&self.state.galleries.card_bounds),
+            photo_scroll: self.state.galleries.photo_scroll.clone(),
+            grid_width: self.gallery_grid_width(),
         };
         let upload_ui = UploadSidebarInfo {
             name: self.state.gallery_name.value.clone(),
@@ -4577,6 +4943,124 @@ fn filmstrip(
         }))
 }
 
+fn thumb_batch_limit() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get().max(MAX_THUMBS_IN_FLIGHT))
+        .unwrap_or(MAX_THUMBS_IN_FLIGHT)
+}
+
+fn rating_prefetch_workers() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get().clamp(1, MAX_RATING_WORKERS))
+        .unwrap_or(MAX_RATING_WORKERS)
+}
+
+fn snapshot_selection(index: &PhotoIndex) -> Option<(PathBuf, Vec<(PathBuf, CullMark)>)> {
+    let root = index.root()?.to_path_buf();
+    let marks = index
+        .iter()
+        .filter_map(|meta| {
+            let mark = meta.cull?;
+            let name = meta.path.file_name()?;
+            Some((PathBuf::from(name), mark))
+        })
+        .collect();
+    Some((root, marks))
+}
+
+fn index_from_selection_snapshot(
+    snapshot: Option<(PathBuf, Vec<(PathBuf, CullMark)>)>,
+) -> PhotoIndex {
+    let Some((root, marks)) = snapshot else {
+        return PhotoIndex::new();
+    };
+    let photos = marks
+        .into_iter()
+        .enumerate()
+        .map(|(i, (name, mark))| PhotoMeta {
+            id: PhotoId(i as u32),
+            path: root.join(name),
+            kind: PhotoKind::Jpeg,
+            mtime: None,
+            size: 0,
+            rating: None,
+            rating_loaded: false,
+            cull: Some(mark),
+            pair: None,
+        })
+        .collect();
+    PhotoIndex::from_photos(root, photos)
+}
+
+fn rating_prefetch_jobs(state: &AppState) -> Vec<(PhotoId, PathBuf)> {
+    let len = state.visible.len();
+    let mut seen = HashSet::new();
+    let mut jobs = Vec::new();
+    let mut push = |meta: &PhotoMeta| {
+        if !meta.rating_loaded && seen.insert(meta.id) {
+            jobs.push((meta.id, meta.path.clone()));
+        }
+    };
+    for vis_pos in 0..len {
+        if in_visible_window(vis_pos, state.cursor, state.strip_offset, len) {
+            if let Some(meta) = state.visible_meta(vis_pos) {
+                push(meta);
+            }
+        }
+    }
+    for vis_pos in 0..len {
+        if !in_visible_window(vis_pos, state.cursor, state.strip_offset, len) {
+            if let Some(meta) = state.visible_meta(vis_pos) {
+                push(meta);
+            }
+        }
+    }
+    for meta in state.index.iter() {
+        push(meta);
+    }
+    jobs
+}
+
+fn read_ratings_bounded(
+    jobs: Vec<(PhotoId, PathBuf)>,
+    cancel: Arc<AtomicBool>,
+) -> Vec<(PhotoId, Option<u8>)> {
+    if jobs.is_empty() {
+        return Vec::new();
+    }
+    let workers = rating_prefetch_workers().min(jobs.len()).max(1);
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        for _ in 0..workers {
+            let jobs = &jobs;
+            let next = &next;
+            let cancel = &cancel;
+            handles.push(scope.spawn(move || {
+                let mut local = Vec::new();
+                loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((id, path)) = jobs.get(i) else {
+                        break;
+                    };
+                    local.push((*id, read_rating(path).ok().flatten()));
+                }
+                local
+            }));
+        }
+        let mut loaded = Vec::with_capacity(jobs.len());
+        for handle in handles {
+            if let Ok(part) = handle.join() {
+                loaded.extend(part);
+            }
+        }
+        loaded
+    })
+}
+
 fn visible_range(strip_offset: usize, len: usize) -> (usize, usize) {
     if len == 0 {
         return (0, 0);
@@ -4600,9 +5084,9 @@ fn in_visible_window(vis_pos: usize, cursor: usize, strip_offset: usize, len: us
 
 #[derive(Clone)]
 struct GalleryUi {
-    galleries: Vec<api::GallerySummary>,
-    open: Option<galleries::OpenGallery>,
-    images: HashMap<String, Arc<RenderImage>>,
+    galleries: Arc<Vec<api::GallerySummary>>,
+    open: Option<Arc<galleries::OpenGallery>>,
+    images: Arc<HashMap<String, Arc<RenderImage>>>,
     loading: bool,
     error: Option<String>,
     sort: GallerySort,
@@ -4624,10 +5108,12 @@ struct GalleryUi {
     uploading: bool,
     upload_progress: Option<UploadProgress>,
     upload_message: Option<String>,
-    selected: HashSet<String>,
+    selected: Arc<HashSet<String>>,
     clipboard: Option<GalleryClipboard>,
     marquee: Option<GalleryMarquee>,
     card_bounds: Arc<Mutex<Vec<(String, CardRect)>>>,
+    photo_scroll: UniformListScrollHandle,
+    grid_width: f32,
 }
 
 fn photo_count_label(count: u32) -> String {
@@ -4660,7 +5146,119 @@ fn gallery_initial(name: &str) -> String {
         .unwrap_or_else(|| "G".to_string())
 }
 
+fn gallery_photo_card(
+    photo: &api::GalleryPhoto,
+    image: Option<Arc<RenderImage>>,
+    is_selected: bool,
+    is_cut: bool,
+    cx: &mut Context<DeskRoot>,
+) -> impl IntoElement + use<> {
+    let photo_id = photo.id.clone();
+    let filename = photo
+        .filename
+        .clone()
+        .unwrap_or_else(|| "Photo".to_string());
+    let rating = photo_rating_label(photo.avg_rating, photo.total_ratings);
+    let swatch = photo.color.as_deref().and_then(gallery_swatch);
+    div()
+        .id(SharedString::from(format!("photo-card-{}", photo.id)))
+        .w(px(196.))
+        .flex()
+        .flex_col()
+        .rounded_lg()
+        .overflow_hidden()
+        .bg(rgb(0x161616))
+        .border_1()
+        .border_color(if is_selected {
+            rgb(0xe67e22)
+        } else {
+            rgb(0x2a2a2a)
+        })
+        .hover(|el| {
+            el.border_color(if is_selected {
+                rgb(0xe67e22)
+            } else {
+                rgb(0x3a3a3a)
+            })
+        })
+        .when(is_cut, |el| el.opacity(0.45))
+        .child(
+            div()
+                .relative()
+                .h(px(148.))
+                .w_full()
+                .bg(rgb(0x101010))
+                .overflow_hidden()
+                .when_some(image, |el, image| {
+                    el.child(img(image).size_full().object_fit(ObjectFit::Cover))
+                })
+                .child(
+                    div()
+                        .absolute()
+                        .left_1()
+                        .bottom_1()
+                        .px_2()
+                        .py_1()
+                        .rounded_sm()
+                        .bg(rgba(0x000000b3))
+                        .text_xs()
+                        .text_color(rgb(0xe8e6e1))
+                        .child(rating),
+                )
+                .when_some(swatch, |el, color| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .right_1()
+                            .bottom_1()
+                            .size(px(10.))
+                            .rounded_sm()
+                            .bg(rgb(color))
+                            .border_1()
+                            .border_color(rgb(0x111111)),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .px_2()
+                .py_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(rgb(0xe8e6e1))
+                        .child(filename.clone()),
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(format!("delete-photo-{}", photo.id)))
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(rgb(0x8a6a64))
+                        .cursor_pointer()
+                        .hover(|el| el.text_color(rgb(0xc47a70)))
+                        .child("Delete")
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_, _, _, cx| {
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.ask_delete_photo(photo_id.clone(), filename.clone(), cx);
+                        })),
+                ),
+        )
+}
+
 fn gallery_stage(gallery: GalleryUi, cx: &mut Context<DeskRoot>) -> impl IntoElement {
+    let open_gallery = gallery.open.is_some();
     let body = if let Some(open) = gallery.open.clone() {
         let cut_ids: HashSet<String> = gallery
             .clipboard
@@ -4669,120 +5267,22 @@ fn gallery_stage(gallery: GalleryUi, cx: &mut Context<DeskRoot>) -> impl IntoEle
             .map(|clipboard| clipboard.photo_ids.iter().cloned().collect())
             .unwrap_or_default();
         let selected = gallery.selected.clone();
-        let cards = open.photos.iter().map(|photo| {
-            let image = gallery.images.get(&photo.id).cloned();
-            let photo_id = photo.id.clone();
-            let filename = photo
-                .filename
-                .clone()
-                .unwrap_or_else(|| "Photo".to_string());
-            let rating = photo_rating_label(photo.avg_rating, photo.total_ratings);
-            let is_selected = selected.contains(&photo.id);
-            let is_cut = cut_ids.contains(&photo.id);
-            let swatch = photo.color.as_deref().and_then(gallery_swatch);
-            div()
-                .id(SharedString::from(format!("photo-card-{}", photo.id)))
-                .w(px(196.))
-                .flex()
-                .flex_col()
-                .rounded_lg()
-                .overflow_hidden()
-                .bg(rgb(0x161616))
-                .border_1()
-                .border_color(if is_selected {
-                    rgb(0xe67e22)
-                } else {
-                    rgb(0x2a2a2a)
-                })
-                .hover(|el| {
-                    el.border_color(if is_selected {
-                        rgb(0xe67e22)
-                    } else {
-                        rgb(0x3a3a3a)
-                    })
-                })
-                .when(is_cut, |el| el.opacity(0.45))
-                .child(
-                    div()
-                        .relative()
-                        .h(px(148.))
-                        .w_full()
-                        .bg(rgb(0x101010))
-                        .overflow_hidden()
-                        .when_some(image, |el, image| {
-                            el.child(img(image).size_full().object_fit(ObjectFit::Cover))
-                        })
-                        .child(
-                            div()
-                                .absolute()
-                                .left_1()
-                                .bottom_1()
-                                .px_2()
-                                .py_1()
-                                .rounded_sm()
-                                .bg(rgba(0x000000b3))
-                                .text_xs()
-                                .text_color(rgb(0xe8e6e1))
-                                .child(rating),
-                        )
-                        .when_some(swatch, |el, color| {
-                            el.child(
-                                div()
-                                    .absolute()
-                                    .right_1()
-                                    .bottom_1()
-                                    .size(px(10.))
-                                    .rounded_sm()
-                                    .bg(rgb(color))
-                                    .border_1()
-                                    .border_color(rgb(0x111111)),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .px_2()
-                        .py_2()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_xs()
-                                .text_color(rgb(0xe8e6e1))
-                                .child(filename.clone()),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("delete-photo-{}", photo.id)))
-                                .flex_shrink_0()
-                                .text_xs()
-                                .text_color(rgb(0x8a6a64))
-                                .cursor_pointer()
-                                .hover(|el| el.text_color(rgb(0xc47a70)))
-                                .child("Delete")
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|_, _, _, cx| {
-                                        cx.stop_propagation();
-                                    }),
-                                )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.ask_delete_photo(photo_id.clone(), filename.clone(), cx);
-                                })),
-                        ),
-                )
-        });
-        let photo_ids: Vec<String> = open.photos.iter().map(|photo| photo.id.clone()).collect();
+        let images = Arc::clone(&gallery.images);
         let card_bounds = Arc::clone(&gallery.card_bounds);
+        if let Ok(mut stored) = card_bounds.lock() {
+            stored.clear();
+        }
+        let columns = gallery_grid_columns(gallery.grid_width);
+        let row_count = gallery_row_count(open.photos.len(), columns);
+        let photos = open.clone();
+        let photo_scroll = gallery.photo_scroll.clone();
         div()
             .id("gallery-photos")
             .flex()
             .flex_col()
             .gap_3()
+            .flex_1()
+            .min_h_0()
             .child(
                 div()
                     .flex()
@@ -4814,31 +5314,94 @@ fn gallery_stage(gallery: GalleryUi, cx: &mut Context<DeskRoot>) -> impl IntoEle
                             .child(photo_count_label(open.total_count)),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_4()
-                    .min_h(px(160.))
-                    .on_children_prepainted(move |children, _, _| {
-                        let mut next = Vec::with_capacity(photo_ids.len());
-                        for (id, bounds) in photo_ids.iter().zip(children.iter()) {
-                            next.push((
-                                id.clone(),
-                                CardRect {
-                                    x: f32::from(bounds.origin.x),
-                                    y: f32::from(bounds.origin.y),
-                                    w: f32::from(bounds.size.width),
-                                    h: f32::from(bounds.size.height),
-                                },
-                            ));
+            .when(!open.photos.is_empty(), |el| {
+                el.child(
+                    uniform_list(
+                        "gallery-photo-rows",
+                        row_count,
+                        cx.processor({
+                            let photos = photos.clone();
+                            let images = Arc::clone(&images);
+                            let selected = Arc::clone(&selected);
+                            let cut_ids = cut_ids.clone();
+                            let card_bounds = Arc::clone(&card_bounds);
+                            move |this, range: std::ops::Range<usize>, _window, cx| {
+                                if let Some(size) =
+                                    this.state.galleries.photo_scroll.0.borrow().last_item_size
+                                {
+                                    let width = f32::from(size.item.width);
+                                    let previous_columns =
+                                        gallery_grid_columns(this.state.galleries.grid_width);
+                                    this.state.galleries.grid_width = width;
+                                    if gallery_grid_columns(width) != previous_columns {
+                                        cx.notify();
+                                    }
+                                }
+                                this.prefetch_gallery_images(cx);
+                                let mut rows = Vec::with_capacity(range.end.saturating_sub(range.start));
+                                for row in range {
+                                    let photo_range =
+                                        gallery_row_photo_range(row, columns, photos.photos.len());
+                                    let row_ids: Vec<String> = photos.photos[photo_range.clone()]
+                                        .iter()
+                                        .map(|photo| photo.id.clone())
+                                        .collect();
+                                    let mut cards = Vec::new();
+                                    for photo in &photos.photos[photo_range] {
+                                        cards.push(gallery_photo_card(
+                                            photo,
+                                            images.get(&photo.id).cloned(),
+                                            selected.contains(&photo.id),
+                                            cut_ids.contains(&photo.id),
+                                            cx,
+                                        ));
+                                    }
+                                    let row_bounds = Arc::clone(&card_bounds);
+                                    rows.push(
+                                        div()
+                                            .w_full()
+                                            .flex()
+                                            .flex_row()
+                                            .gap_4()
+                                            .pb_4()
+                                            .on_children_prepainted(move |children, _, _| {
+                                                if let Ok(mut stored) = row_bounds.lock() {
+                                                    for (id, bounds) in
+                                                        row_ids.iter().zip(children.iter())
+                                                    {
+                                                        stored.push((
+                                                            id.clone(),
+                                                            CardRect {
+                                                                x: f32::from(bounds.origin.x),
+                                                                y: f32::from(bounds.origin.y),
+                                                                w: f32::from(bounds.size.width),
+                                                                h: f32::from(bounds.size.height),
+                                                            },
+                                                        ));
+                                                    }
+                                                }
+                                            })
+                                            .children(cards),
+                                    );
+                                }
+                                rows
+                            }
+                        }),
+                    )
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .track_scroll(photo_scroll)
+                    .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                        if event.delta.pixel_delta(px(1.)).y < px(0.) {
+                            this.load_more_photos(cx);
                         }
-                        if let Ok(mut stored) = card_bounds.lock() {
-                            *stored = next;
-                        }
-                    })
-                    .children(cards),
-            )
+                        this.prefetch_gallery_images(cx);
+                        this.evict_gallery_images();
+                        cx.notify();
+                    })),
+                )
+            })
             .when(open.loading, |el| {
                 el.child(
                     div()
@@ -4861,7 +5424,10 @@ fn gallery_stage(gallery: GalleryUi, cx: &mut Context<DeskRoot>) -> impl IntoEle
             .into_any_element()
     } else {
         let cards = gallery.galleries.iter().map(|card| {
-            let image = gallery.images.get(&format!("gallery-{}", card.id)).cloned();
+            let image = gallery
+                .images
+                .get(&gallery_preview_image_key(&card.id))
+                .cloned();
             let id = card.id.clone();
             let name = card.name.clone();
             let delete_id = card.id.clone();
@@ -4999,7 +5565,8 @@ fn gallery_stage(gallery: GalleryUi, cx: &mut Context<DeskRoot>) -> impl IntoEle
         .flex_1()
         .min_h_0()
         .p_4()
-        .overflow_y_scroll()
+        .when(open_gallery, |el| el.flex().flex_col().overflow_hidden())
+        .when(!open_gallery, |el| el.overflow_y_scroll())
         .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
             if event.delta.pixel_delta(px(1.)).y < px(0.) {
                 this.load_more_photos(cx);
@@ -5211,14 +5778,23 @@ fn gallery_sidebar(
                 .cursor_pointer()
                 .child("Refresh")
                 .on_click(cx.listener(|this, _, _, cx| {
-                    gallery_data_cache::clear();
-                    this.state.galleries.images.clear();
+                    this.state.galleries.images_mut().clear();
                     this.state.galleries.images_in_flight.clear();
-                    if this.state.galleries.open.is_some() {
-                        this.reload_open_gallery(cx, true);
-                    } else {
-                        this.load_galleries(cx, true);
-                    }
+                    this.invalidate_gallery_image_queue();
+                    cx.spawn(async move |this, cx| {
+                        cx.background_spawn(async {
+                            gallery_data_cache::clear();
+                        })
+                        .await;
+                        let _ = this.update(cx, |this, cx| {
+                            if this.state.galleries.open.is_some() {
+                                this.reload_open_gallery(cx, true);
+                            } else {
+                                this.load_galleries(cx, true);
+                            }
+                        });
+                    })
+                    .detach();
                 })),
         )
         .when(gallery.open.is_some(), |el| {

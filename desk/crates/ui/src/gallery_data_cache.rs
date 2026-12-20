@@ -465,6 +465,7 @@ mod tests {
         GalleryPhoto {
             id: id.to_string(),
             url: Some(format!("https://cdn.example/{id}.jpg")),
+            thumb_url: Some(format!("https://cdn.example/{id}-thumb.jpg")),
             avg_rating: 4.0,
             total_ratings: 1,
             color: Some("green".into()),

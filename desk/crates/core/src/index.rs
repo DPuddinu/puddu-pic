@@ -57,10 +57,13 @@ pub struct PhotoMeta {
     pub pair: Option<PhotoId>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct PhotoIndex {
     photos: Vec<PhotoMeta>,
     root: Option<PathBuf>,
+    kept_count: usize,
+    unrated_count: usize,
+    pair_count: usize,
 }
 
 impl PhotoIndex {
@@ -68,14 +71,40 @@ impl PhotoIndex {
         Self {
             photos: Vec::new(),
             root: None,
+            kept_count: 0,
+            unrated_count: 0,
+            pair_count: 0,
         }
     }
 
     pub fn from_photos(root: PathBuf, photos: Vec<PhotoMeta>) -> Self {
-        Self {
+        let mut index = Self {
             photos,
             root: Some(root),
+            kept_count: 0,
+            unrated_count: 0,
+            pair_count: 0,
+        };
+        index.recompute_counts();
+        index
+    }
+
+    fn recompute_counts(&mut self) {
+        self.kept_count = 0;
+        self.unrated_count = 0;
+        self.pair_count = 0;
+        for meta in &self.photos {
+            if meta.cull == Some(CullMark::Kept) {
+                self.kept_count += 1;
+            }
+            if meta.rating.is_none() {
+                self.unrated_count += 1;
+            }
+            if meta.pair.is_some() {
+                self.pair_count += 1;
+            }
         }
+        self.pair_count /= 2;
     }
 
     pub fn root(&self) -> Option<&Path> {
@@ -112,32 +141,47 @@ impl PhotoIndex {
 
     pub fn set_rating(&mut self, id: PhotoId, rating: Option<u8>) {
         if let Some(meta) = self.get_mut(id) {
+            let was_unrated = meta.rating.is_none();
             meta.rating = rating;
             meta.rating_loaded = true;
+            match (was_unrated, rating.is_none()) {
+                (true, false) => self.unrated_count = self.unrated_count.saturating_sub(1),
+                (false, true) => self.unrated_count += 1,
+                _ => {}
+            }
         }
     }
 
     pub fn set_cull(&mut self, id: PhotoId, cull: Option<CullMark>) {
         if let Some(meta) = self.get_mut(id) {
+            let was_kept = meta.cull == Some(CullMark::Kept);
             meta.cull = cull;
+            let is_kept = meta.cull == Some(CullMark::Kept);
+            match (was_kept, is_kept) {
+                (false, true) => self.kept_count += 1,
+                (true, false) => self.kept_count = self.kept_count.saturating_sub(1),
+                _ => {}
+            }
         }
     }
 
     pub fn toggle_keep(&mut self, id: PhotoId) -> Option<CullMark> {
-        let meta = self.get_mut(id)?;
-        meta.cull = if meta.cull == Some(CullMark::Kept) {
+        let current = self.get(id)?.cull;
+        let next = if current == Some(CullMark::Kept) {
             None
         } else {
             Some(CullMark::Kept)
         };
-        meta.cull
+        self.set_cull(id, next);
+        next
     }
 
     pub fn kept_count(&self) -> usize {
-        self.photos
-            .iter()
-            .filter(|m| m.cull == Some(CullMark::Kept))
-            .count()
+        self.kept_count
+    }
+
+    pub fn unrated_count(&self) -> usize {
+        self.unrated_count
     }
 
     pub fn kept_jobs(&self) -> Vec<(PhotoId, PathBuf)> {
@@ -179,13 +223,14 @@ impl PhotoIndex {
     }
 
     pub fn pair_count(&self) -> usize {
-        self.photos.iter().filter(|m| m.pair.is_some()).count() / 2
+        self.pair_count
     }
 
     pub fn clear_cull_marks(&mut self) {
         for meta in &mut self.photos {
             meta.cull = None;
         }
+        self.kept_count = 0;
     }
 
     pub fn remove_ids(&mut self, ids: &[PhotoId]) {
@@ -201,6 +246,7 @@ impl PhotoIndex {
                 }
             }
         }
+        self.recompute_counts();
     }
 
     pub fn next_unmarked_pair(&self, from: usize) -> Option<(usize, usize)> {

@@ -15,6 +15,7 @@ export type GalleryPhoto = {
 export interface GalleryPhotoDto {
   readonly id: string;
   readonly url?: string | null;
+  readonly thumbUrl?: string | null;
   readonly blurDataUrl?: string | null;
   readonly avgRating: number;
   readonly userRating: number;

@@ -3,15 +3,34 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use image::codecs::jpeg::JpegEncoder;
 use image::{ColorType, ImageEncoder};
-use rayon::ThreadPoolBuilder;
+use rayon::{ThreadPool, ThreadPoolBuilder};
 
 use crate::decode::decode_rgb_fit;
 
-const COMPRESS_WORKERS: usize = 4;
+const COMPRESS_WORKERS_MIN: usize = 2;
+
+static COMPRESS_POOL: OnceLock<ThreadPool> = OnceLock::new();
+
+fn compress_worker_count() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get().max(COMPRESS_WORKERS_MIN))
+        .unwrap_or(COMPRESS_WORKERS_MIN)
+}
+
+fn compress_pool() -> io::Result<&'static ThreadPool> {
+    if let Some(pool) = COMPRESS_POOL.get() {
+        return Ok(pool);
+    }
+    let pool = ThreadPoolBuilder::new()
+        .num_threads(compress_worker_count())
+        .build()
+        .map_err(|err| io::Error::new(io::ErrorKind::Other, err))?;
+    Ok(COMPRESS_POOL.get_or_init(|| pool))
+}
 
 #[derive(Debug, Clone)]
 pub struct CompressOptions {
@@ -63,19 +82,13 @@ pub fn compress_many(
         return Ok(CompressOutcome::default());
     }
 
-    let workers = std::thread::available_parallelism()
-        .map(|n| n.get().clamp(2, COMPRESS_WORKERS))
-        .unwrap_or(2)
-        .min(total);
-    let pool = ThreadPoolBuilder::new()
-        .num_threads(workers)
-        .build()
-        .map_err(|err| io::Error::new(io::ErrorKind::Other, err))?;
+    let pool = compress_pool()?;
+    let workers = compress_worker_count().min(total);
 
     let quality = opts.quality.clamp(1, 100);
     let max_long_edge = opts.max_long_edge;
     let dest_dir = &opts.dest_dir;
-    let reserved = Arc::new(Mutex::new(HashSet::<PathBuf>::new()));
+    let reserved = Arc::new(Mutex::new(snapshot_dest_names(dest_dir)?));
     let outcome = Arc::new(Mutex::new(CompressOutcome::default()));
     let done_count = Arc::new(AtomicUsize::new(0));
     let err_count = Arc::new(AtomicUsize::new(0));
@@ -203,12 +216,36 @@ fn reserve_unique_jpg_dest(
 
     let mut candidate = dest_dir.join(format!("{stem}.jpg"));
     let mut suffix = 1usize;
-    while candidate.exists() || guard.contains(&candidate) {
-        candidate = dest_dir.join(format!("{stem}_{suffix}.jpg"));
-        suffix += 1;
+    loop {
+        if guard.contains(&candidate) {
+            candidate = dest_dir.join(format!("{stem}_{suffix}.jpg"));
+            suffix += 1;
+            continue;
+        }
+        if candidate.exists() {
+            guard.insert(candidate);
+            candidate = dest_dir.join(format!("{stem}_{suffix}.jpg"));
+            suffix += 1;
+            continue;
+        }
+        guard.insert(candidate.clone());
+        return Ok(candidate);
     }
-    guard.insert(candidate.clone());
-    Ok(candidate)
+}
+
+fn snapshot_dest_names(dest_dir: &Path) -> io::Result<HashSet<PathBuf>> {
+    let mut names = HashSet::new();
+    match fs::read_dir(dest_dir) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry?;
+                names.insert(dest_dir.join(entry.file_name()));
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
+    Ok(names)
 }
 
 fn temp_path(dest: &Path) -> PathBuf {

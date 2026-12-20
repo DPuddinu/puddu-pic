@@ -2,7 +2,7 @@ import 'server-only';
 
 import { cacheLife, cacheTag } from 'next/cache';
 import { and, asc, desc, sql } from 'drizzle-orm';
-import { photoDisplayKey, r2PublicUrl } from '@/data/media';
+import { photoDisplayKey, photoThumbKey, r2PublicUrl } from '@/data/media';
 import { galleryPhotoFilterConditions } from '@/data/photo-filters';
 import { db } from '@/db';
 import { photos } from '@/db/schema';
@@ -57,6 +57,7 @@ export async function getCachedPhotosPaginated(args: {
     page: results.map((photo) => ({
       id: photo.id,
       url: r2PublicUrl(photoDisplayKey(photo)),
+      thumbUrl: r2PublicUrl(photoThumbKey(photo)),
       blurDataUrl: photo.blurDataUrl,
       avgRating: photo.avgRating ?? 0,
       userRating: 0,

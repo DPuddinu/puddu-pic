@@ -18,7 +18,7 @@ export function photoThumbKey(photo: {
   r2Key: string | null;
   sourceKind: string | null;
 }): string | null {
-  return photo.previewR2Key ?? (photo.sourceKind === 'raw' ? null : photo.r2Key);
+  return photo.previewR2Key;
 }
 
 /**

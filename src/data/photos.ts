@@ -3,7 +3,7 @@ import 'server-only';
 import { and, eq, inArray, or } from 'drizzle-orm';
 import { headers } from 'next/headers';
 import { getCachedPhotosPaginated, type PhotoPage } from '@/data/photo-cache';
-import { photoDisplayKey, r2PublicUrl } from '@/data/media';
+import { photoDisplayKey, photoThumbKey, r2PublicUrl } from '@/data/media';
 import { getR2DownloadUrl, deleteR2Object, headR2Object } from '@/data/r2';
 import {
   assertStorageKey,
@@ -163,6 +163,7 @@ export async function getPhoto(
     id: photo.id,
     galleryId: photo.galleryId,
     url: r2PublicUrl(photoDisplayKey(photo)),
+    thumbUrl: r2PublicUrl(photoThumbKey(photo)),
     blurDataUrl: photo.blurDataUrl,
     avgRating: photo.avgRating ?? 0,
     userRating,

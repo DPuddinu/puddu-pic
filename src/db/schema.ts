@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, real, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text, integer, real, uniqueIndex, index } from 'drizzle-orm/sqlite-core';
 import { createId } from '@paralleldrive/cuid2';
 
 export const galleries = sqliteTable('galleries', {
@@ -37,6 +37,7 @@ export const photos = sqliteTable(
   (table) => [
     uniqueIndex('photos_r2_key').on(table.r2Key),
     uniqueIndex('photos_preview_r2_key').on(table.previewR2Key),
+    index('photos_gallery_id_created_at').on(table.galleryId, table.createdAt),
   ],
 );
 

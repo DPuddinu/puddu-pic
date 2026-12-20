@@ -1,21 +1,25 @@
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::{ColorType, ImageEncoder};
-use puddupic_core::{PhotoKind, decode_fit};
+use puddupic_core::{decode_fit, read_rating, PhotoKind};
+use rayon::prelude::*;
 
-use crate::api::{ApiClient, login_with_env};
+use crate::api::{login_with_env, ApiClient};
 use crate::gallery_name::{
     content_type_for_filename, is_duplicate_gallery_name, validate_gallery_name,
 };
 
 pub const MAX_UPLOAD_BYTES: u64 = 200 * 1024 * 1024;
-const RAW_PREVIEW_MAX_EDGE: u32 = 2048;
-const RAW_PREVIEW_QUALITY: u8 = 85;
+const MAX_IN_FLIGHT_UPLOAD_BYTES: u64 = MAX_UPLOAD_BYTES;
+const PREVIEW_MAX_EDGE: u32 = 2560;
+const PREVIEW_QUALITY: u8 = 85;
+const UPLOAD_WORKERS: usize = 4;
 
 #[derive(Debug, Clone)]
 pub struct KeptPhoto {
@@ -158,24 +162,81 @@ fn upload_photos_to_gallery(
         *guard = UploadProgress::new(photos.len(), gallery_name.to_string());
     }
 
-    for (index, photo) in photos.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            return UploadOutcome::Failed("Upload cancelled".to_string());
+    let mut photos = photos.to_vec();
+    photos.par_iter_mut().for_each(|photo| {
+        if photo.rating.is_none() {
+            photo.rating = read_rating(&photo.path).ok().flatten();
         }
-        let filename = photo
-            .path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| format!("photo-{index}"));
-        if let Ok(mut guard) = progress.lock() {
-            guard.current_filename = filename.clone();
-            guard.done = index;
+    });
+
+    let workers = UPLOAD_WORKERS.min(photos.len()).max(1);
+    let next_idx = AtomicUsize::new(0);
+    let done_count = AtomicUsize::new(0);
+    let first_error = Mutex::new(None::<String>);
+    let inflight = ByteBudget::new(MAX_IN_FLIGHT_UPLOAD_BYTES);
+    let photos = photos.as_slice();
+
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                if first_error.lock().ok().is_some_and(|guard| guard.is_some()) {
+                    break;
+                }
+                let index = next_idx.fetch_add(1, Ordering::Relaxed);
+                if index >= photos.len() {
+                    break;
+                }
+                let photo = &photos[index];
+                let filename = photo
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| format!("photo-{index}"));
+                if let Ok(mut guard) = progress.lock() {
+                    guard.current_filename = filename.clone();
+                }
+                let size = match original_size(&photo.path, &filename) {
+                    Ok(size) => size,
+                    Err(err) => {
+                        if let Ok(mut guard) = first_error.lock() {
+                            if guard.is_none() {
+                                *guard = Some(err);
+                            }
+                        }
+                        break;
+                    }
+                };
+                let Some(_permit) = inflight.acquire(size, cancel, &first_error) else {
+                    break;
+                };
+                let uploaded =
+                    upload_one(client, gallery_id, photo, &filename, size, preview_warning);
+                drop(_permit);
+                if let Err(err) = uploaded {
+                    if let Ok(mut guard) = first_error.lock() {
+                        if guard.is_none() {
+                            *guard = Some(err);
+                        }
+                    }
+                    break;
+                }
+                let done = done_count.fetch_add(1, Ordering::Relaxed) + 1;
+                if let Ok(mut guard) = progress.lock() {
+                    guard.done = done;
+                }
+            });
         }
-        if let Err(err) = upload_one(client, gallery_id, photo, &filename, preview_warning) {
+    });
+
+    if cancel.load(Ordering::Relaxed) {
+        return UploadOutcome::Failed("Upload cancelled".to_string());
+    }
+    if let Ok(guard) = first_error.lock() {
+        if let Some(err) = guard.clone() {
             return UploadOutcome::Failed(err);
-        }
-        if let Ok(mut guard) = progress.lock() {
-            guard.done = index + 1;
         }
     }
 
@@ -200,10 +261,10 @@ fn upload_one(
     gallery_id: &str,
     photo: &KeptPhoto,
     filename: &str,
+    size: u64,
     preview_warning: &Arc<Mutex<Option<String>>>,
 ) -> Result<(), String> {
-    let bytes = fs::read(&photo.path).map_err(|err| format!("Could not read {filename}: {err}"))?;
-    if bytes.is_empty() || bytes.len() as u64 > MAX_UPLOAD_BYTES {
+    if size == 0 || size > MAX_UPLOAD_BYTES {
         return Err(format!("{filename} is empty or larger than 200 MiB"));
     }
     let content_type = content_type_for_filename(filename)
@@ -214,28 +275,26 @@ fn upload_one(
     };
 
     let mut preview_key = None;
-    if photo.kind == PhotoKind::Raw {
-        match encode_raw_preview(&photo.path) {
-            Ok(preview_bytes) => {
-                let preview_name = preview_filename(filename);
-                match upload_bytes(client, &preview_name, "image/jpeg", &preview_bytes) {
-                    Ok(key) => preview_key = Some(key),
-                    Err(err) => {
-                        if let Ok(mut guard) = preview_warning.lock() {
-                            *guard = Some(format!("Preview upload failed for {filename}: {err}"));
-                        }
+    match encode_fitted_preview(&photo.path) {
+        Ok(preview_bytes) => {
+            let preview_name = preview_filename(filename);
+            match upload_bytes(client, &preview_name, "image/jpeg", &preview_bytes) {
+                Ok(key) => preview_key = Some(key),
+                Err(err) => {
+                    if let Ok(mut guard) = preview_warning.lock() {
+                        *guard = Some(format!("Preview upload failed for {filename}: {err}"));
                     }
                 }
             }
-            Err(err) => {
-                if let Ok(mut guard) = preview_warning.lock() {
-                    *guard = Some(format!("Preview failed for {filename}: {err}"));
-                }
+        }
+        Err(err) => {
+            if let Ok(mut guard) = preview_warning.lock() {
+                *guard = Some(format!("Preview failed for {filename}: {err}"));
             }
         }
     }
 
-    let key = upload_bytes(client, filename, content_type, &bytes)?;
+    let key = upload_file(client, filename, content_type, &photo.path, size)?;
     let registered = client
         .register_photo(
             gallery_id,
@@ -255,6 +314,12 @@ fn upload_one(
     Ok(())
 }
 
+fn original_size(path: &Path, filename: &str) -> Result<u64, String> {
+    fs::metadata(path)
+        .map(|meta| meta.len())
+        .map_err(|err| format!("Could not read {filename}: {err}"))
+}
+
 fn upload_bytes(
     client: &ApiClient,
     filename: &str,
@@ -270,6 +335,87 @@ fn upload_bytes(
     Ok(presign.key)
 }
 
+fn upload_file(
+    client: &ApiClient,
+    filename: &str,
+    content_type: &str,
+    path: &Path,
+    content_length: u64,
+) -> Result<String, String> {
+    let presign = client
+        .presign(filename, content_type, content_length)
+        .map_err(|err| err.message)?;
+    client
+        .put_file(
+            &presign.upload_url,
+            &presign.content_type,
+            path,
+            content_length,
+        )
+        .map_err(|err| err.message)?;
+    Ok(presign.key)
+}
+
+struct ByteBudget {
+    used: Mutex<u64>,
+    cv: Condvar,
+    cap: u64,
+}
+
+struct BytePermit<'a> {
+    budget: &'a ByteBudget,
+    bytes: u64,
+}
+
+impl Drop for BytePermit<'_> {
+    fn drop(&mut self) {
+        self.budget.release(self.bytes);
+    }
+}
+
+impl ByteBudget {
+    fn new(cap: u64) -> Self {
+        Self {
+            used: Mutex::new(0),
+            cv: Condvar::new(),
+            cap,
+        }
+    }
+
+    fn acquire<'a>(
+        &'a self,
+        bytes: u64,
+        cancel: &AtomicBool,
+        first_error: &Mutex<Option<String>>,
+    ) -> Option<BytePermit<'a>> {
+        let charge = bytes.max(1);
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            if first_error.lock().ok().is_some_and(|guard| guard.is_some()) {
+                return None;
+            }
+            let mut used = self.used.lock().ok()?;
+            if *used == 0 || used.saturating_add(charge) <= self.cap {
+                *used = used.saturating_add(charge);
+                return Some(BytePermit {
+                    budget: self,
+                    bytes: charge,
+                });
+            }
+            let _ = self.cv.wait_timeout(used, Duration::from_millis(50)).ok()?;
+        }
+    }
+
+    fn release(&self, bytes: u64) {
+        if let Ok(mut used) = self.used.lock() {
+            *used = used.saturating_sub(bytes);
+            self.cv.notify_all();
+        }
+    }
+}
+
 fn preview_filename(filename: &str) -> String {
     let stem = Path::new(filename)
         .file_stem()
@@ -278,8 +424,8 @@ fn preview_filename(filename: &str) -> String {
     format!("{stem}_preview.jpg")
 }
 
-fn encode_raw_preview(path: &Path) -> Result<Vec<u8>, String> {
-    let raster = decode_fit(path, RAW_PREVIEW_MAX_EDGE).map_err(|err| err.to_string())?;
+fn encode_fitted_preview(path: &Path) -> Result<Vec<u8>, String> {
+    let raster = decode_fit(path, PREVIEW_MAX_EDGE).map_err(|err| err.to_string())?;
     let mut rgb = Vec::with_capacity((raster.width * raster.height * 3) as usize);
     for pixel in raster.bgra.chunks_exact(4) {
         rgb.push(pixel[2]);
@@ -287,7 +433,7 @@ fn encode_raw_preview(path: &Path) -> Result<Vec<u8>, String> {
         rgb.push(pixel[0]);
     }
     let mut out = Cursor::new(Vec::new());
-    JpegEncoder::new_with_quality(&mut out, RAW_PREVIEW_QUALITY)
+    JpegEncoder::new_with_quality(&mut out, PREVIEW_QUALITY)
         .write_image(&rgb, raster.width, raster.height, ColorType::Rgb8.into())
         .map_err(|err| err.to_string())?;
     Ok(out.into_inner())
@@ -317,5 +463,17 @@ mod tests {
         end.current_filename.clear();
         assert_eq!(end.fraction(), 1.0);
         assert_eq!(end.label(), "Uploaded 4/4 to Wedding");
+    }
+
+    #[test]
+    fn original_size_reads_metadata() {
+        let path = std::env::temp_dir().join(format!(
+            "puddupic-upload-size-{}-{}.jpg",
+            std::process::id(),
+            "meta"
+        ));
+        fs::write(&path, b"jpeg").unwrap();
+        assert_eq!(original_size(&path, "meta.jpg").unwrap(), 4);
+        let _ = fs::remove_file(&path);
     }
 }

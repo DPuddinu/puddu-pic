@@ -3,13 +3,32 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use rayon::ThreadPoolBuilder;
+use rayon::{ThreadPool, ThreadPoolBuilder};
 
 use crate::index::PhotoId;
 
-const CULL_WORKERS: usize = 4;
+const CULL_WORKERS_MIN: usize = 2;
+
+static CULL_POOL: OnceLock<ThreadPool> = OnceLock::new();
+
+fn cull_worker_count() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get().max(CULL_WORKERS_MIN))
+        .unwrap_or(CULL_WORKERS_MIN)
+}
+
+fn cull_pool() -> io::Result<&'static ThreadPool> {
+    if let Some(pool) = CULL_POOL.get() {
+        return Ok(pool);
+    }
+    let pool = ThreadPoolBuilder::new()
+        .num_threads(cull_worker_count())
+        .build()
+        .map_err(|err| io::Error::new(io::ErrorKind::Other, err))?;
+    Ok(CULL_POOL.get_or_init(|| pool))
+}
 
 #[derive(Debug, Clone)]
 pub struct CullProgress {
@@ -68,12 +87,10 @@ fn run_many(
         return Ok(CullOutcome::default());
     }
 
-    let pool = ThreadPoolBuilder::new()
-        .num_threads(CULL_WORKERS)
-        .build()
-        .map_err(|err| io::Error::new(io::ErrorKind::Other, err))?;
+    let pool = cull_pool()?;
+    let workers = cull_worker_count().min(total);
 
-    let reserved = Arc::new(Mutex::new(HashSet::<PathBuf>::new()));
+    let reserved = Arc::new(Mutex::new(snapshot_dest_names(dest_dir)?));
     let outcome = Arc::new(Mutex::new(CullOutcome::default()));
     let done_count = Arc::new(AtomicUsize::new(0));
     let ok_count = Arc::new(AtomicUsize::new(0));
@@ -82,7 +99,7 @@ fn run_many(
     let jobs = Arc::new(jobs);
 
     pool.scope(|s| {
-        for _ in 0..CULL_WORKERS.min(total) {
+        for _ in 0..workers {
             let jobs = Arc::clone(&jobs);
             let reserved = Arc::clone(&reserved);
             let outcome = Arc::clone(&outcome);
@@ -195,16 +212,44 @@ fn reserve_unique_dest(
 
     let mut candidate = dest_dir.join(file_name);
     let mut suffix = 1usize;
-    while candidate.exists() || guard.contains(&candidate) {
-        let next_name = match ext {
-            Some(ext) if !ext.is_empty() => format!("{stem}_{suffix}.{ext}"),
-            _ => format!("{stem}_{suffix}"),
-        };
-        candidate = dest_dir.join(next_name);
-        suffix += 1;
+    loop {
+        if guard.contains(&candidate) {
+            let next_name = match ext {
+                Some(ext) if !ext.is_empty() => format!("{stem}_{suffix}.{ext}"),
+                _ => format!("{stem}_{suffix}"),
+            };
+            candidate = dest_dir.join(next_name);
+            suffix += 1;
+            continue;
+        }
+        if candidate.exists() {
+            guard.insert(candidate);
+            let next_name = match ext {
+                Some(ext) if !ext.is_empty() => format!("{stem}_{suffix}.{ext}"),
+                _ => format!("{stem}_{suffix}"),
+            };
+            candidate = dest_dir.join(next_name);
+            suffix += 1;
+            continue;
+        }
+        guard.insert(candidate.clone());
+        return Ok(candidate);
     }
-    guard.insert(candidate.clone());
-    Ok(candidate)
+}
+
+fn snapshot_dest_names(dest_dir: &Path) -> io::Result<HashSet<PathBuf>> {
+    let mut names = HashSet::new();
+    match fs::read_dir(dest_dir) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry?;
+                names.insert(dest_dir.join(entry.file_name()));
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
+    Ok(names)
 }
 
 fn temp_dest_path(dest: &Path) -> PathBuf {

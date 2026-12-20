@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -16,20 +17,17 @@ pub fn scan_dir(root: &Path) -> io::Result<PhotoIndex> {
         let Ok(entry) = entry else {
             continue;
         };
-        let path = entry.path();
-        let Some(kind) = classify(&path) else {
+        let name = entry.file_name();
+        let Some(kind) = classify_name(&name) else {
             continue;
         };
-        let Ok(ft) = entry.file_type() else {
-            continue;
-        };
-        if !ft.is_file() {
-            continue;
-        }
         let Ok(meta) = entry.metadata() else {
             continue;
         };
-        entries.push((path, kind, meta.modified().ok(), meta.len()));
+        if !meta.is_file() {
+            continue;
+        }
+        entries.push((root.join(&name), kind, meta.modified().ok(), meta.len()));
     }
 
     entries.sort_by(|a, b| {
@@ -98,12 +96,26 @@ fn pair_by_stem(photos: &mut [PhotoMeta]) {
 }
 
 pub fn classify(path: &Path) -> Option<PhotoKind> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    match ext.as_str() {
-        "jpg" | "jpeg" => Some(PhotoKind::Jpeg),
-        "png" => Some(PhotoKind::Png),
-        other if RAW_EXTENSIONS.contains(&other) => Some(PhotoKind::Raw),
-        _ => None,
+    classify_ext(path.extension()?)
+}
+
+fn classify_name(name: &OsStr) -> Option<PhotoKind> {
+    classify_ext(Path::new(name).extension()?)
+}
+
+fn classify_ext(ext: &OsStr) -> Option<PhotoKind> {
+    let ext = ext.to_str()?;
+    if ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg") {
+        Some(PhotoKind::Jpeg)
+    } else if ext.eq_ignore_ascii_case("png") {
+        Some(PhotoKind::Png)
+    } else if RAW_EXTENSIONS
+        .iter()
+        .any(|raw| ext.eq_ignore_ascii_case(raw))
+    {
+        Some(PhotoKind::Raw)
+    } else {
+        None
     }
 }
 

@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -11,6 +13,10 @@ use crate::gallery_name::DUPLICATE_GALLERY_NAME_ERROR;
 
 const DEFAULT_API_URL: &str = "http://localhost:3000";
 const REPO_ENV_PATH: &str = r"c:\Users\dario\Documents\Workspace\puddu-pic\.env.local";
+
+static PARSED_ENV_VALUES: OnceLock<HashMap<String, String>> = OnceLock::new();
+static CACHED_API_BASE_URL: OnceLock<String> = OnceLock::new();
+static CACHED_ADMIN_CREDENTIALS: OnceLock<(String, String)> = OnceLock::new();
 
 #[derive(Debug, Clone)]
 pub struct ApiError {
@@ -64,6 +70,8 @@ pub struct GalleryPhoto {
     pub id: String,
     #[serde(default)]
     pub url: Option<String>,
+    #[serde(default, rename = "thumbUrl")]
+    pub thumb_url: Option<String>,
     #[serde(default, rename = "avgRating")]
     pub avg_rating: f32,
     #[serde(default, rename = "totalRatings")]
@@ -142,6 +150,7 @@ struct ErrorBody {
 pub struct ApiClient {
     base_url: String,
     token: Option<String>,
+    agent: ureq::Agent,
 }
 
 impl ApiClient {
@@ -149,6 +158,7 @@ impl ApiClient {
         Self {
             base_url: trim_slash(base_url.into()),
             token: None,
+            agent: ureq::agent(),
         }
     }
 
@@ -166,7 +176,9 @@ impl ApiClient {
 
     pub fn login(&mut self, username: &str, password: &str) -> Result<(), ApiError> {
         let url = format!("{}/api/v1/auth/login", self.base_url);
-        let response = ureq::post(&url)
+        let response = self
+            .agent
+            .post(&url)
             .timeout(Duration::from_secs(20))
             .set("Content-Type", "application/json")
             .send_json(json!({ "username": username, "password": password }));
@@ -190,7 +202,7 @@ impl ApiClient {
 
     pub fn list_galleries(&self) -> Result<Vec<GallerySummary>, ApiError> {
         let url = format!("{}/api/v1/galleries", self.base_url);
-        let response = self.authorized(ureq::get(&url).timeout(Duration::from_secs(20)))?;
+        let response = self.authorized(self.agent.get(&url).timeout(Duration::from_secs(20)))?;
         let body: GalleryListResponse = response
             .into_json()
             .map_err(|err| ApiError::new(format!("Gallery list was invalid: {err}")))?;
@@ -199,7 +211,8 @@ impl ApiClient {
 
     pub fn create_gallery(&self, name: &str) -> Result<GallerySummary, ApiError> {
         let url = format!("{}/api/v1/galleries", self.base_url);
-        let request = self.authorized_json(ureq::post(&url).timeout(Duration::from_secs(20)))?;
+        let request =
+            self.authorized_json(self.agent.post(&url).timeout(Duration::from_secs(20)))?;
         let response = map_ureq(request.send_json(json!({ "name": name })))?;
         let body: GalleryCreateResponse = response
             .into_json()
@@ -209,8 +222,11 @@ impl ApiClient {
 
     pub fn rename_gallery(&self, id: &str, name: &str) -> Result<GallerySummary, ApiError> {
         let url = format!("{}/api/v1/galleries/{id}", self.base_url);
-        let request =
-            self.authorized_json(ureq::request("PATCH", &url).timeout(Duration::from_secs(20)))?;
+        let request = self.authorized_json(
+            self.agent
+                .request("PATCH", &url)
+                .timeout(Duration::from_secs(20)),
+        )?;
         let response = map_ureq(request.send_json(json!({ "name": name })))?;
         let body: GalleryCreateResponse = response
             .into_json()
@@ -220,7 +236,7 @@ impl ApiClient {
 
     pub fn delete_gallery(&self, id: &str) -> Result<(), ApiError> {
         let url = format!("{}/api/v1/galleries/{id}", self.base_url);
-        let request = self.authorized(ureq::delete(&url).timeout(Duration::from_secs(30)))?;
+        let request = self.authorized(self.agent.delete(&url).timeout(Duration::from_secs(30)))?;
         let _ = request;
         Ok(())
     }
@@ -248,7 +264,7 @@ impl ApiClient {
             url.push_str("&fileName=");
             url.push_str(&encode_query(file_name));
         }
-        let response = map_ureq(ureq::get(&url).timeout(Duration::from_secs(20)).call())?;
+        let response = map_ureq(self.agent.get(&url).timeout(Duration::from_secs(20)).call())?;
         response
             .into_json()
             .map_err(|err| ApiError::new(format!("Photo list was invalid: {err}")))
@@ -256,7 +272,7 @@ impl ApiClient {
 
     pub fn delete_photo(&self, photo_id: &str) -> Result<(), ApiError> {
         let url = format!("{}/api/v1/photos/{photo_id}", self.base_url);
-        let _ = self.authorized(ureq::delete(&url).timeout(Duration::from_secs(30)))?;
+        let _ = self.authorized(self.agent.delete(&url).timeout(Duration::from_secs(30)))?;
         Ok(())
     }
 
@@ -264,7 +280,7 @@ impl ApiClient {
         for chunk in photo_ids.chunks(100) {
             let url = format!("{}/api/v1/photos/delete", self.base_url);
             let request =
-                self.authorized_json(ureq::post(&url).timeout(Duration::from_secs(60)))?;
+                self.authorized_json(self.agent.post(&url).timeout(Duration::from_secs(60)))?;
             let _ = map_ureq(request.send_json(json!({ "photoIds": chunk })))?;
         }
         Ok(())
@@ -289,7 +305,7 @@ impl ApiClient {
         for chunk in photo_ids.chunks(100) {
             let url = format!("{}{path}", self.base_url);
             let request =
-                self.authorized_json(ureq::post(&url).timeout(Duration::from_secs(120)))?;
+                self.authorized_json(self.agent.post(&url).timeout(Duration::from_secs(120)))?;
             let response = map_ureq(request.send_json(json!({
                 "photoIds": chunk,
                 "galleryId": gallery_id,
@@ -307,7 +323,7 @@ impl ApiClient {
     }
 
     pub fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>, ApiError> {
-        let response = map_ureq(ureq::get(url).timeout(Duration::from_secs(30)).call())?;
+        let response = map_ureq(self.agent.get(url).timeout(Duration::from_secs(30)).call())?;
         let mut bytes = Vec::new();
         response
             .into_reader()
@@ -323,7 +339,8 @@ impl ApiClient {
         content_length: u64,
     ) -> Result<PresignResponse, ApiError> {
         let url = format!("{}/api/v1/uploads", self.base_url);
-        let request = self.authorized_json(ureq::post(&url).timeout(Duration::from_secs(30)))?;
+        let request =
+            self.authorized_json(self.agent.post(&url).timeout(Duration::from_secs(30)))?;
         let response = map_ureq(request.send_json(json!({
             "filename": filename,
             "contentType": content_type,
@@ -340,12 +357,37 @@ impl ApiClient {
         content_type: &str,
         bytes: &[u8],
     ) -> Result<(), ApiError> {
-        let response = ureq::put(upload_url)
+        self.put_reader(upload_url, content_type, bytes.len() as u64, bytes)
+    }
+
+    pub fn put_reader(
+        &self,
+        upload_url: &str,
+        content_type: &str,
+        content_length: u64,
+        reader: impl Read,
+    ) -> Result<(), ApiError> {
+        let response = self
+            .agent
+            .put(upload_url)
             .timeout(Duration::from_secs(120))
             .set("Content-Type", content_type)
-            .send_bytes(bytes);
+            .set("Content-Length", &content_length.to_string())
+            .send(reader);
         map_ureq(response)?;
         Ok(())
+    }
+
+    pub fn put_file(
+        &self,
+        upload_url: &str,
+        content_type: &str,
+        path: &Path,
+        content_length: u64,
+    ) -> Result<(), ApiError> {
+        let file = fs::File::open(path)
+            .map_err(|err| ApiError::new(format!("Could not read {}: {err}", path.display())))?;
+        self.put_reader(upload_url, content_type, content_length, file)
     }
 
     pub fn register_photo(
@@ -358,7 +400,8 @@ impl ApiClient {
         rating: Option<u8>,
     ) -> Result<RegisteredPhoto, ApiError> {
         let url = format!("{}/api/v1/galleries/{gallery_id}/photos", self.base_url);
-        let request = self.authorized_json(ureq::post(&url).timeout(Duration::from_secs(30)))?;
+        let request =
+            self.authorized_json(self.agent.post(&url).timeout(Duration::from_secs(30)))?;
         let mut body = json!({
             "r2Key": r2_key,
             "filename": filename,
@@ -402,22 +445,39 @@ impl ApiClient {
 }
 
 pub fn api_base_url() -> Result<String, ApiError> {
-    if let Ok(value) = env::var("PUDDUPIC_API_URL") {
+    if let Some(url) = CACHED_API_BASE_URL.get() {
+        return Ok(url.clone());
+    }
+    let url = if let Ok(value) = env::var("PUDDUPIC_API_URL") {
         let trimmed = value.trim();
         if !trimmed.is_empty() {
-            return Ok(trim_slash(trimmed.to_string()));
+            trim_slash(trimmed.to_string())
+        } else if let Some(value) = env_from_files("PUDDUPIC_API_URL") {
+            trim_slash(value)
+        } else {
+            DEFAULT_API_URL.to_string()
         }
-    }
-    if let Some(value) = env_from_files("PUDDUPIC_API_URL") {
-        return Ok(trim_slash(value));
-    }
-    Ok(DEFAULT_API_URL.to_string())
+    } else if let Some(value) = env_from_files("PUDDUPIC_API_URL") {
+        trim_slash(value)
+    } else {
+        DEFAULT_API_URL.to_string()
+    };
+    let _ = CACHED_API_BASE_URL.set(url.clone());
+    Ok(CACHED_API_BASE_URL.get().cloned().unwrap_or(url))
 }
 
 pub fn admin_credentials() -> Result<(String, String), ApiError> {
+    if let Some(cached) = CACHED_ADMIN_CREDENTIALS.get() {
+        return Ok(cached.clone());
+    }
     let username = credential("ADMIN_USERNAME")?;
     let password = credential("ADMIN_PASSWORD")?;
-    Ok((username, password))
+    let credentials = (username, password);
+    let _ = CACHED_ADMIN_CREDENTIALS.set(credentials.clone());
+    Ok(CACHED_ADMIN_CREDENTIALS
+        .get()
+        .cloned()
+        .unwrap_or(credentials))
 }
 
 fn credential(key: &str) -> Result<String, ApiError> {
@@ -435,12 +495,27 @@ fn credential(key: &str) -> Result<String, ApiError> {
 }
 
 fn env_from_files(key: &str) -> Option<String> {
+    parsed_env_values().get(key).cloned()
+}
+
+fn parsed_env_values() -> &'static HashMap<String, String> {
+    PARSED_ENV_VALUES.get_or_init(load_env_file_values)
+}
+
+fn load_env_file_values() -> HashMap<String, String> {
+    let mut values = HashMap::new();
     for path in env_file_candidates() {
-        if let Some(value) = read_env_key(&path, key) {
-            return Some(value);
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        for raw in text.lines() {
+            let Some((key, value)) = parse_env_assignment(raw) else {
+                continue;
+            };
+            values.entry(key).or_insert(value);
         }
     }
-    None
+    values
 }
 
 fn env_file_candidates() -> Vec<PathBuf> {
@@ -458,30 +533,23 @@ fn env_file_candidates() -> Vec<PathBuf> {
     paths
 }
 
-fn read_env_key(path: &Path, key: &str) -> Option<String> {
-    let text = fs::read_to_string(path).ok()?;
-    for raw in text.lines() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let Some((found, value)) = line.split_once('=') else {
-            continue;
-        };
-        if found.trim() != key {
-            continue;
-        }
-        let mut value = value.trim().to_string();
-        if (value.starts_with('"') && value.ends_with('"'))
-            || (value.starts_with('\'') && value.ends_with('\''))
-        {
-            value = value[1..value.len() - 1].to_string();
-        }
-        if !value.is_empty() {
-            return Some(value);
-        }
+fn parse_env_assignment(raw: &str) -> Option<(String, String)> {
+    let line = raw.trim();
+    if line.is_empty() || line.starts_with('#') {
+        return None;
     }
-    None
+    let (found, value) = line.split_once('=')?;
+    let mut value = value.trim().to_string();
+    if (value.starts_with('"') && value.ends_with('"'))
+        || (value.starts_with('\'') && value.ends_with('\''))
+    {
+        value = value[1..value.len() - 1].to_string();
+    }
+    if value.is_empty() {
+        None
+    } else {
+        Some((found.trim().to_string(), value))
+    }
 }
 
 fn trim_slash(url: String) -> String {
@@ -767,6 +835,24 @@ mod tests {
         client
             .put_bytes(&presign.upload_url, &presign.content_type, b"jpeg-bytes")
             .unwrap();
+        client
+            .put_reader(
+                &presign.upload_url,
+                &presign.content_type,
+                10,
+                &b"jpeg-bytes"[..],
+            )
+            .unwrap();
+        let streamed = std::env::temp_dir().join(format!(
+            "puddupic-put-file-{}-{}.jpg",
+            std::process::id(),
+            server.url.replace([':', '/', '.'], "-")
+        ));
+        fs::write(&streamed, b"jpeg-bytes").unwrap();
+        client
+            .put_file(&presign.upload_url, &presign.content_type, &streamed, 10)
+            .unwrap();
+        let _ = fs::remove_file(&streamed);
         let photo = client
             .register_photo("g2", "1-shot.jpg", "shot.jpg", "raster", None, Some(5))
             .unwrap();

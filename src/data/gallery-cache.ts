@@ -1,7 +1,7 @@
 import 'server-only';
 
 import { cacheLife, cacheTag } from 'next/cache';
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, inArray, sql } from 'drizzle-orm';
 import { photoThumbKey, r2PublicUrl } from '@/data/media';
 import { isBlurDataUrl } from '@/shared/lib/blur-data-url';
 import { db } from '@/db';
@@ -28,26 +28,75 @@ export type GallerySummary = {
 
 export async function listGalleriesWithPreviews(): Promise<GalleryListItem[]> {
   const allGalleries = await db.select().from(galleries).orderBy(desc(galleries.createdAt));
+  if (allGalleries.length === 0) {
+    return [];
+  }
 
-  return Promise.all(
-    allGalleries.map(async (gallery) => {
-      const galleryPhotos = await db.select().from(photos).where(eq(photos.galleryId, gallery.id));
-      const firstPhoto = galleryPhotos[0];
-      return {
-        id: gallery.id,
-        _id: gallery.id,
-        name: gallery.name,
-        slug: gallery.slug,
-        createdAt: gallery.createdAt.toISOString(),
-        photoCount: galleryPhotos.length,
-        previewUrl: firstPhoto ? r2PublicUrl(photoThumbKey(firstPhoto)) : null,
-        previewBlurDataUrl:
-          firstPhoto?.blurDataUrl && isBlurDataUrl(firstPhoto.blurDataUrl)
-            ? firstPhoto.blurDataUrl
-            : null,
-      };
-    }),
+  const galleryIds = allGalleries.map((gallery) => gallery.id);
+  const [countRows, previewRows] = await Promise.all([
+    db
+      .select({
+        galleryId: photos.galleryId,
+        photoCount: sql<number>`count(*)`,
+      })
+      .from(photos)
+      .where(inArray(photos.galleryId, galleryIds))
+      .groupBy(photos.galleryId),
+    db
+      .select({
+        galleryId: photos.galleryId,
+        previewR2Key: photos.previewR2Key,
+        r2Key: photos.r2Key,
+        sourceKind: photos.sourceKind,
+        blurDataUrl: photos.blurDataUrl,
+      })
+      .from(photos)
+      .where(
+        sql`${photos.id} in (
+          select ranked.id from (
+            select ${photos.id} as id,
+              row_number() over (
+                partition by ${photos.galleryId}
+                order by ${photos.createdAt} desc
+              ) as rn
+            from ${photos}
+            where ${photos.galleryId} in (${sql.join(
+              galleryIds.map((id) => sql`${id}`),
+              sql`, `,
+            )})
+          ) ranked
+          where ranked.rn = 1
+        )`,
+      ),
+  ]);
+
+  const counts = new Map(
+    countRows
+      .filter((row) => row.galleryId)
+      .map((row) => [row.galleryId as string, Number(row.photoCount)]),
   );
+  const previews = new Map(
+    previewRows
+      .filter((row) => row.galleryId)
+      .map((row) => [row.galleryId as string, row]),
+  );
+
+  return allGalleries.map((gallery) => {
+    const firstPhoto = previews.get(gallery.id);
+    return {
+      id: gallery.id,
+      _id: gallery.id,
+      name: gallery.name,
+      slug: gallery.slug,
+      createdAt: gallery.createdAt.toISOString(),
+      photoCount: counts.get(gallery.id) ?? 0,
+      previewUrl: firstPhoto ? r2PublicUrl(photoThumbKey(firstPhoto)) : null,
+      previewBlurDataUrl:
+        firstPhoto?.blurDataUrl && isBlurDataUrl(firstPhoto.blurDataUrl)
+          ? firstPhoto.blurDataUrl
+          : null,
+    };
+  });
 }
 
 export async function getCachedGalleryBySlug(slug: string): Promise<GallerySummary | null> {
