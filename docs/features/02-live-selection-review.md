@@ -45,7 +45,7 @@ Intersection is computed, not stored.
 
 On the proof gallery, photographer-only:
 
-1. Reviewer list: name, color, pick count, last activity time.
+1. Reviewer list: name, color, pick count, last activity time. Easy rows use username and have no email. Pro rows may show email.
 2. One reviewer’s selection: filter the gallery to that reviewer’s current picks.
 3. Compare: photographer selects which reviewers to include. Default: all reviewers who have a reviewer row.
 4. Intersection: photos present on every included selection.

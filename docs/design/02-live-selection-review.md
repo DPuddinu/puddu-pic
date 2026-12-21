@@ -13,7 +13,7 @@ Proof gallery, photographer:
 
 - Left panel, 280px, beside the current grid. Grid stays the photo field.
 - Panel title: Review.
-- Reviewer rows: color dot, name, pick count, last activity. Email may show for the photographer.
+- Reviewer rows: color dot, name, pick count, last activity. Easy rows show username. Pro rows may show email.
 - Checkbox on each row for compare. Default: all checked.
 - Row click filters the grid to that reviewer’s picks.
 - Intersection count. Button: Show intersection.

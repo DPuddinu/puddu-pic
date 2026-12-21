@@ -16,9 +16,11 @@ Vocabulary: [`CONTEXT.md`](../../CONTEXT.md). Specs: [`docs/features/`](../featu
 
 These names are used by every later plan.
 
-- `share_session` cookie: viewer or delivery access after opening `/v` or `/d`
-- `reviewer_unlock` cookie: reviewer password accepted for one gallery
-- `reviewer_session` cookie: Feature 1 identity
+- Gallery `mode`: `easy` or `pro`, chosen at create, never switched
+- `share_session` cookie: Easy, Pro viewer, or delivery access after opening `/e`, `/v`, or `/d`
+- `reviewer_unlock` cookie: Pro reviewer password accepted for one gallery
+- `reviewer_session` cookie: Feature 1 identity. Easy identity is unique username. Pro identity is email.
+- Easy share links may download originals. Pro share links may not.
 - Access helper: `src/data/gallery-access.ts`
 - Denied share access returns **404**
 - Missing photographer auth on admin APIs returns **401**

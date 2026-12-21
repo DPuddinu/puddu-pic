@@ -15,22 +15,23 @@ Reviewers and the photographer comment on any proof photo and reply in a nested 
 - Stub label is exactly `Parent deleted`.
 - On delete, set `deletedAt` and set `body` to `''`. GET never returns deleted body text.
 - Count badge: number of rows with `deletedAt` null.
-- Access first: every comment read/write calls `resolveGalleryAccess`. Reviewer needs `reviewer_session`. Photographer needs admin session on `/gallery/[slug]`. Viewer, delivery, unlock-only: 404.
-- `photo.galleryId` and `comment.galleryId` must match the session gallery. Gallery must be `proof`.
+- Access first: every comment read/write calls `resolveGalleryAccess`. Reviewer needs `reviewer_session`. Photographer needs admin session on `/gallery/[slug]`. Easy without username, Pro viewer, delivery, unlock-only: 404.
+- `photo.galleryId` and `comment.galleryId` must match the session gallery. Gallery must be `proof`. Easy and Pro proof galleries both allow comments after identity.
 - CSRF origin checks on reviewer and photographer cookie writes.
 - Live: `getReviewStateAction` and `GET /api/v1/galleries/:id/review-state` grow comment fields. Client sends `photoIds`, optional `openPhotoId`, and `commentRevision`.
 - `galleries.commentRevision` integer not null default 0. Increment on every comment create, edit, or delete.
 - Poll response adds `commentRevision`, `commentCounts: { photoId, count }[]` for requested photo ids, and `comments` for `openPhotoId` using the comment DTO. If `openPhotoId` is omitted, `comments` is `[]`.
-- First paint: `listPhotosPaginatedAction` overlays `commentCount` for reviewer and photographer only. Viewer, delivery, and unlock-only omit it.
+- First paint: `listPhotosPaginatedAction` overlays `commentCount` for identified Easy/Pro reviewer and photographer only. Easy without username, Pro viewer, delivery, and unlock-only omit it.
 - Photographer DTO: `name: "Photographer"`, `color: null`. `own` is true only when `authorKind = photographer`.
 - `parentId` is not a database foreign key. The server checks that the parent exists on the same photo. Soft delete keeps the parent row. Photo delete and gallery delete run `DELETE FROM comments WHERE photoId IN (...)` with no parent FK to block it.
-- Photo move is allowed only between proof galleries. Update `comments.galleryId`. If the destination has a reviewer with the same email, remap `reviewerId` to that destination row. If not, set `reviewerId` null and keep `authorKind = reviewer`. DTO `name`/`color` use the live reviewer row when `reviewerId` is set, otherwise `authorName`/`authorColor`.
+- Photo move is allowed only between proof galleries of the same mode. Update `comments.galleryId`. If the destination has a reviewer with the same Pro email or Easy username, remap `reviewerId` to that destination row. If not, set `reviewerId` null and keep `authorKind = reviewer`. DTO `name`/`color` use the live reviewer row when `reviewerId` is set, otherwise `authorName`/`authorColor`.
 - Check: if `reviewerId` is not null, `authorKind` must be `reviewer`. `authorKind = reviewer` may have null `reviewerId` after an unbound move.
 - `deletePhoto` and `deleteGallery` delete comments for the affected photos before deleting photos or the gallery.
 - Feature 5 adds `reviewers.lastSelectionAt` if Feature 2 has not added it yet.
 - Every review-state chunk returns `commentCounts` for that chunk’s photo ids. Only the first chunk returns `comments` and `truncated` for `openPhotoId`.
 - Thread cap keeps the newest 1000 comments. Older ones are omitted and `truncated: true`.
-- On identify, reattach unbound comments in that gallery whose `authorEmail` matches, setting `reviewerId`.
+- On Pro identify, reattach unbound comments in that gallery whose `authorEmail` matches, setting `reviewerId`.
+- On Easy identify, reattach unbound comments whose `authorName` matches the username, setting `reviewerId`. Easy comments store `authorEmail` null.
 - Reviewer rename bumps `commentRevision`.
 - Photo move bumps `commentRevision` on source and destination.
 - Photographer DTO `own` is true only when `authorKind = photographer`.
@@ -40,14 +41,14 @@ Reviewers and the photographer comment on any proof photo and reply in a nested 
 - Rate-limit keys: `comment:reviewer:{reviewerId}` and `comment:photographer:{ip}`.
 - 429 keeps composer text and shows a toast.
 - Thread GET and poll return the newest 1000 comments for one photo, then sort that window oldest first. If more exist, return `truncated: true`.
-- Comment writes require the reviewer flow gallery, same as Feature 1 picks.
+- Comment writes require the Easy or Pro reviewer flow gallery, same as Feature 1 picks.
 - Comment create/edit/delete updates `reviewers.lastSelectionAt` for Feature 2. Photographer comments do not.
 - v1 paths: `GET|POST /api/v1/photos/:photoId/comments`, `PATCH|DELETE /api/v1/comments/:commentId`. Photographer uses cookie or Bearer.
 - Rate limit 20 writes / reviewer / 15 min, 60 / photographer / 15 min. Create, edit, delete all count. 429 toast.
 - Breakpoint: mobile sheet below 768px, desktop right panel 360px at 768px and up.
 - Changing lightbox photo loads that photo’s thread.
 - Photographer on a delivery gallery sees no thread.
-- Regenerated reviewer link: same email continues the same comments after identify.
+- Regenerated link: same Pro email or Easy username continues the same comments after identify.
 - Proof comments never copy onto delivery photos.
 - Photo move follows the locked proof-to-proof rule above.
 
@@ -115,7 +116,8 @@ Empty thread: “No comments yet.”
 - XSS shown as text
 - Shared email shares authorship
 - Rename updates name on next poll
-- Viewer GET 404
+- Pro viewer GET 404
+- Easy without username GET 404
 - Concurrent replies ordered by time then id
 - Photographer cannot edit a reviewer comment
 - Reviewer cannot delete another reviewer’s comment
@@ -162,9 +164,12 @@ Empty thread: “No comments yet.”
 - Reviewer cannot delete another reviewer comment
 - Second context sees create, edit, and delete live
 - Photographer sees reviewer comment live
-- Viewer: no count, no thread, GET 404
+- Pro viewer: no count, no thread, GET 404
+- Easy without username: no count, no thread, GET 404
+- Easy with username: comment and reply
 - Delivery: no thread
-- Regenerated link, same email, old comments remain
+- Regenerated Pro link, same email, old comments remain
+- Regenerated Easy link, same username, old comments remain
 - Mobile sheet, keyboard, Send reachable, swipe to next photo shows the other thread
 
 ## Out of scope

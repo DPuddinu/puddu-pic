@@ -6,7 +6,7 @@ Vocabulary lives in [`CONTEXT.md`](../../CONTEXT.md). Shared access rules live i
 
 ## Goal
 
-A reviewer opens a reviewer link, identifies once, and builds a personal selection of photos. Other reviewers and the photographer see those picks live. Stars stay a separate 1–5 rating.
+A reviewer identifies once and builds a personal selection of photos. Other reviewers and the photographer see those picks live. Stars stay a separate 1–5 rating. Easy mode uses a unique username. Pro mode uses the reviewer password, then name and email.
 
 ## Current behavior
 
@@ -16,29 +16,32 @@ Filenames in a gallery are not unique.
 
 ## Settled decisions
 
-- A reviewer can rate and select. A viewer can only see photos.
-- After the reviewer password, the reviewer enters name and email. Email is identity. Name is what others see. No email verification in v1.
-- The same email continues that reviewer’s ratings and selection on another device.
+- A reviewer can rate and select. A Pro viewer can only see photos.
+- Easy: after the Easy link, the reviewer enters a username. Username is identity and the name others see. Username is unique in that gallery. No email. No password.
+- The same Easy username on another device continues that reviewer’s ratings and selection.
+- Pro: after the reviewer password, the reviewer enters name and email. Email is identity. Name is what others see. No email verification in v1.
+- The same Pro email continues that reviewer’s ratings and selection on another device.
 - Each reviewer has one selection per proof gallery.
 - A pick is binary. Stars stay 1–5 and stay separate from picks.
 - Reviewers see each other’s picks live, one color per person.
-- The system assigns a distinct reviewer color per email in that gallery.
+- The system assigns a distinct reviewer color per Easy username or Pro email in that gallery.
 - A photo shows a mark in each picking reviewer’s color. Several reviewers produce several marks.
-- Presence shows reviewers currently on the page. Each avatar is the first letter of the name plus that reviewer’s color. Viewers do not appear.
-- The photographer may set a pick limit per reviewer. Empty means no maximum.
+- Presence shows reviewers currently on the page. Each avatar is the first letter of the name plus that reviewer’s color. Pro viewers do not appear.
+- The photographer may set a pick limit per Pro reviewer. Empty means no maximum. Easy has no pick limit.
 - There is no Submit button. The selection never freezes. The reviewer can add or remove picks at any time while the gallery is a proof gallery.
-- Color tags stay a photographer tool.
+- Pro color tags stay a photographer tool. Easy color tags may be set by anyone who has entered a username on the Easy link.
 
 ## Roles
 
-| Action | Viewer | Reviewer | Photographer |
-| --- | --- | --- | --- |
-| See photos | yes | yes | yes |
-| Rate 1–5 | no | yes | yes, as today for Desk and admin tools |
-| Add or remove a pick | no | own selection only | no, unless acting as photographer review tools in Feature 2 |
-| See other reviewers’ picks | no | yes, live | yes, live |
-| See presence | no | yes | yes |
-| Set a color tag | no | no | yes |
+| Action | Easy link, no username | Easy reviewer | Pro viewer | Pro reviewer | Photographer |
+| --- | --- | --- | --- | --- | --- |
+| See photos | yes | yes | yes | yes | yes |
+| Download originals | yes | yes | no | no | yes |
+| Rate 1–5 | no | yes | no | yes | yes, as today for Desk and admin tools |
+| Add or remove a pick | no | own selection only | no | own selection only | no, unless acting as photographer review tools in Feature 2 |
+| See other reviewers’ picks | no | yes, live | no | yes, live | yes, live |
+| See presence | no | yes | no | yes | yes |
+| Set a color tag | no | yes | no | no | yes |
 
 ## Data
 
@@ -48,11 +51,13 @@ Add tables. Names below are the intended model, not a required SQL spelling.
 
 - `id`
 - `galleryId`
-- `email` normalized to lowercase
+- `email` normalized to lowercase, Pro only
+- `username` normalized for uniqueness, Easy only
 - `name`
 - `color`
 - `createdAt`
-- unique on `(galleryId, email)`
+- unique on `(galleryId, email)` for Pro
+- unique on `(galleryId, username)` for Easy
 
 **picks**
 
@@ -69,11 +74,24 @@ Keep the existing ratings table for Desk fingerprint `puddupic-desk` and for any
 
 Gallery fields used here, owned by Feature 4:
 
-- `pickLimit` nullable integer
-- reviewer password hash
-- reviewer link token
+- gallery `mode`
+- Easy link token
+- `pickLimit` nullable integer, Pro only
+- reviewer password hash, Pro only
+- reviewer link token, Pro only
 
 ## Reviewer session
+
+Easy:
+
+1. Reviewer opens the Easy link. Photos and downloads work.
+2. Before rating, picking, commenting, or tagging, the reviewer enters a username.
+3. Server finds or creates the reviewer row for that gallery and username.
+4. If the username already exists, keep the stored color and continue that row.
+5. Issue a signed reviewer session cookie bound to `galleryId` and `reviewerId`.
+6. Later visits with a valid session skip the username form.
+
+Pro:
 
 1. Reviewer opens the reviewer link.
 2. Reviewer enters the reviewer password.
@@ -83,7 +101,7 @@ Gallery fields used here, owned by Feature 4:
 6. Issue a signed reviewer session cookie bound to `galleryId` and `reviewerId`.
 7. Later visits with a valid session skip name and email. Password is still required when the session is missing.
 
-A second device that enters the same email joins the same reviewer row, the same selection, and the same ratings.
+A second device that enters the same Easy username or the same Pro email joins the same reviewer row, the same selection, and the same ratings.
 
 ## Pick rules
 
@@ -107,7 +125,7 @@ The current reviewer’s own pick control must stay obvious. Other people’s ma
 - Drop a reviewer from presence after a short idle timeout.
 - Show avatars at the top of the reviewer page and on the photographer’s gallery view.
 - Avatar: first letter of the current stored name, filled with the reviewer color.
-- Viewers never appear.
+- Pro viewers never appear. Easy visitors without a username never appear.
 
 ## Photographer gallery view
 
@@ -117,9 +135,10 @@ The photographer opening the proof gallery sees every reviewer’s marks and the
 
 Replace the current public gallery write path:
 
-- Viewer link: read photos, no rating, no pick, no color, no download.
-- Reviewer link: rating and pick mutations require a reviewer session.
-- Color tag writes require the photographer.
+- Easy link: read photos and download originals. Rating, pick, comment, and color tag require an Easy reviewer session.
+- Pro viewer link: read photos, no rating, no pick, no color, no download.
+- Pro reviewer link: rating and pick mutations require a reviewer session.
+- Pro color tag writes require the photographer.
 - Stop using `gallery_fp` as the identity for reviewer ratings.
 
 Keep Desk rating upload on fingerprint `puddupic-desk`. That rating is the photographer’s local vote, not a reviewer pick.
@@ -128,11 +147,12 @@ Home copy that says the gallery has no password must change when Feature 4 ships
 
 ## Edge cases
 
-- Two reviewers enter the same email: they share one selection. That is accepted in v1 because email is not verified.
-- A reviewer changes the name on a later device: presence and labels use the new name.
-- Pick limit lowered below a reviewer’s current count: keep existing picks, block new picks until the count is at or under the limit.
-- Reviewer link regenerated: old link dies. Existing reviewer rows and picks stay. The reviewer opens the new link, enters the password, and continues with the same email.
-- Empty name or invalid email: reject identity form.
+- Two Pro reviewers enter the same email: they share one selection. That is accepted in v1 because email is not verified.
+- Two Easy visitors enter the same username: they share one selection. Username is unique in the gallery.
+- A Pro reviewer changes the name on a later device: presence and labels use the new name.
+- Pick limit lowered below a Pro reviewer’s current count: keep existing picks, block new picks until the count is at or under the limit.
+- Reviewer link regenerated: old link dies. Existing reviewer rows and picks stay. The Pro reviewer opens the new link, enters the password, and continues with the same email. The Easy reviewer opens the new Easy link and continues with the same username.
+- Empty username, empty name, or invalid email: reject identity form.
 
 ## Out of scope
 
@@ -144,15 +164,17 @@ Home copy that says the gallery has no password must change when Feature 4 ships
 ## Acceptance
 
 - Two reviewers on two devices build two selections.
-- The same email on a second device sees the first device’s picks.
+- The same Easy username or Pro email on a second device sees the first device’s picks.
 - A reviewer sees another reviewer’s new pick without refreshing.
 - A photo picked by two reviewers shows two color marks.
-- Presence shows those reviewers and hides viewers.
-- A pick over the limit is rejected.
+- Presence shows those reviewers and hides Pro viewers.
+- A Pro pick over the limit is rejected.
 - A reviewer can unpick after any amount of time. No Submit control exists.
-- A viewer link cannot rate or pick.
-- A reviewer cannot set a color tag.
+- A Pro viewer link cannot rate or pick.
+- A Pro reviewer cannot set a color tag.
+- An Easy reviewer with a username can set a color tag.
+- An Easy visitor without a username cannot rate or pick.
 
 ## Depends on
 
-- Feature 4 for reviewer link, password, and proof gallery status
+- Feature 4 for Easy or Pro mode, links, password, and proof gallery status

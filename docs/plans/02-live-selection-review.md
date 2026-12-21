@@ -46,7 +46,7 @@ Push schema.
 
 All `requireAdmin` / Bearer:
 
-- `GET .../reviewers` → `{ reviewers: [{ id, name, email, color, pickCount, lastSelectionAt }] }`
+- `GET .../reviewers` → `{ reviewers: [{ id, name, email, username, color, pickCount, lastSelectionAt }] }`. Easy rows have `username` and null `email`. Pro rows have `email` and null `username`.
 - `GET .../intersection?reviewerIds=` → `{ photoIds, count }`
 - `GET .../final-edit-set` → `{ photoIds }`
 - `POST .../final-edit-set/from-intersection`
@@ -65,7 +65,7 @@ Included reviewer with zero picks → empty. One included reviewer → that revi
 
 ## UI
 
-Photographer proof gallery only. Reviewer and viewer pages have no review panel.
+Photographer proof gallery only, Easy or Pro. Reviewer, Easy visitor, and Pro viewer pages have no review panel.
 
 Empty gallery, no reviewers: intersection empty, photographer adds by hand.
 

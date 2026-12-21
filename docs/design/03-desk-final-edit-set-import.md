@@ -21,7 +21,7 @@ Review inspector, below pair sync:
 ## Flow
 
 1. Click Import.
-2. Gallery picker lists proof and delivery galleries from the photographer list.
+2. Gallery picker lists Easy and Pro proof galleries, and delivery galleries, from the photographer list.
 3. Fetch on a background thread. Inspector shows “Loading final edit set…”.
 4. Confirm: “Replace keepers with the final edit set. Rejected marks stay unless a file is imported.” Empty set uses the same confirm.
 5. Cancel: no mark change, no map rewrite.

@@ -17,7 +17,9 @@ Photos have an optional caption set at upload. There are no comments, replies, o
 - A reviewer can comment on every photo, not only on picks.
 - Replies nest without a depth limit, same as Reddit.
 - Reviewers and the photographer can read, write, and reply.
-- Viewers see no comments.
+- Easy comments require a username. Easy authors show username and reviewer color.
+- Pro viewers see no comments.
+- Easy visitors without a username see no comments.
 - Author can edit or delete their own comment.
 - Photographer can delete any comment.
 - Deleting a parent leaves replies, marked as parent deleted.
@@ -27,13 +29,13 @@ Photos have an optional caption set at upload. There are no comments, replies, o
 
 ## Roles
 
-| Action | Viewer | Reviewer | Photographer |
-| --- | --- | --- | --- |
-| Read thread | no | yes | yes |
-| Write comment or reply | no | yes | yes |
-| Edit own comment | no | yes | yes |
-| Delete own comment | no | yes | yes |
-| Delete any comment | no | no | yes |
+| Action | Easy, no username | Easy reviewer | Pro viewer | Pro reviewer | Photographer |
+| --- | --- | --- | --- | --- | --- |
+| Read thread | no | yes | no | yes | yes |
+| Write comment or reply | no | yes | no | yes | yes |
+| Edit own comment | no | yes | no | yes | yes |
+| Delete own comment | no | yes | no | yes | yes |
+| Delete any comment | no | no | no | no | yes |
 
 A delivery link shows no thread.
 
@@ -60,7 +62,7 @@ A deleted comment keeps its row so replies can still hang under “parent delete
 - A reply points at another comment on the same photo.
 - Unlimited nesting.
 - Sort siblings by `createdAt` ascending, oldest first, so a conversation reads downward.
-- Show reviewer name and reviewer color on reviewer comments.
+- Show reviewer name and reviewer color on reviewer comments. Easy name is the username.
 - Show a photographer label on photographer comments.
 
 ## Edit
@@ -85,13 +87,13 @@ Reviewers and the photographer see new, edited, and deleted comments without ref
 
 - Photo modal on the reviewer proof gallery and on the photographer proof gallery shows the thread.
 - Grid may show a comment count.
-- Viewer proof gallery and every delivery view omit the thread and the count.
+- Easy proof gallery without username, Pro viewer proof gallery, and every delivery view omit the thread and the count.
 
 ## Edge cases
 
 - Photo deleted: delete or hide its comments with the photo.
 - Reviewer renamed: old comments show the current reviewer name.
-- Reviewer link regenerated: same reviewer email continues the same comments.
+- Reviewer link regenerated: same Pro email or Easy username continues the same comments.
 - Two people share one email: they share comment authorship. Accepted in v1.
 - Delivery created later: proof comments stay on the proof gallery. They do not copy onto edited delivery photos.
 
@@ -107,7 +109,7 @@ Reviewers and the photographer see new, edited, and deleted comments without ref
 
 - Reviewer comments on a photo that is not picked.
 - Reply-to-reply works past two levels.
-- Viewer sees no comments.
+- Pro viewer sees no comments. Easy visitor without username sees no comments.
 - Author edit shows `edited`.
 - Author can delete own comment. Photographer can delete any comment.
 - Replies remain under a deleted parent stub.

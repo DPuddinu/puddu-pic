@@ -5,11 +5,11 @@ Depends on Feature 4 and Feature 1. Mode: Operate in the thread. Experience on t
 
 ## Job
 
-Reviewers and the photographer comment on any proof photo and reply in a nested thread. Viewers and delivery see nothing.
+Reviewers and the photographer comment on any proof photo and reply in a nested thread. Easy needs a username first. Pro viewers, Easy visitors without username, and delivery see nothing. Easy authors show username and color.
 
 ## Grid
 
-Reviewer and photographer proof cards show a comment count when `commentCount` > 0. Count ignores deleted stubs. Viewer and delivery cards show no count.
+Identified Easy reviewer, Pro reviewer, and photographer proof cards show a comment count when `commentCount` > 0. Count ignores deleted stubs. Easy without username, Pro viewer, and delivery cards show no count.
 
 ## Lightbox thread
 
@@ -44,7 +44,7 @@ Composer: one field, Send. Reply sets a “Replying to {name}” line with Cance
 
 ## Hidden
 
-Viewer lightbox, delivery lightbox, unlock-only: no thread, no count.
+Easy without username, Pro viewer lightbox, delivery lightbox, unlock-only: no thread, no count.
 
 ## Test look
 

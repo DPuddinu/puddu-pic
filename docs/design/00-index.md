@@ -22,7 +22,9 @@ Vocabulary: [`CONTEXT.md`](../../CONTEXT.md). Product: [`PRODUCT.md`](../../PROD
 - Focus rings stay the current `ring` token. WCAG 2.2 AA.
 - Motion stays 150–250 ms, state only. Honor `prefers-reduced-motion`.
 - Home layout stays. Only copy that promises public rating, tagging, or download changes. Proposed home copy lives in Feature 4 and needs photographer approval before it ships.
-- Share roles never see photographer download, color tags, upload, select, or delete.
+- Gallery create chooses Easy or Pro.
+- Easy share roles can download. Easy reviewers can set color tags after username.
+- Pro share roles never see photographer download, color tags, upload, select, or delete.
 
 ## Shared Desk rules
 

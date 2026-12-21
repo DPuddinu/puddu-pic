@@ -37,7 +37,7 @@ If a file was never uploaded by this Desk install, it has no photo id. Import ca
 ## Import flow
 
 1. Photographer opens the local folder that was uploaded.
-2. Photographer chooses the gallery.
+2. Photographer chooses the gallery. Easy and Pro proof galleries both appear.
 3. Desk requests the final edit set. If the picked gallery is a delivery gallery, Desk first resolves `sourceProofGalleryId` and requests that proof gallery’s set. A delivery id sent to the final-edit-set route is 404. A delivery gallery with null `sourceProofGalleryId` errors and changes no marks. Photographer auth required.
 4. Desk matches each returned `photoId` to a local path in the stored map.
 5. Desk marks matched files as keepers in the current folder view.

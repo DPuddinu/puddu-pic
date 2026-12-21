@@ -6,7 +6,7 @@ Vocabulary lives in [`CONTEXT.md`](../../CONTEXT.md). Reviewer identity and pick
 
 ## Goal
 
-A new gallery starts as a proof gallery: downloads off, optional watermark, viewer link for looking, reviewer link plus password for choosing. After editing, the photographer publishes a separate delivery gallery with its own link. People who open the delivery gallery can only look.
+When creating a gallery, the photographer chooses Easy or Pro. Easy shares one link: look and download with the link, username to choose. Pro shares a viewer link for looking and a reviewer link plus password for choosing. After editing, the photographer publishes a separate delivery gallery.
 
 ## Current behavior
 
@@ -14,16 +14,19 @@ A gallery is `{ id, name, slug, createdAt }`. Anyone with `/gallery/[slug]` can 
 
 ## Settled decisions
 
-- Roles: photographer, viewer, reviewer.
-- Viewer link: no password. View photos only.
-- Reviewer link: password required. Then name and email, then rate, pick, and comment.
-- One viewer link and one reviewer link per proof gallery. Photographer can regenerate either link, which kills the old one.
-- New gallery starts as Proof. Downloads off. Watermark off until the photographer turns it on.
+- Gallery mode is `easy` or `pro`, chosen at create, and does not switch later.
+- Easy: one Easy link. The link alone lets a person look and download originals. Username is required before rate, pick, comment, or color tag. No password. No email.
+- Pro roles: photographer, viewer, reviewer.
+- Pro viewer link: no password. View photos only. No download.
+- Pro reviewer link: password required. Then name and email, then rate, pick, and comment. No download.
+- One Easy link per Easy proof gallery. One viewer link and one reviewer link per Pro proof gallery. Photographer can regenerate a link, which kills the old one.
+- New gallery starts as Proof. Watermark off until the photographer turns it on.
 - Watermark text is photographer-set. Default: gallery name.
-- Delivery is a different link and a new gallery with delivery status.
-- On the delivery gallery, nobody can take an action: no rate, pick, comment, color tag, or download.
-- Proof gallery downloads stay off.
+- Delivery is a different link and a new gallery with delivery status. Delivery inherits the proof gallery’s Easy or Pro mode.
+- Pro delivery: look only. No rate, pick, comment, color tag, or download.
+- Easy delivery: look and download originals. No rate, pick, comment, or color tag.
 - The photographer still manages both galleries while signed in.
+- Existing production galleries migrate to Easy.
 
 Q31 had described switching the same links to Delivery. The later delivery decision replaces that: delivery is a new gallery and a new link. Proof links keep opening the proof gallery.
 
@@ -32,20 +35,22 @@ Q31 had described switching the same links to Delivery. The later delivery decis
 **Proof gallery**
 
 - status `proof`
-- viewer link token
-- reviewer link token
-- reviewer password hash
-- `downloadsEnabled` false
+- mode `easy` or `pro`
+- Easy: `easyToken`
+- Pro: viewer link token, reviewer link token, reviewer password hash
+- Easy share downloads on. Pro share downloads off.
 - `watermarkEnabled` default false
 - `watermarkText` default gallery name
-- `pickLimit` nullable
+- `pickLimit` nullable, Pro only
 
 **Delivery gallery**
 
 - status `delivery`
+- same mode as the source proof gallery
 - delivery link token
 - optional `sourceProofGalleryId`
-- downloads off for anyone opening the delivery link
+- Easy delivery: share downloads on
+- Pro delivery: share downloads off
 - no reviewer tools
 - no comments
 - watermark off unless a later decision adds it
@@ -58,9 +63,10 @@ Use unguessable tokens, not the gallery name slug, as the share secret.
 
 Suggested routes:
 
-- `/v/[viewerToken]` viewer
-- `/r/[reviewerToken]` reviewer
-- `/d/[deliveryToken]` delivery
+- `/e/[easyToken]` Easy proof
+- `/v/[viewerToken]` Pro viewer
+- `/r/[reviewerToken]` Pro reviewer
+- `/d/[deliveryToken]` delivery. Easy delivery: look and download. Pro delivery: look only.
 
 `/gallery/[slug]` stays available to the signed-in photographer. It must stop being a public writeable gallery.
 
@@ -68,14 +74,14 @@ Regenerating a token invalidates the previous URL immediately.
 
 ## Access matrix
 
-| Surface | Viewer link | Reviewer link | Delivery link | Photographer signed in |
-| --- | --- | --- | --- | --- |
-| See photos | yes | after password | yes | yes |
-| Download | no | no | no | yes |
-| Rate / pick | no | yes | no | no reviewer identity |
-| Comment | no | yes | no | yes |
-| Color tag | no | no | no | yes |
-| Watermark on proofs | if enabled | if enabled | no | optional preview |
+| Surface | Easy link | Pro viewer | Pro reviewer | Easy delivery | Pro delivery | Photographer signed in |
+| --- | --- | --- | --- | --- | --- | --- |
+| See photos | yes | yes | after password | yes | yes | yes |
+| Download originals | yes | no | no | yes | no | yes |
+| Rate / pick | after username | no | after identity | no | no | no reviewer identity |
+| Comment | after username | no | after identity | no | no | yes, on proof |
+| Color tag | after username | no | no | no | no | yes |
+| Watermark on proofs | if enabled | if enabled | if enabled | no | no | optional preview |
 
 ## Watermark
 
@@ -83,20 +89,29 @@ Regenerating a token invalidates the previous URL immediately.
 - Default text is the gallery name.
 - Photographer can change the text.
 - Delivery gallery shows edited photos without the proof watermark.
-- Watermark is a display treatment for proofing. It is not a substitute for turning downloads off.
+- Watermark is a display treatment. Easy downloads still return the original file.
 
-Exact render path, CSS overlay versus baked preview, is an implementation choice. Full-res originals must not be downloadable from proof or delivery links.
+Exact render path, CSS overlay versus baked preview, is an implementation choice. Pro share links must not download full-res originals. Easy share links may.
 
 ## Reviewer password
 
-- Photographer sets the password when creating or editing the reviewer link.
+- Pro only. Photographer sets the password when creating or editing the reviewer link.
 - Store a hash, not the raw password.
 - Wrong password: stay on the password screen.
-- Viewer and delivery links never ask for this password.
+- Easy links, viewer links, and delivery links never ask for this password.
 
 ## Photographer controls
 
-On a proof gallery:
+On create gallery: choose Easy or Pro.
+
+On an Easy proof gallery:
+
+- copy Easy link
+- regenerate Easy link
+- toggle watermark and edit watermark text
+- create delivery gallery
+
+On a Pro proof gallery:
 
 - copy viewer link
 - copy reviewer link
@@ -114,35 +129,42 @@ On a delivery gallery:
 
 ## Existing galleries
 
-Existing galleries today behave like open public galleries. On migrate, treat them as proof galleries with downloads off for share links, and create viewer and reviewer tokens. The photographer must set a reviewer password before the reviewer link works. Do not leave the old slug URL as an anonymous download path.
+Existing galleries today behave like open public galleries. On migrate, treat them as Easy proof galleries, mint Easy tokens, and turn share downloads on. Do not leave the old slug URL as an anonymous download path.
 
 ## Edge cases
 
-- Viewer opens a reviewer URL: password screen, then identity. The viewer link remains the look-only path.
-- Reviewer opens a viewer URL: look-only. No picks.
-- Delivery link forwarded widely: look-only, which matches the settled rule.
-- Proof gallery still reachable after delivery exists: yes. The photographer can regenerate or stop sharing proof links.
+- Easy visitor opens the Easy link: photos and download, then username before choosing.
+- Viewer opens a Pro reviewer URL: password screen, then identity. The viewer link remains the look-only path.
+- Reviewer opens a Pro viewer URL: look-only. No picks.
+- Easy delivery link forwarded widely: look and download.
+- Pro delivery link forwarded widely: look-only.
+- Proof gallery still reachable after delivery exists: yes.
 - Watermark enabled with empty text: fall back to gallery name.
+- Mode cannot change after create.
 
 ## Out of scope
 
+- Switching a gallery from Easy to Pro or Pro to Easy
 - Expiry dates
 - Per-person invite links
 - Client accounts
-- Download of finals from the delivery link
+- Download of finals from a Pro delivery link
 - Same-link switch from Proof to Delivery
 
 ## Acceptance
 
-- New gallery is Proof, downloads off, watermark off.
-- Viewer link opens photos with no password and no tools.
-- Reviewer link asks for the password, then name and email.
+- New gallery requires Easy or Pro.
+- Easy link opens photos and downloads with no password. Username is required before choosing.
+- Pro viewer link opens photos with no password and no tools.
+- Pro reviewer link asks for the password, then name and email.
 - Regenerating a link kills the old URL.
 - Photographer can create a delivery gallery with a new link.
-- Delivery link shows photos and offers no actions.
+- Easy delivery link shows photos and allows download.
+- Pro delivery link shows photos and offers no actions.
 - Signed-in photographer can still download and manage both galleries.
 - Old public slug URL no longer lets a stranger download or rate.
+- Existing galleries become Easy.
 
 ## Depends on
 
-- Feature 1 and Feature 5 run only on a proof gallery reviewer session
+- Feature 1 and Feature 5 run on a proof gallery after Easy username or Pro reviewer session

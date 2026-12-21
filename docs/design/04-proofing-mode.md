@@ -5,7 +5,7 @@ Mode: Experience on share galleries. Operate on photographer controls and the pa
 
 ## Job
 
-A viewer opens a viewer link and looks. A reviewer opens a reviewer link and enters the password. After Feature 4, that reviewer still only looks. The photographer manages links, password, watermark, pick limit, and delivery from the proof gallery.
+At gallery create, the photographer chooses Easy or Pro. Easy: one link, look and download, username later in Feature 1. Pro: viewer looks, reviewer enters the password and still only looks until Feature 1. The photographer manages the matching links, watermark, and delivery.
 
 ## Inherit
 
@@ -13,7 +13,15 @@ Keep the current gallery grid, lightbox, navbar search, and admin list. Add role
 
 ## Surfaces
 
-### 1. Viewer gallery `/v/[token]/g`
+### 0. Create gallery
+
+The create form asks Easy or Pro before the gallery exists. Easy helper: “One link. People can look and download. A username is enough to choose.” Pro helper: “A look-only viewer link, and a reviewer link with a password.”
+
+### 0b. Easy gallery `/e/[token]/g`
+
+Look and download. No password. Feature 4 shows no stars, picks, comments, or color tags. Download sits in the toolbar and on the card, same placement as photographer download today. Mobile download stays reachable.
+
+### 1. Pro viewer gallery `/v/[token]/g`
 
 Desktop 1280:
 
@@ -33,7 +41,9 @@ Missing preview photos stay hidden. No broken-image tile on share.
 
 ### 2. Delivery gallery `/d/[token]/g`
 
-Same look-only gallery as viewer. Watermark stays off. No reviewer tools.
+Pro delivery: same look-only gallery as Pro viewer. Watermark stays off. No reviewer tools. No download.
+
+Easy delivery: look and download. Watermark stays off. No stars, picks, comments, or color tags.
 
 ### 3. Reviewer password `/r/[token]`
 
@@ -53,7 +63,11 @@ Desktop and mobile:
 
 After password, before Feature 1: same look-only gallery as viewer, watermark allowed. No identity form yet.
 
-### 5. Photographer proof gallery `/gallery/[slug]`
+### 5. Photographer Easy proof gallery `/gallery/[slug]`
+
+Keep photographer tools. Share panel: Easy link copy and regenerate, watermark, create delivery. No password. No pick limit.
+
+### 5b. Photographer Pro proof gallery `/gallery/[slug]`
 
 Keep current photographer toolbar: upload, download, select, filters, sort, color tags, stars.
 
@@ -83,7 +97,7 @@ Toolbar: upload, download, Share with delivery link copy and regenerate. No revi
 
 ### 7. Admin list
 
-Keep current cards. Each proof card shows Proof. Each delivery card shows Delivery. Share actions can live on the gallery page; the card may show a Proof or Delivery label only.
+Keep current cards. Each card shows Easy or Pro, and Proof or Delivery. Share actions can live on the gallery page.
 
 ### 8. Denied and missing
 
@@ -94,14 +108,14 @@ Guessed slug, dead token, wrong role path: current not-found page. No gallery na
 Layout stays. Proposed copy, pending photographer approval:
 
 - Title: `PudduPics · Private proof galleries`
-- Description: `Share a proof gallery with a viewer link or a reviewer link. Delivery is a separate look-only gallery.`
+- Description: `Share an Easy gallery with one link, or a Pro gallery with a viewer link and a reviewer link.`
 - Hero `h1`: `Every frame, ready to look through.`
-- Hero body: `Your photographer sends a private link. Open the gallery on your phone or laptop and look through the shoot.`
+- Hero body: `Your photographer sends a link. Open the gallery on your phone or laptop.`
 - FeatureShare `h2`: `One link. No app, no account.`
-- FeatureShare body: `A viewer link opens the photos. A reviewer link asks for the password your photographer sent.`
+- FeatureShare body: `An Easy link opens the photos. A Pro reviewer link asks for the password your photographer sent.`
 - FeatureRate `h2`: `Reviewers mark the frames.`
-- FeatureRate body: `A reviewer can rate and choose. A viewer link only shows the photos.`
-- FeatureDownload: replace the download demo promise with delivery as a later look-only gallery. Photographer download stays a signed-in tool.
+- FeatureRate body: `Easy uses a username. Pro uses a password, then a name and email.`
+- FeatureDownload: Easy can download from the share link. Pro share links do not download. Photographer download stays a signed-in tool.
 
 ## States
 
@@ -114,21 +128,24 @@ Layout stays. Proposed copy, pending photographer approval:
 
 Desktop and mobile:
 
-- Viewer: photos, no password, no download, no stars.
-- Reviewer: password, then look-only photos.
-- Delivery: look-only, no watermark.
+- Create gallery: Easy or Pro required.
+- Easy: photos and download, no password.
+- Easy delivery: photos and download.
+- Pro viewer: photos, no password, no download, no stars.
+- Pro reviewer: password, then look-only photos.
+- Pro delivery: look-only, no watermark, no download.
 - Password form usable at 390px.
 - Share sheet on mobile, popover on desktop.
 
 ## Direction contract
 
-THESIS: The photo grid stays the page. Role decides which tools exist. The design refuses a public gallery with every control visible.
+THESIS: The photo grid stays the page. Gallery mode decides which tools exist. Easy is one link with download. Pro splits looking from choosing.
 
-OWN-WORLD: Current zinc gallery, black lightbox, existing buttons and inputs. Share tools hide. Gates are a single centered form.
+OWN-WORLD: Current zinc gallery, black lightbox, existing buttons and inputs. Easy shows download. Pro share tools hide. Gates are a single centered form.
 
-STORY: A viewer looks. A reviewer proves the password. The photographer copies the right link.
+STORY: The photographer picks Easy or Pro. Easy visitors look and download. Pro viewers look. Pro reviewers prove the password.
 
-FIRST VIEWPORT: Viewer and delivery open on the gallery name and photo grid. Reviewer opens on the password form. Photographer opens on the current gallery with Share in the toolbar.
+FIRST VIEWPORT: Create gallery asks Easy or Pro. Easy and Easy delivery open on the gallery name, photo grid, and download. Pro viewer and Pro delivery open on the photo grid. Pro reviewer opens on the password form. Photographer opens on the current gallery with Share in the toolbar.
 
 FORM: Inherit incumbent gallery. Local extension. seed: none (unavailable)
 

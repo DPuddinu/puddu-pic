@@ -5,9 +5,9 @@ Order: first.
 
 ## Goal
 
-A new gallery is a proof gallery. Viewers open a viewer link and only look. Reviewers open a reviewer link and enter the password. After editing, the photographer creates a separate delivery gallery with its own look-only link.
+A new gallery is a proof gallery. At create, the photographer chooses Easy or Pro. Easy opens one link: look and download with the link. Pro viewers open a viewer link and only look. Pro reviewers open a reviewer link and enter the password. After editing, the photographer creates a separate delivery gallery. Easy delivery allows look and download. Pro delivery is look-only.
 
-Feature 4 does not add name/email, picks, or comments. After the reviewer password, Feature 4 shows photos look-only until Feature 1 ships.
+Feature 4 does not add username, name/email, picks, or comments. After the Easy link, Feature 4 shows photos and downloads. After the Pro reviewer password, Feature 4 shows photos look-only until Feature 1 ships.
 
 ## Current code this plan must change
 
@@ -35,7 +35,10 @@ Feature 4 does not add name/email, picks, or comments. After the reviewer passwo
 - Tokens: 32 random bytes, base64url, stored, unique.
 - Password: length 6–128. Hash with `crypto.scrypt`, `N=16384`, `r=8`, `p=1`, `keylen=64`, salt 16 bytes. Store `scrypt$16384$8$1$<saltHex>$<hashHex>`. Verify with `timingSafeEqual` on equal-length buffers.
 - Password failures: new helper `consumeFailureLimit(key, 8, 15min)` that increments only on failure and clears on success. Key `reviewer-pw:{galleryId}:{ip}`. Do not reuse `admin_login_limits` or raw `consumeRequestLimit`.
-- `downloadsEnabled` stays `0` for share links. No photographer toggle in v1.
+- Gallery `mode` is `easy` or `pro`, required at create, never updated later.
+- Easy proof and Easy delivery: `downloadsEnabled` is `1`. Anyone with the Easy or Easy delivery `share_session` may download originals through the existing download routes.
+- Pro proof and Pro delivery: `downloadsEnabled` stays `0` for share links. No photographer toggle in v1.
+- Easy mints `easyToken`. Pro mints viewer and reviewer tokens. Delivery mints `deliveryToken` and copies `mode` from the source proof gallery.
 - `watermarkText` is stored at gallery create as the gallery name.
 - Delivery gallery name: `{proofName} delivery`. If that name exists, append ` 2`, ` 3`, …. Multiple delivery galleries per proof are allowed.
 - Deleting a proof gallery sets child `sourceProofGalleryId` to null. Delivery photos stay.
@@ -46,14 +49,14 @@ Feature 4 does not add name/email, picks, or comments. After the reviewer passwo
 - Share images go through same-origin `/api/gallery/image/[photoId]`. Gallery `<Image>` uses `unoptimized` so the browser sends cookies. Do not use the Next optimizer for these URLs. Do not put R2 signed URLs in HTML.
 - JWTs for `share_session` and `reviewer_unlock` use `jose` HS256 and `JWT_SECRET`, same as admin tokens, with a distinct `role` claim.
 - `consumeFailureLimit` stores failures in `request_limits` under `reviewer-pw-fail:{galleryId}:{ip}`. Increment only after a failed password. Clear the row on success.
-- `createGallery` mints viewer and reviewer tokens immediately. Delivery create mints a delivery token.
+- `createGallery` requires `mode`. Easy mints `easyToken`. Pro mints viewer and reviewer tokens. Delivery create mints a delivery token and copies mode.
 - Empty watermark text falls back to the gallery name. If the photographer renames a gallery and `watermarkText` still equals the old name, update it to the new name.
 - Access is resource-scoped. `resolveGalleryAccess({ galleryId })` checks cookies against that gallery. Image and API requests take `galleryId` from the photo or query, never from the page path alone.
 - Cookie minting cannot happen in a Server Component. Use Route Handlers.
 - R2 bucket public access must be turned off in Cloudflare, or `R2_PUBLIC_URL` objects must stop being world-readable. The app must not emit public object URLs on any share or photographer page after this feature. Photographer pages also use the same-origin image route, authorized by `admin_token`.
 - Preview is required for share display. Web upload generates a 2560px JPEG preview, same idea as Desk. If preview generation fails, the photo can exist for the photographer and stays hidden on share links until a preview exists.
 - Existing photos: one-shot backfill script generates missing previews. Until a preview exists, share links hide that photo.
-- Migration is an idempotent script `scripts/migrate-proofing.ts`, run once after schema push. It never converts `delivery` back to `proof`. It mints missing tokens only.
+- Migration is an idempotent script `scripts/migrate-proofing.ts`, run once after schema push. It never converts `delivery` back to `proof`. Existing galleries become Easy. It mints missing tokens only.
 - Reviewer password change clears `reviewer_unlock` for that gallery by bumping `reviewerUnlockVersion` stored on the gallery and embedded in the unlock cookie.
 - Regenerating the reviewer link also bumps that version and kills the old URL.
 
@@ -62,12 +65,14 @@ Feature 4 does not add name/email, picks, or comments. After the reviewer passwo
 Add to `galleries`:
 
 - `status` text not null default `'proof'`
+- `mode` text not null. `easy` or `pro`. No default that silently picks a mode: create must send it. Existing rows migrate to `easy`.
+- `easyToken` text unique
 - `viewerToken` text unique
 - `reviewerToken` text unique
 - `deliveryToken` text unique
 - `reviewerPasswordHash` text
 - `reviewerUnlockVersion` integer not null default 1
-- `downloadsEnabled` integer not null default 0
+- `downloadsEnabled` integer not null. Easy writes `1`. Pro writes `0`.
 - `watermarkEnabled` integer not null default 0
 - `watermarkText` text
 - `pickLimit` integer nullable. Null means no maximum.
@@ -81,7 +86,7 @@ All httpOnly, sameSite lax, secure in production, path `/`.
 
 **`share_session`** JWT, TTL 7 days:
 
-- `role`: `viewer` | `delivery`
+- `role`: `easy` | `viewer` | `delivery`
 - `galleryId`
 - `token` current viewer or delivery token
 
@@ -94,6 +99,7 @@ All httpOnly, sameSite lax, secure in production, path `/`.
 
 Mint cookies in Route Handlers only:
 
+- `GET /e/[easyToken]` validates the token, sets `share_session` role `easy`, redirects to `/e/[easyToken]/g`
 - `GET /v/[viewerToken]` validates the token, sets `share_session`, redirects to `/v/[viewerToken]/g`
 - `GET /d/[deliveryToken]` validates the token, sets `share_session`, redirects to `/d/[deliveryToken]/g`
 - `/r/[reviewerToken]` is a password page until unlock. Password success is a Server Action that sets `reviewer_unlock` and redirects to `/r/[reviewerToken]/g`
@@ -105,13 +111,14 @@ The `/g` pages render `GalleryView`. They read the cookie. They do not set cooki
 `resolveGalleryAccess({ galleryId })` returns one of:
 
 - `photographer` — valid admin session
+- `easy` — valid `share_session` role easy, token matches gallery
 - `viewer` — valid `share_session` role viewer, token matches gallery
-- `delivery` — valid `share_session` role delivery, token matches gallery
+- `delivery` — valid `share_session` role delivery, token matches gallery. Delivery access then follows gallery mode for downloads.
 - `reviewer_unlock` — valid unlock cookie, token and version match
 - `reviewer` — Feature 1 session; Feature 4 treats unlock as look-only
 - `none`
 
-Cookie precedence on a photographer browser: if the request is to `/gallery/[slug]` or `/admin`, photographer wins. If the request is to `/v`, `/r`, or `/d`, the share role for that URL wins, even if the photographer is signed in.
+Cookie precedence on a photographer browser: if the request is to `/gallery/[slug]` or `/admin`, photographer wins. If the request is to `/e`, `/v`, `/r`, or `/d`, the share role for that URL wins, even if the photographer is signed in.
 
 Every gallery read and write calls this helper, including server actions.
 
@@ -120,14 +127,14 @@ Every gallery read and write calls this helper, including server actions.
 Return 404 unless the role is allowed:
 
 - `getGalleryBySlugAction` / `GET /api/v1/galleries/by-slug/:slug` — photographer only
-- `GET /api/v1/galleries/:id/photos` and `listPhotosPaginatedAction` — photographer, viewer, delivery, reviewer_unlock. Feature 1 later requires `reviewer_session` instead of unlock for reviewer photo reads.
+- `GET /api/v1/galleries/:id/photos` and `listPhotosPaginatedAction` — photographer, easy, viewer, delivery, reviewer_unlock. Feature 1 later requires `reviewer_session` for Pro reviewer photo reads. Easy photo reads work with the Easy `share_session`.
 - `GET /api/v1/photos/:photoId` — same, and photo must belong to the resolved gallery
 - Share pages bootstrap with `getShareGalleryAction({ token, kind })`, not `getGalleryBySlugAction`
 - filenames list and `listFilteredPhotoFilenamesAction` — photographer only
-- rating PUT and `ratePhotoAction` — deny viewer, delivery, unlock, anonymous. Feature 1 later allows reviewer. Photographer may rate on `/gallery/[slug]` using fingerprint `puddupic-photographer`
-- color PUT and action — photographer only
-- all download routes and actions — photographer only
-- `/api/gallery/image/[photoId]` — photographer or matching share role. Share roles get preview bytes only. Photographer may get the original when preview is missing. Feature 1 later requires `reviewer_session` for reviewer-gallery images.
+- rating PUT and `ratePhotoAction` — deny easy without username, viewer, delivery, unlock, anonymous. Feature 1 later allows Easy and Pro reviewer sessions. Photographer may rate on `/gallery/[slug]` using fingerprint `puddupic-photographer`
+- color PUT and action — photographer, or Easy reviewer session. Pro viewer, Pro reviewer, and delivery: 404
+- download routes and actions — photographer, or Easy `share_session` on an Easy gallery. Pro share roles: 404
+- `/api/gallery/image/[photoId]` — photographer or matching share role. Display uses preview bytes. Easy download routes may stream the original. Pro share roles never receive the original. Photographer may get the original when preview is missing. Feature 1 later requires `reviewer_session` for Pro reviewer-gallery images.
 
 Stop issuing `gallery_fp` on share pages.
 
@@ -140,7 +147,7 @@ Stop issuing `gallery_fp` on share pages.
 3. Choose `previewR2Key`, else 404 on share roles.
 4. Stream the preview object with `Cache-Control: private, max-age=60`.
 5. If watermark is on and role is viewer, reviewer_unlock, or later reviewer, the page overlays CSS text. The image route still serves the clean preview.
-6. Photographer role: if preview is missing, stream the original. Share roles never receive the original.
+6. Photographer role: if preview is missing, stream the original. Pro share roles never receive the original. Easy share display still uses the preview. Easy originals leave through download routes, not through the display image route.
 
 Gallery images use `unoptimized` `next/image` or `<img>` pointing at this route so cookies are sent. Cached photo DTOs in `photo-cache.ts` and `gallery-cache.ts` store keys only. The request layer replaces them with `/api/gallery/image/[photoId]?size=...` after the cache read.
 
@@ -160,25 +167,37 @@ No photos, no image route success, until unlock cookie is valid.
 
 ## Routes and pages
 
+- `/e/[easyToken]` Route Handler, then `/e/[easyToken]/g` Easy gallery with downloads
 - `/v/[viewerToken]` Route Handler, then `/v/[viewerToken]/g` look-only `GalleryView`
 - `/r/[reviewerToken]` password, then `/r/[reviewerToken]/g` look-only gallery
-- `/d/[deliveryToken]` Route Handler, then `/d/[deliveryToken]/g` look-only, no watermark
+- `/d/[deliveryToken]` Route Handler, then `/d/[deliveryToken]/g`. Easy delivery: look and download, no watermark. Pro delivery: look-only, no watermark
 - `/gallery/[slug]` photographer only, server `notFound()` otherwise
 
-`GalleryView` role prop becomes `photographer | viewer | delivery | reviewer`.
+`GalleryView` role prop becomes `photographer | easy | viewer | delivery | reviewer`.
 
-Viewer/delivery chrome: no stars, colors, download, copy filenames, rating/color filters. Search by filename may stay.
+Easy proof chrome before Feature 1: photos and download. No stars, picks, comments, or color tags until Feature 1.
+Pro viewer and Pro delivery chrome: no stars, colors, download, copy filenames, rating/color filters. Search by filename may stay.
+Easy delivery chrome: download, no stars, colors, picks, or comments.
 
-Lightbox hides stars and colors for those roles.
+Lightbox hides stars and colors for Pro viewer and both delivery roles.
 
-Navbar search runs on `/gallery`, `/v`, `/r`, `/d`.
+Navbar search runs on `/gallery`, `/e`, `/v`, `/r`, `/d`.
 
-Revalidate `/gallery/[slug]`, `/v/[token]`, `/r/[token]`, `/d/[token]`.
+Revalidate `/gallery/[slug]`, `/e/[token]`, `/v/[token]`, `/r/[token]`, `/d/[token]`.
 
 ## Photographer controls
 
 `/admin` cards and photographer gallery:
 
+Create gallery asks Easy or Pro.
+
+Easy proof:
+- copy Easy link
+- regenerate Easy link
+- watermark toggle and text
+- create delivery gallery
+
+Pro proof:
 - copy viewer link
 - copy reviewer link, disabled until password exists
 - set/change password
@@ -187,7 +206,7 @@ Revalidate `/gallery/[slug]`, `/v/[token]`, `/r/[token]`, `/d/[token]`.
 - watermark toggle and text
 - create delivery gallery
 
-Delivery gallery: copy/regenerate delivery link, upload.
+Delivery gallery: copy/regenerate delivery link, upload. Easy delivery Share copy says the link can download.
 
 Mobile: full-width sheet. Desktop: popover. Clipboard fail: selectable URL field.
 
@@ -195,7 +214,7 @@ Admin list previews use the same-origin image route.
 
 ## Home
 
-- `parseGalleryLink` accepts `/v/`, `/r/`, `/d/`, and photographer `/gallery/`. Do not lowercase tokens. Tokens are case-sensitive base64url.
+- `parseGalleryLink` accepts `/e/`, `/v/`, `/r/`, `/d/`, and photographer `/gallery/`. Do not lowercase tokens. Tokens are case-sensitive base64url.
 - Home form navigates to the parsed path, not always `/gallery/${slug}`
 - Rewrite FeatureShare, FeatureDownload, FeatureRate, FeatureFilter, hero copy, and metadata that promise public rating or full-res download
 
@@ -213,13 +232,13 @@ Preview encoder: add `sharp`. Web upload writes a 2560px JPEG `previewR2Key`. HE
 Deploy order:
 
 1. `bun run db:push`
-2. `bun scripts/migrate-proofing.ts` — if `status` is null set `proof`; mint missing tokens; set watermark text to name; never rewrite `delivery` to `proof`
+2. `bun scripts/migrate-proofing.ts` — if `status` is null set `proof`; set existing galleries to `mode = easy`; mint missing Easy tokens; set watermark text to name; set Easy `downloadsEnabled` to 1; never rewrite `delivery` to `proof`
 3. `bun scripts/backfill-previews.ts`
 4. Only then disable public bucket reads
 
 Update `vercel.json` build to run push, migrate, backfill, then `next build`. Do not close public slugs in production before tokens exist.
 
-Old `/gallery/[slug]` share links die. Photographer must send the new viewer or reviewer link.
+Old `/gallery/[slug]` share links die. Photographer must send the new Easy, viewer, or reviewer link.
 
 ## Edge cases
 
@@ -250,31 +269,40 @@ Old `/gallery/[slug]` share links die. Photographer must send the new viewer or 
 - failure limiter increments only on failure
 - access helper role matrix
 - token regenerate invalidates cookie
-- share DTO omits original keys, ratings, colors
+- share DTO omits original R2 keys
+- Pro share DTO omits ratings and colors
+- Easy share DTO may include color tags
 - image route denies missing cookie
 - rating denied for viewer cookie
 
 ### Component
 
-- viewer toolbar look-only
-- delivery toolbar look-only
+- Easy toolbar shows download
+- Pro viewer toolbar look-only
+- Easy delivery toolbar shows download
+- Pro delivery toolbar look-only
 - password form error
 - photographer controls
 
 ### Playwright, each user-facing check on desktop 1280×800 and mobile 390×844
 
-- New gallery defaults: proof, downloads off, watermark off
-- Viewer link: photos, no password, no download, no stars
-- Reviewer link: password required; wrong stays; right shows photos look-only
-- Delivery link: look-only, no watermark
+- New Easy gallery: one Easy link, downloads on, watermark off
+- New Pro gallery: viewer and reviewer links, downloads off, watermark off
+- Easy link: photos and original download, no password, no stars until Feature 1
+- Easy delivery link: photos and original download, no watermark
+- Pro viewer link: photos, no password, no download, no stars
+- Pro reviewer link: password required; wrong stays; right shows photos look-only
+- Pro delivery link: look-only, no watermark, no download
 - Logged-out `/gallery/[slug]`: not found
-- Anonymous download, rating, color, by-slug, photo get, filenames: denied
-- Regenerate viewer and reviewer and delivery links
-- Watermark on: overlay on viewer; off: none
+- Pro anonymous download, rating, color, by-slug, photo get, filenames: denied
+- Easy download without photographer session: allowed with Easy cookie
+- Regenerate Easy, viewer, reviewer, and delivery links
+- Watermark on: overlay on Easy and Pro viewer; off: none
 - Photographer signed in can download
 - Password 429
 - Mobile password form usable, no overflow
-- Mobile viewer grid and lightbox swipe, no download
+- Mobile Pro viewer grid and lightbox swipe, no download
+- Mobile Easy grid, download, and lightbox swipe
 
 ### Manual
 
@@ -286,8 +314,9 @@ Old `/gallery/[slug]` share links die. Photographer must send the new viewer or 
 - Reviewer identity, picks, comments, intersection, Desk import
 - Expiry, client accounts, per-person links
 - Baked watermarks
-- Delivery-link downloads
+- Pro delivery-link downloads
+- Switching gallery mode after create
 
 ## Done when
 
-Feature 4 plan acceptance passes: share access is cookie-bound, originals are not publicly readable, reviewer password works, delivery is look-only, and desktop + mobile checks pass. Reviewer name and email are Feature 1. After Feature 1 ships, update the Feature 4 Playwright check so a correct password shows the identity form, not photos.
+Feature 4 plan acceptance passes: share access is cookie-bound, Pro originals are not downloadable from share links, Easy share links can download originals, reviewer password works, Easy delivery can download, Pro delivery is look-only, and desktop + mobile checks pass. Easy username and Pro name and email are Feature 1. After Feature 1 ships, update the Feature 4 Playwright check so Easy asks for username before choosing, and a correct Pro password shows the identity form, not photos.

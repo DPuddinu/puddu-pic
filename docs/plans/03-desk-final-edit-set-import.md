@@ -54,6 +54,7 @@ Other locks:
 - 401: clear token, login, retry once.
 - Pre-map galleries: every set id unmatched. Re-upload mints new ids and does not restore the old set.
 - Review UI: Import final edit set, gallery picker, background fetch, confirm, report dialog of unmatched set ids and open-folder files with no stored id.
+- Gallery picker lists Easy and Pro proof galleries, and delivery galleries of either mode.
 - Tests: `cargo test` plus manual desktop. No mobile Desk.
 
 ## Web contract from Feature 2
