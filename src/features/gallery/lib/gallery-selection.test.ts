@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  galleryCanDownload,
+  galleryChrome,
   gallerySelectionHotkey,
+  galleryShowsWatermark,
   hasActiveGalleryFilter,
+  isGallerySearchPath,
   joinFilenamesCsv,
+  parseShareGalleryPath,
 } from '@/features/gallery/lib/gallery-selection';
 
 function keyEvent(init: {
@@ -48,5 +53,44 @@ describe('gallery selection helpers', () => {
         target: { tagName: 'INPUT' },
       }),
     ).toBeNull();
+  });
+
+  it('parses share gallery paths without lowercasing tokens', () => {
+    expect(parseShareGalleryPath('/e/AbC_12/g')).toEqual({ kind: 'easy', token: 'AbC_12' });
+    expect(parseShareGalleryPath('/v/ViewerToken/g')).toEqual({
+      kind: 'viewer',
+      token: 'ViewerToken',
+    });
+    expect(parseShareGalleryPath('/r/RevToken/g')).toEqual({
+      kind: 'reviewer',
+      token: 'RevToken',
+    });
+    expect(parseShareGalleryPath('/d/DelToken/g')).toEqual({
+      kind: 'delivery',
+      token: 'DelToken',
+    });
+    expect(parseShareGalleryPath('/gallery/spring')).toBeNull();
+    expect(isGallerySearchPath('/e/AbC_12/g')).toBe(true);
+    expect(isGallerySearchPath('/gallery/spring')).toBe(true);
+    expect(isGallerySearchPath('/admin')).toBe(false);
+  });
+
+  it('sets Feature 4 download and watermark chrome by role', () => {
+    expect(galleryCanDownload({ role: 'easy', mode: 'easy', downloadsEnabled: 1 })).toBe(true);
+    expect(galleryCanDownload({ role: 'delivery', mode: 'easy', downloadsEnabled: 1 })).toBe(true);
+    expect(galleryCanDownload({ role: 'viewer', mode: 'pro', downloadsEnabled: 0 })).toBe(false);
+    expect(galleryCanDownload({ role: 'delivery', mode: 'pro', downloadsEnabled: 0 })).toBe(false);
+    expect(galleryShowsWatermark({ role: 'easy', watermarkEnabled: 1 })).toBe(true);
+    expect(galleryShowsWatermark({ role: 'viewer', watermarkEnabled: 1 })).toBe(true);
+    expect(galleryShowsWatermark({ role: 'reviewer', watermarkEnabled: 1 })).toBe(true);
+    expect(galleryShowsWatermark({ role: 'delivery', watermarkEnabled: 1 })).toBe(false);
+    expect(galleryShowsWatermark({ role: 'photographer', watermarkEnabled: 1 })).toBe(false);
+    expect(galleryChrome({ role: 'easy', watermarkEnabled: 1 }).showWatermark).toBe(true);
+    expect(galleryChrome({ role: 'viewer', watermarkEnabled: 1 }).showWatermark).toBe(true);
+    expect(galleryChrome({ role: 'reviewer', watermarkEnabled: 1 }).showWatermark).toBe(true);
+    expect(galleryChrome({ role: 'easy' }).showWatermark).toBe(false);
+    expect(galleryChrome({ role: 'delivery', watermarkEnabled: 1 }).showWatermark).toBe(false);
+    expect(galleryChrome({ role: 'viewer' }).canRate).toBe(false);
+    expect(galleryChrome({ role: 'photographer' }).canRate).toBe(true);
   });
 });

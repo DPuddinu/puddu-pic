@@ -98,6 +98,94 @@ test('fills stars from the average when the visitor has not voted', () => {
   expect(filled).toHaveLength(5);
 });
 
+test('hides stars, colors, and download for a Pro viewer', () => {
+  render(
+    <ClientSessionProvider isAdmin={false} fingerprint="client-1">
+      <PhotoCard {...photo} galleryRole="viewer" mode="pro" downloadsEnabled={0} />
+    </ClientSessionProvider>,
+  );
+
+  expect(screen.queryByRole('button', { name: 'Rate 3 stars' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Mark as red' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Download photo' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Delete photo' })).toBeNull();
+});
+
+test('shows a photographer badge when the preview is missing', () => {
+  renderCard(<PhotoCard {...photo} galleryRole="photographer" hasPreview={false} />);
+
+  expect(screen.getByText('No preview')).toBeTruthy();
+});
+
+test('hides the missing-preview badge on share photos', () => {
+  render(
+    <ClientSessionProvider isAdmin={false} fingerprint="client-1">
+      <PhotoCard
+        {...photo}
+        galleryRole="easy"
+        mode="easy"
+        downloadsEnabled={1}
+        hasPreview={false}
+      />
+    </ClientSessionProvider>,
+  );
+
+  expect(screen.queryByText('No preview')).toBeNull();
+});
+
+test('shows the watermark overlay on Easy, viewer, and reviewer cards', () => {
+  const roles = ['easy', 'viewer', 'reviewer'] as const;
+  for (const galleryRole of roles) {
+    const { unmount } = render(
+      <ClientSessionProvider isAdmin={false} fingerprint="client-1">
+        <PhotoCard
+          {...photo}
+          galleryRole={galleryRole}
+          watermarkEnabled={1}
+          watermarkText="Spring Gallery"
+        />
+      </ClientSessionProvider>,
+    );
+    expect(screen.getAllByText('Spring Gallery').length).toBeGreaterThan(1);
+    unmount();
+  }
+});
+
+test('hides the watermark overlay when it is off or the role cannot show it', () => {
+  const cases = [
+    { galleryRole: 'easy' as const, watermarkEnabled: 0 },
+    { galleryRole: 'viewer' as const, watermarkEnabled: 0 },
+    { galleryRole: 'delivery' as const, watermarkEnabled: 1 },
+    { galleryRole: 'photographer' as const, watermarkEnabled: 1 },
+  ];
+  for (const item of cases) {
+    const { unmount } = render(
+      <ClientSessionProvider isAdmin={item.galleryRole === 'photographer'} fingerprint="client-1">
+        <PhotoCard
+          {...photo}
+          galleryRole={item.galleryRole}
+          watermarkEnabled={item.watermarkEnabled}
+          watermarkText="Spring Gallery"
+        />
+      </ClientSessionProvider>,
+    );
+    expect(screen.queryByText('Spring Gallery')).toBeNull();
+    unmount();
+  }
+});
+
+test('shows download and hides stars for Easy share', () => {
+  render(
+    <ClientSessionProvider isAdmin={false} fingerprint="client-1">
+      <PhotoCard {...photo} galleryRole="easy" mode="easy" downloadsEnabled={1} />
+    </ClientSessionProvider>,
+  );
+
+  expect(screen.getByRole('button', { name: 'Download photo' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Rate 3 stars' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Mark as red' })).toBeNull();
+});
+
 test('replaces the photo with a retry when loading fails', () => {
   renderCard(<PhotoCard {...photo} />);
 

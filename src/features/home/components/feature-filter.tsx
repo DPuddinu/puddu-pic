@@ -66,11 +66,11 @@ export function FeatureFilter() {
     <section className="mx-auto max-w-7xl px-4 py-24 sm:px-6 md:py-32">
       <Reveal className="grid gap-6 lg:grid-cols-12 lg:items-end lg:gap-10">
         <h2 className="font-display text-[clamp(2.25rem,4.4vw,3.75rem)] leading-[1] font-bold tracking-[-0.03em] text-balance font-stretch-expanded lg:col-span-7">
-          Four hundred photos down to the twenty for the album.
+          Search the roll by filename.
         </h2>
         <p className="max-w-[52ch] text-lg leading-relaxed text-muted-foreground text-pretty lg:col-span-5">
-          Filter by stars or colour, search by filename, sort the best to the top. When the pile
-          looks right, copy the list of filenames and send it back to your photographer.
+          Look through the set by filename. Stars, colour tags, and filename lists stay on the
+          photographer gallery.
         </p>
       </Reveal>
 

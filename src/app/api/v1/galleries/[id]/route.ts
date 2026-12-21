@@ -1,13 +1,45 @@
 import { NextResponse } from 'next/server';
-import { ApiError, jsonError, parseJsonObject, requireAdminRequest, withApiHandler } from '@/data/api-http';
+import {
+  ApiError,
+  jsonError,
+  parseJsonObject,
+  requireAdminRequest,
+  withApiHandler,
+} from '@/data/api-http';
 import { requireGalleryName, requireId } from '@/data/api-params';
 import { galleryCreateConflict } from '@/data/gallery-name';
-import { deleteGallery, updateGalleryName } from '@/data/galleries';
-import { revalidateGalleryDeleted, revalidateGalleryRenamed } from '@/data/revalidate-gallery';
+import { createDeliveryGallery, deleteGallery, updateGalleryName } from '@/data/galleries';
+import {
+  revalidateGalleryCreated,
+  revalidateGalleryDeleted,
+  revalidateGalleryRenamed,
+} from '@/data/revalidate-gallery';
 
 type RouteContext = {
   params: Promise<{ id: string }>;
 };
+
+export async function POST(request: Request, context: RouteContext) {
+  return withApiHandler(request, async () => {
+    await requireAdminRequest(request);
+    const { id: rawId } = await context.params;
+    const id = requireId(rawId, 'gallery id');
+    try {
+      const gallery = await createDeliveryGallery(id);
+      revalidateGalleryCreated(gallery.slug, gallery);
+      return NextResponse.json({ gallery }, { status: 201 });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'Gallery not found') {
+        return jsonError(404, 'Gallery not found');
+      }
+      const conflict = galleryCreateConflict(error);
+      if (conflict) {
+        throw new ApiError(conflict.status, conflict.error);
+      }
+      throw error;
+    }
+  });
+}
 
 export async function PATCH(request: Request, context: RouteContext) {
   return withApiHandler(request, async () => {
@@ -17,12 +49,18 @@ export async function PATCH(request: Request, context: RouteContext) {
     const body = await parseJsonObject(request);
     const name = requireGalleryName(body.name);
     try {
-      const { slug } = await updateGalleryName(id, name);
-      if (!slug) {
+      const gallery = await updateGalleryName(id, name);
+      if (!gallery.slug) {
         return jsonError(404, 'Gallery not found');
       }
-      revalidateGalleryRenamed(slug);
-      return NextResponse.json({ gallery: { id, name, slug } });
+      revalidateGalleryRenamed(gallery.slug, {
+        slug: gallery.slug,
+        easyToken: gallery.easyToken,
+        viewerToken: gallery.viewerToken,
+        reviewerToken: gallery.reviewerToken,
+        deliveryToken: gallery.deliveryToken,
+      });
+      return NextResponse.json({ gallery: { id, name, slug: gallery.slug } });
     } catch (error) {
       const conflict = galleryCreateConflict(error);
       if (conflict) {
@@ -38,11 +76,17 @@ export async function DELETE(request: Request, context: RouteContext) {
     await requireAdminRequest(request);
     const { id: rawId } = await context.params;
     const id = requireId(rawId, 'gallery id');
-    const { slug } = await deleteGallery(id);
-    if (!slug) {
+    const gallery = await deleteGallery(id);
+    if (!gallery.slug) {
       return jsonError(404, 'Gallery not found');
     }
-    revalidateGalleryDeleted(id, slug);
+    revalidateGalleryDeleted(id, gallery.slug, {
+      slug: gallery.slug,
+      easyToken: gallery.easyToken,
+      viewerToken: gallery.viewerToken,
+      reviewerToken: gallery.reviewerToken,
+      deliveryToken: gallery.deliveryToken,
+    });
     return NextResponse.json({ success: true });
   });
 }

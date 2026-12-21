@@ -1,6 +1,6 @@
 'use server';
 
-import { createPhotoUpload } from '@/data/uploads';
+import { createPhotoPreview, createPhotoUpload } from '@/data/uploads';
 
 export async function getR2UploadUrlAction(
   filename: string,
@@ -8,4 +8,8 @@ export async function getR2UploadUrlAction(
   contentLength: number,
 ) {
   return createPhotoUpload(filename, contentType, contentLength);
+}
+
+export async function createPhotoPreviewAction(originalR2Key: string) {
+  return createPhotoPreview(originalR2Key);
 }

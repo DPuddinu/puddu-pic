@@ -2,6 +2,7 @@ import { after } from 'next/server';
 import { NextResponse } from 'next/server';
 import { jsonError, withApiHandler } from '@/data/api-http';
 import { requireId } from '@/data/api-params';
+import { assertGalleryDownloadAccess } from '@/data/downloads';
 import {
   galleryDownloadJobPublicView,
   getGalleryDownloadJob,
@@ -26,6 +27,7 @@ export async function GET(request: Request, context: RouteContext) {
     if (!job) {
       return jsonError(404, 'Job not found');
     }
+    await assertGalleryDownloadAccess(job.galleryId);
 
     const updatedAtMs = job.updatedAt instanceof Date ? job.updatedAt.getTime() : job.updatedAt;
     const stale =

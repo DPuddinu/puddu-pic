@@ -7,7 +7,18 @@ import { GalleriesList } from './galleries-list';
 const { createGalleryAction, updateGalleryNameAction, deleteGalleryAction, getStorageUsageAction } =
   vi.hoisted(() => ({
     createGalleryAction:
-      vi.fn<(name: string) => Promise<{ id: string; name: string; slug: string }>>(),
+      vi.fn<
+        (
+          name: string,
+          mode: 'easy' | 'pro',
+        ) => Promise<{
+          id: string;
+          name: string;
+          slug: string;
+          mode: 'easy' | 'pro';
+          status: 'proof' | 'delivery';
+        }>
+      >(),
     updateGalleryNameAction: vi.fn<(id: string, name: string) => Promise<void>>(),
     deleteGalleryAction: vi.fn<(id: string) => Promise<void>>(),
     getStorageUsageAction:
@@ -71,20 +82,23 @@ function renderAdmin(ui: ReactNode) {
 }
 
 test('creates a gallery through the mocked action', async () => {
-  createGalleryAction.mockImplementation(async (name) => ({
+  createGalleryAction.mockImplementation(async (name, mode) => ({
     id: 'gallery-1',
     name,
     slug: 'wedding',
+    mode,
+    status: 'proof',
   }));
 
   renderAdmin(<GalleriesList initialGalleries={[]} initialStorageUsage={storage} />);
   fireEvent.change(screen.getByPlaceholderText('Gallery name...'), {
     target: { value: 'Wedding' },
   });
+  fireEvent.click(screen.getByRole('button', { name: 'Easy' }));
   fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
   expect(await screen.findByRole('heading', { name: 'Wedding' })).toBeTruthy();
-  expect(createGalleryAction).toHaveBeenCalledWith('Wedding');
+  expect(createGalleryAction).toHaveBeenCalledWith('Wedding', 'easy');
   expect(process.env.TURSO_CONNECTION_URL).toBeUndefined();
 });
 

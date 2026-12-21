@@ -1,9 +1,16 @@
 import 'server-only';
 
-import { and, eq, inArray, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { headers } from 'next/headers';
+import { ApiError } from '@/data/api-csrf';
+import {
+  resolveGalleryAccess,
+  type GalleryAccessResult,
+  type GalleryAccessRole,
+} from '@/data/gallery-access';
 import { getCachedPhotosPaginated, type PhotoPage } from '@/data/photo-cache';
-import { photoDisplayKey, photoThumbKey, r2PublicUrl } from '@/data/media';
+import { galleryPhotoFilterConditions } from '@/data/photo-filters';
+import { galleryImageUrl } from '@/data/media';
 import { getR2DownloadUrl, deleteR2Object, headR2Object } from '@/data/r2';
 import {
   assertStorageKey,
@@ -14,10 +21,8 @@ import {
 import { consumeRequestLimit } from '@/data/request-limit';
 import { readClientIp } from '@/data/request-ip';
 import { MAX_UPLOAD_BYTES } from '@/data/uploads';
-import { requireAdmin, verifySession } from '@/data/session';
 import { db } from '@/db';
 import { claimedStorageKeys, galleries, photos, ratings } from '@/db/schema';
-import { listGalleryPhotoFilenames } from '@/data/downloads';
 import { photoDownloadFilename } from '@/data/downloads';
 import { isBlurDataUrl } from '@/shared/lib/blur-data-url';
 import { DESK_RATING_FINGERPRINT } from '@/data/desk-rating';
@@ -26,6 +31,8 @@ import type { GalleryPhotoDto } from '@/features/gallery/lib/gallery-photos';
 const MAX_PAGE_LIMIT = 100;
 const ALLOWED_SORTS = new Set(['newest', 'rating-high', 'rating-low']);
 const ALLOWED_COLORS = new Set(['red', 'orange', 'yellow', 'green', 'blue']);
+
+export const PHOTOGRAPHER_RATING_FINGERPRINT = 'puddupic-photographer';
 
 export type { PhotoPage };
 
@@ -43,6 +50,61 @@ export type PhotoColorResult = {
   gallerySlug: string | null;
 };
 
+type GalleryAccessContext = {
+  access: GalleryAccessResult;
+  gallery: {
+    id: string;
+    slug: string;
+    mode: string;
+    downloadsEnabled: number;
+  };
+};
+
+const PHOTO_READ_ROLES = new Set<GalleryAccessRole>([
+  'photographer',
+  'easy',
+  'viewer',
+  'delivery',
+  'reviewer_unlock',
+]);
+
+function withSameOriginUrls(photo: GalleryPhotoDto): GalleryPhotoDto {
+  return {
+    ...photo,
+    url: galleryImageUrl(photo.id, 'display'),
+    thumbUrl: galleryImageUrl(photo.id, 'thumb'),
+  };
+}
+
+function galleryMode(access: GalleryAccessResult, gallery: GalleryAccessContext['gallery']) {
+  return access.mode ?? gallery.mode;
+}
+
+function isProShareRole(role: GalleryAccessRole, mode: string) {
+  return role === 'viewer' || role === 'reviewer_unlock' || (role === 'delivery' && mode === 'pro');
+}
+
+function shapeSharePhotoDto(
+  photo: GalleryPhotoDto,
+  role: GalleryAccessRole,
+  mode: string,
+): GalleryPhotoDto {
+  const dto = withSameOriginUrls(photo);
+  if (isProShareRole(role, mode)) {
+    return {
+      ...dto,
+      avgRating: 0,
+      userRating: 0,
+      totalRatings: 0,
+      color: null,
+    };
+  }
+  return {
+    ...dto,
+    userRating: 0,
+  };
+}
+
 async function gallerySlugFor(galleryId: string | null) {
   if (!galleryId) return null;
   const gallery = await db
@@ -51,6 +113,50 @@ async function gallerySlugFor(galleryId: string | null) {
     .where(eq(galleries.id, galleryId))
     .then((res) => res[0]);
   return gallery?.slug ?? null;
+}
+
+async function loadGalleryAccess(galleryId: string): Promise<GalleryAccessContext> {
+  const access = await resolveGalleryAccess({ galleryId });
+  const gallery = await db
+    .select({
+      id: galleries.id,
+      slug: galleries.slug,
+      mode: galleries.mode,
+      downloadsEnabled: galleries.downloadsEnabled,
+    })
+    .from(galleries)
+    .where(eq(galleries.id, galleryId))
+    .then((res) => res[0]);
+  if (!gallery) {
+    throw new ApiError(404, 'Gallery not found');
+  }
+  return { access, gallery };
+}
+
+function denyShareRead(access: GalleryAccessResult) {
+  if (access.deniedShare || access.role === 'none' || !PHOTO_READ_ROLES.has(access.role)) {
+    throw new ApiError(404, 'Gallery not found');
+  }
+}
+
+function requirePhotographer(access: GalleryAccessResult, missing: 'gallery' | 'photo') {
+  if (access.role === 'photographer') return;
+  if (access.role !== 'none') {
+    throw new ApiError(404, missing === 'photo' ? 'Photo not found' : 'Gallery not found');
+  }
+  if (access.missingPhotographer) {
+    throw new ApiError(401, 'Unauthorized');
+  }
+  throw new ApiError(404, missing === 'photo' ? 'Photo not found' : 'Gallery not found');
+}
+
+function canDownloadOriginals(access: GalleryAccessResult) {
+  if (access.role === 'photographer') return true;
+  return (
+    (access.role === 'easy' || access.role === 'delivery') &&
+    access.mode === 'easy' &&
+    access.downloadsEnabled
+  );
 }
 
 async function deleteStoredKeys(keys: readonly (string | null | undefined)[]) {
@@ -121,6 +227,68 @@ async function overlayUserRatings(page: PhotoPage, clientFingerprint?: string): 
   };
 }
 
+async function listSharePhotosPaginated(
+  args: ReturnType<typeof normalizeListArgs>,
+  access: GalleryAccessRole,
+  mode: string,
+): Promise<PhotoPage> {
+  const shareArgs = isProShareRole(access, mode)
+    ? { ...args, sortOrder: 'newest', minRating: undefined, color: undefined }
+    : { ...args, minRating: undefined };
+  const whereClause = [
+    ...galleryPhotoFilterConditions({
+      galleryId: shareArgs.galleryId,
+      minRating: shareArgs.minRating,
+      color: shareArgs.color,
+      searchTerm: shareArgs.searchTerm,
+    }),
+    isNotNull(photos.previewR2Key),
+  ];
+  const orderBy =
+    shareArgs.sortOrder === 'rating-high'
+      ? [desc(photos.avgRating), desc(photos.createdAt)]
+      : shareArgs.sortOrder === 'rating-low'
+        ? [asc(photos.avgRating), desc(photos.createdAt)]
+        : [desc(photos.createdAt)];
+
+  const [results, countRows] = await Promise.all([
+    db
+      .select()
+      .from(photos)
+      .where(and(...whereClause))
+      .orderBy(...orderBy)
+      .limit(shareArgs.limit)
+      .offset(shareArgs.offset),
+    db
+      .select({ count: sql<number>`count(*)` })
+      .from(photos)
+      .where(and(...whereClause)),
+  ]);
+
+  return {
+    page: results.map((photo) =>
+      shapeSharePhotoDto(
+        {
+          id: photo.id,
+          url: galleryImageUrl(photo.id, 'display'),
+          thumbUrl: galleryImageUrl(photo.id, 'thumb'),
+          blurDataUrl: photo.blurDataUrl,
+          avgRating: photo.avgRating ?? 0,
+          userRating: 0,
+          totalRatings: photo.totalRatings ?? 0,
+          color: photo.color,
+          caption: photo.caption,
+          filename: photo.filename,
+        },
+        access,
+        mode,
+      ),
+    ),
+    hasMore: results.length === shareArgs.limit,
+    totalCount: Number(countRows[0]?.count ?? 0),
+  };
+}
+
 export async function listPhotosPaginated(args: {
   galleryId: string;
   clientFingerprint?: string;
@@ -131,39 +299,61 @@ export async function listPhotosPaginated(args: {
   color?: string;
   searchTerm?: string;
 }): Promise<PhotoPage> {
-  await verifySession();
-  const page = await getCachedPhotosPaginated(normalizeListArgs(args));
-  return overlayUserRatings(page, args.clientFingerprint);
+  const { access, gallery } = await loadGalleryAccess(args.galleryId);
+  denyShareRead(access);
+  const normalized = normalizeListArgs(args);
+
+  if (access.role !== 'photographer') {
+    return listSharePhotosPaginated(normalized, access.role, galleryMode(access, gallery));
+  }
+
+  const page = await getCachedPhotosPaginated(normalized);
+  const withUrls = {
+    ...page,
+    page: page.page.map((photo) => withSameOriginUrls(photo)),
+  };
+  return overlayUserRatings(withUrls, PHOTOGRAPHER_RATING_FINGERPRINT);
 }
 
 export async function getPhoto(
   photoId: string,
   clientFingerprint?: string,
 ): Promise<(GalleryPhotoDto & { galleryId: string | null }) | null> {
-  await verifySession();
-
   const photo = await db
     .select()
     .from(photos)
     .where(eq(photos.id, photoId))
     .then((res) => res[0]);
-  if (!photo) return null;
+  if (!photo?.galleryId) return null;
+  void clientFingerprint;
+
+  const { access, gallery } = await loadGalleryAccess(photo.galleryId);
+  if (!PHOTO_READ_ROLES.has(access.role)) {
+    return null;
+  }
+  if (access.role !== 'photographer' && !photo.previewR2Key) {
+    return null;
+  }
 
   let userRating = 0;
-  if (clientFingerprint) {
+  if (access.role === 'photographer') {
     const rating = await db
       .select()
       .from(ratings)
-      .where(and(eq(ratings.photoId, photo.id), eq(ratings.clientFingerprint, clientFingerprint)))
+      .where(
+        and(
+          eq(ratings.photoId, photo.id),
+          eq(ratings.clientFingerprint, PHOTOGRAPHER_RATING_FINGERPRINT),
+        ),
+      )
       .then((res) => res[0]);
     userRating = rating?.rating ?? 0;
   }
 
-  return {
+  const baseDto = {
     id: photo.id,
-    galleryId: photo.galleryId,
-    url: r2PublicUrl(photoDisplayKey(photo)),
-    thumbUrl: r2PublicUrl(photoThumbKey(photo)),
+    url: galleryImageUrl(photo.id, 'display'),
+    thumbUrl: galleryImageUrl(photo.id, 'thumb'),
     blurDataUrl: photo.blurDataUrl,
     avgRating: photo.avgRating ?? 0,
     userRating,
@@ -171,6 +361,21 @@ export async function getPhoto(
     color: photo.color,
     caption: photo.caption,
     filename: photo.filename,
+  };
+
+  if (access.role === 'photographer') {
+    return {
+      ...withSameOriginUrls({
+        ...baseDto,
+        hasPreview: Boolean(photo.previewR2Key),
+      }),
+      galleryId: photo.galleryId,
+    };
+  }
+
+  return {
+    ...shapeSharePhotoDto(baseDto, access.role, galleryMode(access, gallery)),
+    galleryId: photo.galleryId,
   };
 }
 
@@ -180,8 +385,13 @@ export async function listPhotoFilenames(args: {
   color?: string;
   searchTerm?: string;
 }) {
-  await verifySession();
-  return listGalleryPhotoFilenames(args);
+  const { access } = await loadGalleryAccess(args.galleryId);
+  requirePhotographer(access, 'gallery');
+  const results = await db
+    .select({ filename: photos.filename })
+    .from(photos)
+    .where(and(...galleryPhotoFilterConditions(args)));
+  return results.flatMap((photo) => (photo.filename ? [photo.filename] : []));
 }
 
 export async function createPhoto(args: {
@@ -194,7 +404,8 @@ export async function createPhoto(args: {
   blurDataUrl?: string;
   rating?: number;
 }) {
-  await requireAdmin();
+  const { access } = await loadGalleryAccess(args.galleryId);
+  requirePhotographer(access, 'gallery');
 
   if (!args.r2Key) {
     throw new Error('Invalid storage key');
@@ -202,15 +413,6 @@ export async function createPhoto(args: {
   assertStorageKey(args.r2Key);
   if (args.previewR2Key) {
     assertStorageKey(args.previewR2Key);
-  }
-
-  const gallery = await db
-    .select({ id: galleries.id })
-    .from(galleries)
-    .where(eq(galleries.id, args.galleryId))
-    .then((res) => res[0]);
-  if (!gallery) {
-    throw new Error('Gallery not found');
   }
 
   const uploaded = await headR2Object(args.r2Key);
@@ -300,11 +502,24 @@ export async function applyDeskPhotoRating(photoId: string, rating: number) {
     throw new Error('Invalid rating');
   }
 
+  const photo = await db
+    .select({ galleryId: photos.galleryId })
+    .from(photos)
+    .where(eq(photos.id, photoId))
+    .then((res) => res[0]);
+  if (!photo?.galleryId) {
+    throw new Error('Photo not found');
+  }
+  const { access } = await loadGalleryAccess(photo.galleryId);
+  requirePhotographer(access, 'photo');
+
   await db.transaction(async (tx) => {
     const existing = await tx
       .select()
       .from(ratings)
-      .where(and(eq(ratings.photoId, photoId), eq(ratings.clientFingerprint, DESK_RATING_FINGERPRINT)))
+      .where(
+        and(eq(ratings.photoId, photoId), eq(ratings.clientFingerprint, DESK_RATING_FINGERPRINT)),
+      )
       .then((res) => res[0]);
 
     if (existing) {
@@ -323,9 +538,7 @@ export async function applyDeskPhotoRating(photoId: string, rating: number) {
       .where(eq(ratings.photoId, photoId));
     const totalRatings = allRatings.length;
     const avgRating =
-      totalRatings === 0
-        ? 0
-        : allRatings.reduce((sum, row) => sum + row.rating, 0) / totalRatings;
+      totalRatings === 0 ? 0 : allRatings.reduce((sum, row) => sum + row.rating, 0) / totalRatings;
 
     await tx.update(photos).set({ avgRating, totalRatings }).where(eq(photos.id, photoId));
   });
@@ -336,8 +549,6 @@ export async function ratePhoto(args: {
   rating: number;
   clientFingerprint: string;
 }): Promise<PhotoRatingResult> {
-  await verifySession();
-
   if (!Number.isInteger(args.rating) || args.rating < 1 || args.rating > 5) {
     throw new Error('Invalid rating');
   }
@@ -349,24 +560,29 @@ export async function ratePhoto(args: {
     throw new Error('Invalid fingerprint');
   }
 
+  const photo = await db
+    .select()
+    .from(photos)
+    .where(eq(photos.id, args.photoId))
+    .then((res) => res[0]);
+  if (!photo?.galleryId) throw new ApiError(404, 'Photo not found');
+
+  const { access } = await loadGalleryAccess(photo.galleryId);
+  if (access.role !== 'photographer') {
+    throw new ApiError(404, 'Photo not found');
+  }
+
   const ip = readClientIp(await headers());
   const windowMs = 15 * 60 * 1000;
   const ipAllowed = await consumeRequestLimit(`rating:ip:${ip}`, 30, windowMs);
   const fingerprintAllowed = await consumeRequestLimit(
-    `rating:fp:${args.clientFingerprint}`,
+    `rating:fp:${PHOTOGRAPHER_RATING_FINGERPRINT}`,
     20,
     windowMs,
   );
   if (!ipAllowed || !fingerprintAllowed) {
     throw new Error('Too many rating attempts');
   }
-
-  const photo = await db
-    .select()
-    .from(photos)
-    .where(eq(photos.id, args.photoId))
-    .then((res) => res[0]);
-  if (!photo) throw new Error('Photo not found');
 
   const { avgRating, totalRatings, userRating } = await db.transaction(async (tx) => {
     const existing = await tx
@@ -375,7 +591,7 @@ export async function ratePhoto(args: {
       .where(
         and(
           eq(ratings.photoId, args.photoId),
-          eq(ratings.clientFingerprint, args.clientFingerprint),
+          eq(ratings.clientFingerprint, PHOTOGRAPHER_RATING_FINGERPRINT),
         ),
       )
       .then((res) => res[0]);
@@ -394,7 +610,7 @@ export async function ratePhoto(args: {
         await tx.insert(ratings).values({
           photoId: args.photoId,
           rating: args.rating,
-          clientFingerprint: args.clientFingerprint,
+          clientFingerprint: PHOTOGRAPHER_RATING_FINGERPRINT,
         });
         nextUserRating = args.rating;
       } catch {
@@ -404,7 +620,7 @@ export async function ratePhoto(args: {
           .where(
             and(
               eq(ratings.photoId, args.photoId),
-              eq(ratings.clientFingerprint, args.clientFingerprint),
+              eq(ratings.clientFingerprint, PHOTOGRAPHER_RATING_FINGERPRINT),
             ),
           )
           .then((res) => res[0]);
@@ -445,8 +661,6 @@ export async function updatePhotoColor(
   photoId: string,
   color?: string,
 ): Promise<PhotoColorResult | null> {
-  await verifySession();
-
   if (color !== undefined && !ALLOWED_COLORS.has(color)) {
     throw new Error('Invalid color');
   }
@@ -456,7 +670,12 @@ export async function updatePhotoColor(
     .from(photos)
     .where(eq(photos.id, photoId))
     .then((res) => res[0]);
-  if (!photo) return null;
+  if (!photo?.galleryId) return null;
+
+  const { access } = await loadGalleryAccess(photo.galleryId);
+  if (access.role !== 'photographer') {
+    return null;
+  }
 
   await db
     .update(photos)
@@ -473,14 +692,18 @@ export async function updatePhotoColor(
 export async function deletePhoto(
   photoId: string,
 ): Promise<{ galleryId: string | null; gallerySlug: string | null } | null> {
-  await requireAdmin();
-
   const photo = await db
     .select()
     .from(photos)
     .where(eq(photos.id, photoId))
     .then((res) => res[0]);
   if (!photo) return null;
+  if (!photo.galleryId) {
+    throw new ApiError(404, 'Photo not found');
+  }
+
+  const { access } = await loadGalleryAccess(photo.galleryId);
+  requirePhotographer(access, 'photo');
 
   await db.delete(photos).where(eq(photos.id, photoId));
   await db.delete(claimedStorageKeys).where(eq(claimedStorageKeys.photoId, photoId));
@@ -493,15 +716,18 @@ export async function deletePhoto(
 }
 
 export async function getPhotoDownloadUrl(photoId: string) {
-  await verifySession();
-
   const photo = await db
     .select()
     .from(photos)
     .where(eq(photos.id, photoId))
     .then((res) => res[0]);
-  if (!photo?.r2Key) {
+  if (!photo?.r2Key || !photo.galleryId) {
     throw new Error('Photo not found');
+  }
+
+  const { access } = await loadGalleryAccess(photo.galleryId);
+  if (!canDownloadOriginals(access)) {
+    throw new ApiError(404, 'Photo not found');
   }
 
   const filename = photoDownloadFilename(photo.filename, photo.r2Key);

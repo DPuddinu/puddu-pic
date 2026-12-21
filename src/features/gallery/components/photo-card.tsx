@@ -11,9 +11,28 @@ import { SELECTION_COLORS } from '@/features/gallery/lib/selection-colors';
 import { getPhotoDownloadUrlAction } from '@/features/admin/actions/photos';
 import { triggerDownload } from '@/features/gallery/lib/download';
 import { getDisplayRating } from '@/features/gallery/lib/rating';
+import { galleryChrome, type GalleryViewRole } from '@/features/gallery/lib/gallery-selection';
 
 function photoAlt(caption: string | undefined, filename: string | undefined) {
   return caption || filename || 'Photo';
+}
+
+export function PhotoWatermark({ text }: { readonly text: string }) {
+  if (!text) return null;
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+      <div className="flex size-full flex-wrap content-around justify-around gap-8 p-4 opacity-30">
+        {Array.from({ length: 12 }).map((_, index) => (
+          <span
+            key={`watermark-${String(index)}`}
+            className="rotate-[-24deg] text-sm font-medium text-white mix-blend-difference"
+          >
+            {text}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 function PhotoDownloadButton({
@@ -35,13 +54,13 @@ function PhotoDownloadButton({
 }
 
 function PhotoDeleteButton({
-  isAdmin,
+  canDelete,
   onDelete,
 }: {
-  readonly isAdmin: boolean;
+  readonly canDelete: boolean;
   readonly onDelete: () => void;
 }) {
-  if (!isAdmin) return null;
+  if (!canDelete) return null;
   return (
     <button
       type="button"
@@ -129,6 +148,8 @@ function PhotoCardFrame({
   failed,
   isSelected,
   selectionMode,
+  watermarkText,
+  missingPreview,
   onFailedChange,
   onImageClick,
 }: {
@@ -139,6 +160,8 @@ function PhotoCardFrame({
   readonly failed: boolean;
   readonly isSelected?: boolean;
   readonly selectionMode?: boolean;
+  readonly watermarkText?: string;
+  readonly missingPreview?: boolean;
   readonly onFailedChange: (failed: boolean) => void;
   readonly onImageClick?: () => void;
 }) {
@@ -153,6 +176,12 @@ function PhotoCardFrame({
           className={cn('object-cover group-hover:scale-103', isSelected && 'opacity-80')}
           onFailedChange={onFailedChange}
         />
+      ) : null}
+      {watermarkText ? <PhotoWatermark text={watermarkText} /> : null}
+      {missingPreview ? (
+        <span className="absolute bottom-2 left-2 z-20 rounded-md bg-black/70 px-2 py-0.5 text-[10px] font-medium text-white">
+          No preview
+        </span>
       ) : null}
       {failed ? null : (
         <button
@@ -231,6 +260,12 @@ interface PhotoCardProps {
   readonly color?: string;
   readonly caption?: string;
   readonly filename?: string;
+  readonly hasPreview?: boolean;
+  readonly galleryRole?: GalleryViewRole;
+  readonly mode?: string | null;
+  readonly downloadsEnabled?: number | boolean | null;
+  readonly watermarkEnabled?: number | boolean | null;
+  readonly watermarkText?: string;
   readonly isSelected?: boolean;
   readonly selectionMode?: boolean;
   readonly onImageClick?: () => void;
@@ -256,6 +291,12 @@ export function PhotoCard({
   color,
   caption,
   filename,
+  hasPreview,
+  galleryRole = 'photographer',
+  mode,
+  downloadsEnabled,
+  watermarkEnabled,
+  watermarkText,
   isSelected,
   selectionMode,
   onImageClick,
@@ -268,12 +309,18 @@ export function PhotoCard({
 }: PhotoCardProps) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const { failed, onFailedChange } = useRemoteImageFailure(imageUrl);
-  const { handleRate, handleColorSelect, handleDelete, isAdmin } = usePhotoActions(id, {
+  const { handleRate, handleColorSelect, handleDelete } = usePhotoActions(id, {
     onRateOptimistic,
     onRateConfirmed,
     onColorOptimistic,
     onColorConfirmed,
     onDeleted,
+  });
+  const chrome = galleryChrome({
+    role: galleryRole,
+    mode,
+    downloadsEnabled,
+    watermarkEnabled,
   });
 
   const handleDownload = async (e: React.MouseEvent) => {
@@ -291,8 +338,8 @@ export function PhotoCard({
         isSelected && 'ring-2 ring-primary ring-offset-2',
       )}
     >
-      <PhotoDownloadButton onDownload={handleDownload} />
-      <PhotoDeleteButton isAdmin={isAdmin} onDelete={() => setDeleteOpen(true)} />
+      {chrome.canDownload ? <PhotoDownloadButton onDownload={handleDownload} /> : null}
+      <PhotoDeleteButton canDelete={chrome.canSelect} onDelete={() => setDeleteOpen(true)} />
       <PhotoCardFrame
         imageUrl={imageUrl}
         blurDataUrl={blurDataUrl}
@@ -301,6 +348,8 @@ export function PhotoCard({
         failed={failed}
         isSelected={isSelected}
         selectionMode={selectionMode}
+        watermarkText={chrome.showWatermark ? watermarkText : undefined}
+        missingPreview={galleryRole === 'photographer' && hasPreview === false}
         onFailedChange={onFailedChange}
         onImageClick={onImageClick}
       />
@@ -313,17 +362,23 @@ export function PhotoCard({
           isSelected={isSelected}
           onSelectClick={onSelectClick}
         />
-        <div className="flex items-center justify-between">
-          <div className="space-y-1">
-            <StarRating
-              rating={getDisplayRating({ avgRating, userRating })}
-              onRate={handleRate}
-              size="sm"
-            />
-            <PhotoRatingSummary totalRatings={totalRatings} avgRating={avgRating} />
+        {chrome.canRate || chrome.canColor ? (
+          <div className="flex items-center justify-between">
+            {chrome.canRate ? (
+              <div className="space-y-1">
+                <StarRating
+                  rating={getDisplayRating({ avgRating, userRating })}
+                  onRate={handleRate}
+                  size="sm"
+                />
+                <PhotoRatingSummary totalRatings={totalRatings} avgRating={avgRating} />
+              </div>
+            ) : null}
+            {chrome.canColor ? (
+              <PhotoColorMarks color={color} onSelect={handleColorSelect} />
+            ) : null}
           </div>
-          <PhotoColorMarks color={color} onSelect={handleColorSelect} />
-        </div>
+        ) : null}
       </div>
 
       <ConfirmDialog

@@ -27,12 +27,13 @@ const archivo = Archivo({
 });
 
 const APP_NAME = 'PudduPics';
-const APP_DESCRIPTION = 'Share your best pictures with your clients';
+const APP_DESCRIPTION =
+  'Share an Easy gallery with one link, or a Pro gallery with a viewer link and a reviewer link.';
 
 export const metadata: Metadata = {
   applicationName: APP_NAME,
   title: {
-    default: APP_NAME,
+    default: 'PudduPics · Private proof galleries',
     template: `%s · ${APP_NAME}`,
   },
   description: APP_DESCRIPTION,

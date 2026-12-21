@@ -1,10 +1,13 @@
 import 'server-only';
 
-export function r2PublicUrl(key: string | null | undefined): string | null {
-  if (!key) return null;
-  const base = process.env.R2_PUBLIC_URL;
-  if (!base) return null;
-  return `${base}/${key}`;
+export function r2PublicUrl(_key: string | null | undefined): string | null {
+  return null;
+}
+
+export type GalleryImageSize = 'thumb' | 'display';
+
+export function galleryImageUrl(photoId: string, size: GalleryImageSize): string {
+  return `/api/gallery/image/${encodeURIComponent(photoId)}?size=${size}`;
 }
 
 function isWebDisplayableKey(key: string | null | undefined): boolean {
@@ -31,7 +34,8 @@ export function photoDisplayKey(photo: {
   r2Key: string | null;
   sourceKind: string | null;
 }): string | null {
-  if (photo.sourceKind === 'raw') return photo.previewR2Key;
+  if (photo.previewR2Key) return photo.previewR2Key;
+  if (photo.sourceKind === 'raw') return null;
   if (isWebDisplayableKey(photo.r2Key)) return photo.r2Key;
   return photo.previewR2Key ?? photo.r2Key;
 }

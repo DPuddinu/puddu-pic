@@ -17,8 +17,8 @@ use image::{Frame, RgbaImage};
 use puddupic_core::{
     CompressOptions, CompressProgress, CullMark, PhotoId, PhotoIndex, PhotoKind, PhotoMeta,
     RAW_EXTENSIONS, Raster, ViewFilter, classify, compress_many, copy_many, decode_fit,
-    decode_jpeg_bytes, default_compressed_dir, default_selects_dir, load_thumbs_parallel, move_many,
-    read_rating, scan_dir, write_rating,
+    decode_jpeg_bytes, default_compressed_dir, default_selects_dir, load_thumbs_parallel,
+    move_many, read_rating, scan_dir, write_rating,
 };
 use smallvec::smallvec;
 
@@ -31,15 +31,15 @@ mod text_field;
 mod toast;
 mod upload;
 
-use api::{ApiClient, login_with_env};
+use api::{ApiClient, GalleryMode, login_with_env};
 use galleries::{
-    CardRect, ClipboardMode, ConfirmDelete, GalleryBrowser, GalleryClipboard, GalleryColor,
-    GalleryMarquee, GallerySort, append_unique_photos, drag_exceeds_threshold,
+    CardRect, ClipboardMode, ConfirmDelete, GALLERY_GRID_MARGIN_ROWS, GALLERY_IMAGE_MEM_CAP,
+    GalleryBrowser, GalleryClipboard, GalleryColor, GalleryMarquee, GallerySort,
+    MAX_GALLERY_IMAGE_FETCHES, append_unique_photos, drag_exceeds_threshold,
     evict_gallery_image_map, gallery_grid_columns, gallery_list_image_keep_ids,
     gallery_open_image_keep_ids, gallery_preview_image_key, gallery_row_count,
     gallery_row_photo_range, gallery_visible_photo_range, photo_id_at, photo_ids_in_marquee,
-    prune_selection, should_load_more, GALLERY_GRID_MARGIN_ROWS, GALLERY_IMAGE_MEM_CAP,
-    MAX_GALLERY_IMAGE_FETCHES,
+    prune_selection, should_load_more,
 };
 use gallery_name::{
     DUPLICATE_GALLERY_NAME_ERROR, NOTHING_TO_UPLOAD_ERROR, is_duplicate_gallery_name,
@@ -236,6 +236,8 @@ struct AppState {
     dragging: bool,
     drag_last: Option<Point<Pixels>>,
     gallery_name: TextFieldState,
+    upload_gallery_mode: Option<GalleryMode>,
+    gallery_create_mode: Option<GalleryMode>,
     toast: ToastHost,
     api_token: Option<String>,
     api_client: Option<ApiClient>,
@@ -283,6 +285,8 @@ impl AppState {
             dragging: false,
             drag_last: None,
             gallery_name: TextFieldState::new(),
+            upload_gallery_mode: None,
+            gallery_create_mode: None,
             toast: ToastHost::new(),
             api_token: None,
             api_client: None,
@@ -551,6 +555,11 @@ impl DeskRoot {
             cx.notify();
             return;
         }
+        let Some(mode) = self.state.upload_gallery_mode else {
+            self.state.gallery_name.set_error("Choose Easy or Pro");
+            cx.notify();
+            return;
+        };
 
         let progress = Arc::new(Mutex::new(UploadProgress::new(photos.len(), name.clone())));
         let preview_warning = Arc::new(Mutex::new(None::<String>));
@@ -610,6 +619,7 @@ impl DeskRoot {
                     let outcome = publish_kept_photos(
                         &mut client,
                         &name_bg,
+                        mode,
                         &photos,
                         &progress_bg,
                         &cancel_bg,
@@ -1342,6 +1352,7 @@ impl DeskRoot {
             return;
         }
         self.state.galleries.creating = true;
+        self.state.gallery_create_mode = None;
         self.state.galleries.create.value.clear();
         self.state.galleries.create.clear_error();
         window.focus(&self.gallery_create_focus);
@@ -1353,6 +1364,7 @@ impl DeskRoot {
             return;
         }
         self.state.galleries.creating = false;
+        self.state.gallery_create_mode = None;
         self.state.galleries.create.value.clear();
         self.state.galleries.create.clear_error();
         window.focus(&self.focus_handle);
@@ -1370,6 +1382,11 @@ impl DeskRoot {
                 cx.notify();
                 return;
             }
+        };
+        let Some(mode) = self.state.gallery_create_mode else {
+            self.state.galleries.create.set_error("Choose Easy or Pro");
+            cx.notify();
+            return;
         };
         if is_duplicate_gallery_name(
             &name,
@@ -1395,7 +1412,7 @@ impl DeskRoot {
                 .background_spawn(async move {
                     let mut client = client?;
                     login_with_env(&mut client)?;
-                    let gallery = client.create_gallery(&name)?;
+                    let gallery = client.create_gallery(&name, mode)?;
                     Ok::<_, api::ApiError>((client.token().map(str::to_string), gallery))
                 })
                 .await;
@@ -1404,12 +1421,16 @@ impl DeskRoot {
                 match result {
                     Ok((token, gallery)) => {
                         this.state.remember_api_token(token);
-                        this.state.galleries.galleries_mut().insert(0, gallery.clone());
+                        this.state
+                            .galleries
+                            .galleries_mut()
+                            .insert(0, gallery.clone());
                         let galleries = this.state.galleries.galleries.as_ref().clone();
                         Self::spawn_disk_io(cx, move || {
                             gallery_data_cache::write_list(&galleries);
                         });
                         this.state.galleries.creating = false;
+                        this.state.gallery_create_mode = None;
                         this.state.galleries.create.value.clear();
                         this.state.galleries.create.clear_error();
                         this.open_gallery(gallery.id, gallery.name, cx);
@@ -2286,9 +2307,8 @@ impl DeskRoot {
     fn select_all(&mut self, cx: &mut Context<Self>) {
         if self.state.mode == Mode::Galleries {
             if let Some(open) = self.state.galleries.open.as_ref() {
-                self.state.galleries.selected = Arc::new(
-                    open.photos.iter().map(|photo| photo.id.clone()).collect(),
-                );
+                self.state.galleries.selected =
+                    Arc::new(open.photos.iter().map(|photo| photo.id.clone()).collect());
                 cx.notify();
             }
             return;
@@ -2606,7 +2626,8 @@ impl DeskRoot {
 
     fn gallery_visible_image_ids(&self) -> HashSet<String> {
         if let Some(open) = self.state.galleries.open.as_ref() {
-            let photo_ids: HashSet<&str> = open.photos.iter().map(|photo| photo.id.as_str()).collect();
+            let photo_ids: HashSet<&str> =
+                open.photos.iter().map(|photo| photo.id.as_str()).collect();
             self.gallery_card_bounds()
                 .into_iter()
                 .map(|(id, _)| id)
@@ -2661,7 +2682,12 @@ impl DeskRoot {
                     return;
                 }
                 for (id, rating) in loaded {
-                    if this.state.index.get(id).is_some_and(|meta| !meta.rating_loaded) {
+                    if this
+                        .state
+                        .index
+                        .get(id)
+                        .is_some_and(|meta| !meta.rating_loaded)
+                    {
                         this.state.index.set_rating(id, rating);
                     }
                 }
@@ -3510,6 +3536,7 @@ impl Render for DeskRoot {
             create: self.state.galleries.create.value.clone(),
             create_error: self.state.galleries.create.error.clone(),
             create_focused,
+            create_mode: self.state.gallery_create_mode,
             creating: self.state.galleries.creating,
             creating_running: self.state.galleries.creating_running,
             confirm: self.state.galleries.confirm.clone(),
@@ -3532,6 +3559,7 @@ impl Render for DeskRoot {
             progress: upload_progress,
             message: self.state.upload_message.clone(),
             kept_count,
+            mode: self.state.upload_gallery_mode,
         };
         let toast_layer = toast_overlay(&self.state.toast);
 
@@ -3544,13 +3572,15 @@ impl Render for DeskRoot {
             .bg(rgb(0x0d0d0d))
             .text_color(rgb(0xe8e6e1))
             .text_sm()
-            .key_context(if name_focused || search_focused || rename_focused || create_focused {
-                "GalleryName"
-            } else if comparing {
-                "Compare"
-            } else {
-                "Desk"
-            })
+            .key_context(
+                if name_focused || search_focused || rename_focused || create_focused {
+                    "GalleryName"
+                } else if comparing {
+                    "Compare"
+                } else {
+                    "Desk"
+                },
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, _| {
@@ -3828,23 +3858,30 @@ fn upload_sidebar(
                     el.child(div().text_xs().text_color(rgb(0xc47a70)).child(message))
                 }),
         )
+        .child(create_mode_picker(
+            "upload-gallery",
+            upload.mode,
+            upload.disabled,
+            false,
+            cx,
+        ))
         .child(
             div()
                 .id("upload-gallery")
                 .px_3()
                 .py_2()
                 .rounded_sm()
-                .bg(if upload.disabled {
+                .bg(if upload.disabled || upload.mode.is_none() {
                     rgb(0x2a2a2a)
                 } else {
                     rgb(0xe67e22)
                 })
-                .text_color(if upload.disabled {
+                .text_color(if upload.disabled || upload.mode.is_none() {
                     rgb(0x8a8680)
                 } else {
                     rgb(0x111111)
                 })
-                .when(!upload.disabled, |el| {
+                .when(!upload.disabled && upload.mode.is_some(), |el| {
                     el.cursor_pointer()
                         .hover(|h| h.bg(rgb(0xf0a04a)))
                         .on_click(cx.listener(|this, _, _, cx| this.start_upload(cx)))
@@ -3916,6 +3953,7 @@ struct UploadSidebarInfo {
     progress: Option<UploadProgress>,
     message: Option<String>,
     kept_count: usize,
+    mode: Option<GalleryMode>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5086,6 +5124,7 @@ struct GalleryUi {
     create: String,
     create_error: Option<String>,
     create_focused: bool,
+    create_mode: Option<GalleryMode>,
     creating: bool,
     creating_running: bool,
     confirm: Option<ConfirmDelete>,
@@ -5322,7 +5361,8 @@ fn gallery_stage(gallery: GalleryUi, cx: &mut Context<DeskRoot>) -> impl IntoEle
                                     }
                                 }
                                 this.prefetch_gallery_images(cx);
-                                let mut rows = Vec::with_capacity(range.end.saturating_sub(range.start));
+                                let mut rows =
+                                    Vec::with_capacity(range.end.saturating_sub(range.start));
                                 for row in range {
                                     let photo_range =
                                         gallery_row_photo_range(row, columns, photos.photos.len());
@@ -5376,14 +5416,16 @@ fn gallery_stage(gallery: GalleryUi, cx: &mut Context<DeskRoot>) -> impl IntoEle
                     .min_h_0()
                     .w_full()
                     .track_scroll(photo_scroll)
-                    .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
-                        if event.delta.pixel_delta(px(1.)).y < px(0.) {
-                            this.load_more_photos(cx);
-                        }
-                        this.prefetch_gallery_images(cx);
-                        this.evict_gallery_images();
-                        cx.notify();
-                    })),
+                    .on_scroll_wheel(cx.listener(
+                        |this, event: &ScrollWheelEvent, _, cx| {
+                            if event.delta.pixel_delta(px(1.)).y < px(0.) {
+                                this.load_more_photos(cx);
+                            }
+                            this.prefetch_gallery_images(cx);
+                            this.evict_gallery_images();
+                            cx.notify();
+                        },
+                    )),
                 )
             })
             .when(open.loading, |el| {
@@ -5690,11 +5732,9 @@ fn gallery_sidebar(
                         rgb(0x111111)
                     })
                     .when(!creating_running, |el| {
-                        el.cursor_pointer()
-                            .hover(|h| h.bg(rgb(0xf0a04a)))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.start_new_gallery(window, cx)
-                            }))
+                        el.cursor_pointer().hover(|h| h.bg(rgb(0xf0a04a))).on_click(
+                            cx.listener(|this, _, window, cx| this.start_new_gallery(window, cx)),
+                        )
                     })
                     .child(if creating_running {
                         "Creating…"
@@ -5912,6 +5952,95 @@ fn gallery_text_field(
         })
 }
 
+fn create_mode_picker(
+    id_prefix: &'static str,
+    mode: Option<GalleryMode>,
+    disabled: bool,
+    for_create: bool,
+    cx: &mut Context<DeskRoot>,
+) -> impl IntoElement {
+    let helper = match mode {
+        Some(GalleryMode::Easy) => {
+            "One link. People can look and download. A username is enough to choose."
+        }
+        Some(GalleryMode::Pro) => "A look-only viewer link, and a reviewer link with a password.",
+        None => "Choose Easy or Pro.",
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().text_xs().text_color(rgb(0x9a968e)).child("Mode"))
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(create_mode_button(
+                    id_prefix,
+                    GalleryMode::Easy,
+                    mode == Some(GalleryMode::Easy),
+                    disabled,
+                    for_create,
+                    cx,
+                ))
+                .child(create_mode_button(
+                    id_prefix,
+                    GalleryMode::Pro,
+                    mode == Some(GalleryMode::Pro),
+                    disabled,
+                    for_create,
+                    cx,
+                )),
+        )
+        .child(div().text_xs().text_color(rgb(0x9a968e)).child(helper))
+}
+
+fn create_mode_button(
+    id_prefix: &'static str,
+    mode: GalleryMode,
+    selected: bool,
+    disabled: bool,
+    for_create: bool,
+    cx: &mut Context<DeskRoot>,
+) -> impl IntoElement {
+    let label = match mode {
+        GalleryMode::Easy => "Easy",
+        GalleryMode::Pro => "Pro",
+    };
+    div()
+        .id(SharedString::from(format!(
+            "{id_prefix}-mode-{}",
+            mode.as_str()
+        )))
+        .px_3()
+        .py_1()
+        .rounded_sm()
+        .bg(if selected {
+            rgb(0xe67e22)
+        } else {
+            rgb(0x2a2a2a)
+        })
+        .text_color(if selected {
+            rgb(0x111111)
+        } else {
+            rgb(0xe8e6e1)
+        })
+        .when(!disabled, |el| {
+            el.cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if for_create {
+                        this.state.gallery_create_mode = Some(mode);
+                        this.state.galleries.create.clear_error();
+                    } else {
+                        this.state.upload_gallery_mode = Some(mode);
+                        this.state.gallery_name.clear_error();
+                    }
+                    cx.notify();
+                }))
+        })
+        .child(label)
+}
+
 fn create_gallery_overlay(
     gallery: GalleryUi,
     create_focus: FocusHandle,
@@ -5963,6 +6092,13 @@ fn create_gallery_overlay(
                     GalleryField::Create,
                     cx,
                 ))
+                .child(create_mode_picker(
+                    "create-gallery",
+                    gallery.create_mode,
+                    creating_running,
+                    true,
+                    cx,
+                ))
                 .child(
                     div()
                         .flex()
@@ -5985,22 +6121,20 @@ fn create_gallery_overlay(
                                 .id("create-gallery-submit")
                                 .px_3()
                                 .py_1()
-                                .bg(if creating_running {
+                                .bg(if creating_running || gallery.create_mode.is_none() {
                                     rgb(0x2a2a2a)
                                 } else {
                                     rgb(0xe67e22)
                                 })
-                                .text_color(if creating_running {
+                                .text_color(if creating_running || gallery.create_mode.is_none() {
                                     rgb(0x8a8680)
                                 } else {
                                     rgb(0x111111)
                                 })
-                                .when(!creating_running, |el| {
-                                    el.cursor_pointer()
-                                        .hover(|h| h.bg(rgb(0xf0a04a)))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.save_new_gallery(cx)
-                                        }))
+                                .when(!creating_running && gallery.create_mode.is_some(), |el| {
+                                    el.cursor_pointer().hover(|h| h.bg(rgb(0xf0a04a))).on_click(
+                                        cx.listener(|this, _, _, cx| this.save_new_gallery(cx)),
+                                    )
                                 })
                                 .child(if creating_running {
                                     "Creating…"

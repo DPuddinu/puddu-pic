@@ -2,7 +2,7 @@ import 'server-only';
 
 import { cacheLife, cacheTag } from 'next/cache';
 import { and, asc, desc, sql } from 'drizzle-orm';
-import { photoDisplayKey, photoThumbKey, r2PublicUrl } from '@/data/media';
+import { galleryImageUrl, photoDisplayKey, photoThumbKey } from '@/data/media';
 import { galleryPhotoFilterConditions } from '@/data/photo-filters';
 import { db } from '@/db';
 import { photos } from '@/db/schema';
@@ -14,7 +14,27 @@ export type PhotoPage = {
   totalCount: number;
 };
 
-export async function getCachedPhotosPaginated(args: {
+type CachedPhotoDto = {
+  id: string;
+  previewR2Key: string | null;
+  r2Key: string | null;
+  sourceKind: string | null;
+  blurDataUrl: string | null;
+  avgRating: number;
+  userRating: number;
+  totalRatings: number;
+  color: string | null;
+  caption: string | null;
+  filename: string | null;
+};
+
+type CachedPhotoPage = {
+  page: CachedPhotoDto[];
+  hasMore: boolean;
+  totalCount: number;
+};
+
+async function getCachedPhotoKeysPaginated(args: {
   galleryId: string;
   limit: number;
   offset: number;
@@ -22,7 +42,7 @@ export async function getCachedPhotosPaginated(args: {
   minRating?: number;
   color?: string;
   searchTerm?: string;
-}): Promise<PhotoPage> {
+}): Promise<CachedPhotoPage> {
   'use cache';
   cacheTag(
     `photos-${args.galleryId}`,
@@ -56,8 +76,9 @@ export async function getCachedPhotosPaginated(args: {
   return {
     page: results.map((photo) => ({
       id: photo.id,
-      url: r2PublicUrl(photoDisplayKey(photo)),
-      thumbUrl: r2PublicUrl(photoThumbKey(photo)),
+      previewR2Key: photo.previewR2Key,
+      r2Key: photo.r2Key,
+      sourceKind: photo.sourceKind,
       blurDataUrl: photo.blurDataUrl,
       avgRating: photo.avgRating ?? 0,
       userRating: 0,
@@ -69,4 +90,37 @@ export async function getCachedPhotosPaginated(args: {
     hasMore: results.length === limit,
     totalCount: Number(countRows[0]?.count ?? 0),
   };
+}
+
+function photoPageWithImageUrls(cached: CachedPhotoPage): PhotoPage {
+  return {
+    page: cached.page.map((photo) => ({
+      id: photo.id,
+      url: photoDisplayKey(photo) ? galleryImageUrl(photo.id, 'display') : null,
+      thumbUrl: photoThumbKey(photo) ? galleryImageUrl(photo.id, 'thumb') : null,
+      blurDataUrl: photo.blurDataUrl,
+      avgRating: photo.avgRating,
+      userRating: photo.userRating,
+      totalRatings: photo.totalRatings,
+      color: photo.color,
+      caption: photo.caption,
+      filename: photo.filename,
+      hasPreview: Boolean(photo.previewR2Key),
+    })),
+    hasMore: cached.hasMore,
+    totalCount: cached.totalCount,
+  };
+}
+
+export async function getCachedPhotosPaginated(args: {
+  galleryId: string;
+  limit: number;
+  offset: number;
+  sortOrder?: string;
+  minRating?: number;
+  color?: string;
+  searchTerm?: string;
+}): Promise<PhotoPage> {
+  const cached = await getCachedPhotoKeysPaginated(args);
+  return photoPageWithImageUrls(cached);
 }

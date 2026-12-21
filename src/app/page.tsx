@@ -6,9 +6,9 @@ import { FeatureFilter } from '@/features/home/components/feature-filter';
 import { FeatureDownload } from '@/features/home/components/feature-download';
 
 export const metadata: Metadata = {
-  title: { absolute: 'PudduPics · Every frame, yours to pick' },
+  title: { absolute: 'PudduPics · Private proof galleries' },
   description:
-    'Your photos in one private link. Rate and tag your favourites, filter down to the keepers, and download them at full resolution.',
+    'Share an Easy gallery with one link, or a Pro gallery with a viewer link and a reviewer link.',
 };
 
 export default function Home() {

@@ -2,7 +2,7 @@ import 'server-only';
 
 import { cacheLife, cacheTag } from 'next/cache';
 import { desc, eq, inArray, sql } from 'drizzle-orm';
-import { photoThumbKey, r2PublicUrl } from '@/data/media';
+import { galleryImageUrl, photoThumbKey } from '@/data/media';
 import { isBlurDataUrl } from '@/shared/lib/blur-data-url';
 import { db } from '@/db';
 import { galleries, photos } from '@/db/schema';
@@ -44,6 +44,7 @@ export async function listGalleriesWithPreviews(): Promise<GalleryListItem[]> {
       .groupBy(photos.galleryId),
     db
       .select({
+        id: photos.id,
         galleryId: photos.galleryId,
         previewR2Key: photos.previewR2Key,
         r2Key: photos.r2Key,
@@ -76,9 +77,7 @@ export async function listGalleriesWithPreviews(): Promise<GalleryListItem[]> {
       .map((row) => [row.galleryId as string, Number(row.photoCount)]),
   );
   const previews = new Map(
-    previewRows
-      .filter((row) => row.galleryId)
-      .map((row) => [row.galleryId as string, row]),
+    previewRows.filter((row) => row.galleryId).map((row) => [row.galleryId as string, row]),
   );
 
   return allGalleries.map((gallery) => {
@@ -90,7 +89,8 @@ export async function listGalleriesWithPreviews(): Promise<GalleryListItem[]> {
       slug: gallery.slug,
       createdAt: gallery.createdAt.toISOString(),
       photoCount: counts.get(gallery.id) ?? 0,
-      previewUrl: firstPhoto ? r2PublicUrl(photoThumbKey(firstPhoto)) : null,
+      previewUrl:
+        firstPhoto && photoThumbKey(firstPhoto) ? galleryImageUrl(firstPhoto.id, 'thumb') : null,
       previewBlurDataUrl:
         firstPhoto?.blurDataUrl && isBlurDataUrl(firstPhoto.blurDataUrl)
           ? firstPhoto.blurDataUrl

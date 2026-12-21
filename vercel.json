@@ -1,4 +1,4 @@
 {
-  "buildCommand": "bunx drizzle-kit push --force && next build",
+  "buildCommand": "bun run db:push && bun scripts/migrate-proofing.ts && bun scripts/backfill-previews.ts && next build",
   "ignoreCommand": "node scripts/vercel-ignore-build.mjs"
 }

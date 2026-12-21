@@ -111,3 +111,25 @@ export async function clearAdminSession() {
   cookieStore.delete('admin_token');
   return { success: true as const };
 }
+
+export {
+  SHARE_SESSION_COOKIE,
+  REVIEWER_UNLOCK_COOKIE,
+  SHARE_SESSION_TTL_SECONDS,
+  REVIEWER_UNLOCK_TTL_SECONDS,
+  signShareSession,
+  signReviewerUnlock,
+  readShareSessionToken,
+  readReviewerUnlockToken,
+  readShareSession,
+  readReviewerUnlock,
+  setShareSessionCookie,
+  setReviewerUnlockCookie,
+  clearShareSessionCookie,
+  clearReviewerUnlockCookie,
+} from '@/data/share-session';
+export type {
+  ShareSessionRole,
+  ShareSessionPayload,
+  ReviewerUnlockPayload,
+} from '@/data/share-session';

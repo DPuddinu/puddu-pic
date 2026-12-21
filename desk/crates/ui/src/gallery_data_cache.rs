@@ -516,10 +516,7 @@ mod tests {
         let dir = temp_dir("images");
         let now = 3_000_000;
         write_image_in(&dir, "p1", &[0xff, 0xd8, 0xff, 0xd9], now).unwrap();
-        assert_eq!(
-            read_image_in(&dir, "p1").unwrap(),
-            [0xff, 0xd8, 0xff, 0xd9]
-        );
+        assert_eq!(read_image_in(&dir, "p1").unwrap(), [0xff, 0xd8, 0xff, 0xd9]);
         clear_in(&dir);
         assert!(read_image_in(&dir, "p1").is_none());
     }

@@ -24,6 +24,16 @@ describe('gallery-photos helpers', () => {
     expect(mapped.color).toBe('red');
     expect(
       mapGalleryPhotoDto({
+        id: 'missing',
+        url: '/api/gallery/image/missing?size=display',
+        avgRating: 0,
+        userRating: 0,
+        totalRatings: 0,
+        hasPreview: false,
+      }).hasPreview,
+    ).toBe(false);
+    expect(
+      mapGalleryPhotoDto({
         id: 'bad',
         url: 'https://example.com/b.jpg',
         avgRating: 0,

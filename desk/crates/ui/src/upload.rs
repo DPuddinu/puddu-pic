@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::{ColorType, ImageEncoder};
-use puddupic_core::{decode_fit, read_rating, PhotoKind};
+use puddupic_core::{PhotoKind, decode_fit, read_rating};
 use rayon::prelude::*;
 
-use crate::api::{login_with_env, ApiClient};
+use crate::api::{ApiClient, GalleryMode, login_with_env};
 use crate::gallery_name::{
     content_type_for_filename, is_duplicate_gallery_name, validate_gallery_name,
 };
@@ -84,6 +84,7 @@ pub enum UploadOutcome {
 pub fn publish_kept_photos(
     client: &mut ApiClient,
     gallery_name: &str,
+    mode: GalleryMode,
     photos: &[KeptPhoto],
     progress: &Arc<Mutex<UploadProgress>>,
     cancel: &AtomicBool,
@@ -106,7 +107,7 @@ pub fn publish_kept_photos(
     if is_duplicate_gallery_name(&name, galleries.iter().map(|gallery| gallery.name.as_str())) {
         return UploadOutcome::DuplicateName;
     }
-    let gallery = match client.create_gallery(&name) {
+    let gallery = match client.create_gallery(&name, mode) {
         Ok(gallery) => gallery,
         Err(err) if err.is_conflict() => return UploadOutcome::DuplicateName,
         Err(err) => return UploadOutcome::Failed(err.message),
@@ -178,29 +179,45 @@ fn upload_photos_to_gallery(
 
     std::thread::scope(|scope| {
         for _ in 0..workers {
-            scope.spawn(|| loop {
-                if cancel.load(Ordering::Relaxed) {
-                    break;
-                }
-                if first_error.lock().ok().is_some_and(|guard| guard.is_some()) {
-                    break;
-                }
-                let index = next_idx.fetch_add(1, Ordering::Relaxed);
-                if index >= photos.len() {
-                    break;
-                }
-                let photo = &photos[index];
-                let filename = photo
-                    .path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| format!("photo-{index}"));
-                if let Ok(mut guard) = progress.lock() {
-                    guard.current_filename = filename.clone();
-                }
-                let size = match original_size(&photo.path, &filename) {
-                    Ok(size) => size,
-                    Err(err) => {
+            scope.spawn(|| {
+                loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if first_error.lock().ok().is_some_and(|guard| guard.is_some()) {
+                        break;
+                    }
+                    let index = next_idx.fetch_add(1, Ordering::Relaxed);
+                    if index >= photos.len() {
+                        break;
+                    }
+                    let photo = &photos[index];
+                    let filename = photo
+                        .path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| format!("photo-{index}"));
+                    if let Ok(mut guard) = progress.lock() {
+                        guard.current_filename = filename.clone();
+                    }
+                    let size = match original_size(&photo.path, &filename) {
+                        Ok(size) => size,
+                        Err(err) => {
+                            if let Ok(mut guard) = first_error.lock() {
+                                if guard.is_none() {
+                                    *guard = Some(err);
+                                }
+                            }
+                            break;
+                        }
+                    };
+                    let Some(_permit) = inflight.acquire(size, cancel, &first_error) else {
+                        break;
+                    };
+                    let uploaded =
+                        upload_one(client, gallery_id, photo, &filename, size, preview_warning);
+                    drop(_permit);
+                    if let Err(err) = uploaded {
                         if let Ok(mut guard) = first_error.lock() {
                             if guard.is_none() {
                                 *guard = Some(err);
@@ -208,24 +225,10 @@ fn upload_photos_to_gallery(
                         }
                         break;
                     }
-                };
-                let Some(_permit) = inflight.acquire(size, cancel, &first_error) else {
-                    break;
-                };
-                let uploaded =
-                    upload_one(client, gallery_id, photo, &filename, size, preview_warning);
-                drop(_permit);
-                if let Err(err) = uploaded {
-                    if let Ok(mut guard) = first_error.lock() {
-                        if guard.is_none() {
-                            *guard = Some(err);
-                        }
+                    let done = done_count.fetch_add(1, Ordering::Relaxed) + 1;
+                    if let Ok(mut guard) = progress.lock() {
+                        guard.done = done;
                     }
-                    break;
-                }
-                let done = done_count.fetch_add(1, Ordering::Relaxed) + 1;
-                if let Ok(mut guard) = progress.lock() {
-                    guard.done = done;
                 }
             });
         }

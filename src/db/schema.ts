@@ -1,4 +1,12 @@
-import { sqliteTable, text, integer, real, uniqueIndex, index } from 'drizzle-orm/sqlite-core';
+import {
+  sqliteTable,
+  text,
+  integer,
+  real,
+  uniqueIndex,
+  index,
+  type AnySQLiteColumn,
+} from 'drizzle-orm/sqlite-core';
 import { createId } from '@paralleldrive/cuid2';
 
 export const galleries = sqliteTable('galleries', {
@@ -10,6 +18,22 @@ export const galleries = sqliteTable('galleries', {
   createdAt: integer('created_at', { mode: 'timestamp' })
     .notNull()
     .$defaultFn(() => new Date()),
+  status: text('status').notNull().default('proof'),
+  mode: text('mode').notNull(),
+  easyToken: text('easy_token').unique(),
+  viewerToken: text('viewer_token').unique(),
+  reviewerToken: text('reviewer_token').unique(),
+  deliveryToken: text('delivery_token').unique(),
+  reviewerPasswordHash: text('reviewer_password_hash'),
+  reviewerUnlockVersion: integer('reviewer_unlock_version').notNull().default(1),
+  downloadsEnabled: integer('downloads_enabled').notNull().default(0),
+  watermarkEnabled: integer('watermark_enabled').notNull().default(0),
+  watermarkText: text('watermark_text'),
+  pickLimit: integer('pick_limit'),
+  sourceProofGalleryId: text('source_proof_gallery_id').references(
+    (): AnySQLiteColumn => galleries.id,
+    { onDelete: 'set null' },
+  ),
 });
 
 export const photos = sqliteTable(

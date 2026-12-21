@@ -9,10 +9,12 @@ export class ApiError extends Error {
   }
 }
 
-function requestHasAdminCookie(request: Request) {
+function requestHasSessionCookie(request: Request) {
   const cookie = request.headers.get('cookie');
   if (!cookie) return false;
-  return /(?:^|;\s*)admin_token=/.test(cookie);
+  return /(?:^|;\s*)(?:admin_token|share_session|reviewer_unlock|reviewer_session)=/.test(
+    cookie,
+  );
 }
 
 function requestSourceHost(request: Request) {
@@ -46,7 +48,7 @@ export async function assertMutationAllowed(request: Request) {
     return;
   }
   const bearer = readBearerToken(request.headers.get('authorization'));
-  const hasCookie = requestHasAdminCookie(request);
+  const hasCookie = requestHasSessionCookie(request);
   if (bearer && !hasCookie) {
     return;
   }

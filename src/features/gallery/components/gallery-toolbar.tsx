@@ -1,14 +1,16 @@
 'use client';
 
 import { CheckSquare, Copy, Download, Pencil, Save, Trash2 } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { Button } from '@/shared/ui/button';
 import { UploadButton } from '@/features/admin/components/upload-button';
 import { SortPopover, type SortOrder } from '@/features/gallery/components/sort-popover';
 import { FilterSheet, type FilterState } from '@/features/gallery/components/filter-sheet';
+import { galleryChrome, type GalleryViewRole } from '@/features/gallery/lib/gallery-selection';
 
 interface GalleryTitleProps {
   readonly galleryName?: string;
-  readonly role: 'admin' | 'viewer';
+  readonly galleryRole: GalleryViewRole;
   readonly editMode: 'viewing' | 'editing';
   readonly galleryNameInput: string;
   readonly saving: boolean;
@@ -21,7 +23,7 @@ interface GalleryTitleProps {
 
 function GalleryTitle({
   galleryName,
-  role,
+  galleryRole,
   editMode,
   galleryNameInput,
   saving,
@@ -31,6 +33,7 @@ function GalleryTitle({
   onCancelEditGalleryName,
   onStartEditGalleryName,
 }: GalleryTitleProps) {
+  const chrome = galleryChrome({ role: galleryRole });
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-2">
@@ -54,7 +57,7 @@ function GalleryTitle({
         ) : (
           <h2 className="text-2xl font-bold tracking-tight">{galleryName}</h2>
         )}
-        {role === 'admin' && (
+        {chrome.canEditName && (
           <Button
             type="button"
             variant="ghost"
@@ -84,7 +87,9 @@ function GalleryTitle({
 
 interface GalleryActionsProps {
   readonly galleryId?: string;
-  readonly role: 'admin' | 'viewer';
+  readonly galleryRole: GalleryViewRole;
+  readonly mode?: string | null;
+  readonly downloadsEnabled?: number | boolean | null;
   readonly selectedCount: number;
   readonly downloadDisabled: boolean;
   readonly downloadLabel: string;
@@ -92,6 +97,7 @@ interface GalleryActionsProps {
   readonly sortOrder: SortOrder;
   readonly hasActiveFilter: boolean;
   readonly selectionMode: boolean;
+  readonly shareControl?: ReactNode;
   readonly onCopySelection: () => void;
   readonly onDeleteSelected: () => void;
   readonly onUploadComplete: () => void;
@@ -103,7 +109,9 @@ interface GalleryActionsProps {
 
 function GalleryActions({
   galleryId,
-  role,
+  galleryRole,
+  mode,
+  downloadsEnabled,
   selectedCount,
   downloadDisabled,
   downloadLabel,
@@ -111,6 +119,7 @@ function GalleryActions({
   sortOrder,
   hasActiveFilter,
   selectionMode,
+  shareControl,
   onCopySelection,
   onDeleteSelected,
   onUploadComplete,
@@ -119,37 +128,41 @@ function GalleryActions({
   onFiltersChange,
   onSortChange,
 }: GalleryActionsProps) {
+  const chrome = galleryChrome({ role: galleryRole, mode, downloadsEnabled });
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
-      {hasActiveFilter && (
+      {chrome.canCopyFilenames && hasActiveFilter && (
         <Button variant="secondary" size="sm" className="h-9" onClick={onCopySelection}>
           <Copy className="mr-2 size-4" />
           <span className="hidden sm:inline">Copy Selection String</span>
           <span className="sm:hidden">Copy</span>
         </Button>
       )}
-      {selectedCount > 0 && role === 'admin' && (
+      {selectedCount > 0 && chrome.canSelect && (
         <Button variant="destructive" size="sm" className="h-9" onClick={onDeleteSelected}>
           <Trash2 className="mr-2 size-4" />
           <span className="hidden sm:inline">Delete Selected</span>
           <span className="sm:hidden">Delete</span>
         </Button>
       )}
-      {role === 'admin' && (
+      {chrome.canUpload && (
         <UploadButton galleryId={galleryId} onUploadComplete={onUploadComplete} />
       )}
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="h-9 gap-2 px-3"
-        onClick={onDownloadAll}
-        disabled={downloadDisabled}
-      >
-        <Download className="size-4" />
-        <span>{downloadLabel}</span>
-      </Button>
-      {role === 'admin' && (
+      {chrome.canUpload ? shareControl : null}
+      {chrome.canDownload && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-9 gap-2 px-3"
+          onClick={onDownloadAll}
+          disabled={downloadDisabled}
+        >
+          <Download className="size-4" />
+          <span>{downloadLabel}</span>
+        </Button>
+      )}
+      {chrome.canSelect && (
         <Button
           type="button"
           variant={selectionMode ? 'secondary' : 'outline'}
@@ -162,7 +175,7 @@ function GalleryActions({
           <span>Select</span>
         </Button>
       )}
-      <FilterSheet filters={filters} onFiltersChange={onFiltersChange} />
+      {chrome.canFilter && <FilterSheet filters={filters} onFiltersChange={onFiltersChange} />}
       <SortPopover value={sortOrder} onChange={onSortChange} />
     </div>
   );
@@ -171,7 +184,9 @@ function GalleryActions({
 interface GalleryToolbarProps {
   readonly galleryName?: string;
   readonly galleryId?: string;
-  readonly role: 'admin' | 'viewer';
+  readonly galleryRole: GalleryViewRole;
+  readonly mode?: string | null;
+  readonly downloadsEnabled?: number | boolean | null;
   readonly editMode: 'viewing' | 'editing';
   readonly galleryNameInput: string;
   readonly saving: boolean;
@@ -182,6 +197,7 @@ interface GalleryToolbarProps {
   readonly sortOrder: SortOrder;
   readonly hasActiveFilter: boolean;
   readonly selectionMode: boolean;
+  readonly shareControl?: ReactNode;
   readonly onGalleryNameInputChange: (value: string) => void;
   readonly onSaveGalleryName: () => void;
   readonly onCancelEditGalleryName: () => void;
@@ -200,7 +216,7 @@ export function GalleryToolbar(props: GalleryToolbarProps) {
     <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
       <GalleryTitle
         galleryName={props.galleryName}
-        role={props.role}
+        galleryRole={props.galleryRole}
         editMode={props.editMode}
         galleryNameInput={props.galleryNameInput}
         saving={props.saving}
@@ -212,7 +228,9 @@ export function GalleryToolbar(props: GalleryToolbarProps) {
       />
       <GalleryActions
         galleryId={props.galleryId}
-        role={props.role}
+        galleryRole={props.galleryRole}
+        mode={props.mode}
+        downloadsEnabled={props.downloadsEnabled}
         selectedCount={props.selectedCount}
         downloadDisabled={props.downloadDisabled}
         downloadLabel={props.downloadLabel}
@@ -220,6 +238,7 @@ export function GalleryToolbar(props: GalleryToolbarProps) {
         sortOrder={props.sortOrder}
         hasActiveFilter={props.hasActiveFilter}
         selectionMode={props.selectionMode}
+        shareControl={props.shareControl}
         onCopySelection={props.onCopySelection}
         onDeleteSelected={props.onDeleteSelected}
         onUploadComplete={props.onUploadComplete}

@@ -20,14 +20,14 @@ export function GalleryLinkForm({ label, className }: GalleryLinkFormProps) {
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const slug = parseGalleryLink(value);
-    if (!slug) {
+    const path = parseGalleryLink(value);
+    if (!path) {
       setError(
-        'That doesn’t look like a gallery link. Paste the full link, or the name after /gallery/.',
+        'That doesn’t look like a gallery link. Paste the full link, including /e/, /v/, /r/, /d/, or /gallery/.',
       );
       return;
     }
-    router.push(`/gallery/${slug}`);
+    router.push(path);
   };
 
   return (
@@ -43,7 +43,7 @@ export function GalleryLinkForm({ label, className }: GalleryLinkFormProps) {
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}
-          placeholder="…/gallery/your-gallery-name"
+          placeholder="…/e/your-gallery-link"
           value={value}
           onChange={(event) => {
             setValue(event.target.value);

@@ -3,6 +3,7 @@ import 'server-only';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { jwtSecretBytes } from '@/data/auth-crypto';
+import { verifySession } from '@/data/session';
 
 const COOKIE_NAME = 'gallery_fp';
 const FINGERPRINT_ID_RE =
@@ -41,6 +42,11 @@ export async function readGalleryFingerprintId() {
 }
 
 export async function issueGalleryFingerprint() {
+  const session = await verifySession();
+  if (!session.isAdmin) {
+    throw new Error('Unauthorized');
+  }
+
   const existing = await readGalleryFingerprintId();
   if (existing) {
     const token = (await cookies()).get(COOKIE_NAME)?.value;

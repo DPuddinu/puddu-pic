@@ -38,6 +38,10 @@ function acceptedBlurDataUrl(blurDataUrlProp: string | undefined) {
   return blurDataUrlProp;
 }
 
+function galleryImageNeedsCookies(src: string) {
+  return src.startsWith('/api/gallery/image/');
+}
+
 function remoteImageIsPending(
   skeleton: boolean,
   blurDataUrl: string | undefined,
@@ -149,6 +153,7 @@ export function RemoteImage({
           quality={quality}
           priority={priority}
           draggable={draggable}
+          unoptimized={galleryImageNeedsCookies(src)}
           {...(blurDataUrl ? { placeholder: 'blur' as const, blurDataURL: blurDataUrl } : {})}
           onLoad={() => setLoaded(true)}
           onError={handleError}

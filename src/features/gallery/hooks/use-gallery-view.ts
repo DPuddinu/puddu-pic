@@ -14,6 +14,7 @@ import {
   getGalleryBySlugAction,
   updateGalleryNameAction,
 } from '@/features/admin/actions/galleries';
+import { getShareGalleryAction } from '@/features/gallery/actions/get-share-gallery';
 import {
   listPhotosPaginatedAction,
   listFilteredPhotoFilenamesAction,
@@ -31,16 +32,40 @@ import {
 import type { SortOrder } from '@/features/gallery/components/sort-popover';
 import type { FilterState } from '@/features/gallery/components/filter-sheet';
 import {
+  galleryChrome,
+  galleryRoleFromPath,
   gallerySelectionHotkey,
+  galleryWatermarkLabel,
   hasActiveGalleryFilter,
   joinFilenamesCsv,
+  parseShareGalleryPath,
+  type GalleryViewRole,
 } from '@/features/gallery/lib/gallery-selection';
 
 export type { GalleryPhoto };
 
 const ITEMS_PER_PAGE = 12;
 
-type GallerySeed = { id?: string; _id?: string; name?: string } | null | undefined;
+type GallerySeed =
+  | {
+      id?: string;
+      _id?: string;
+      name?: string;
+      slug?: string;
+      mode?: string;
+      status?: string;
+      downloadsEnabled?: number;
+      watermarkEnabled?: number;
+      watermarkText?: string | null;
+      pickLimit?: number | null;
+      easyToken?: string | null;
+      viewerToken?: string | null;
+      reviewerToken?: string | null;
+      deliveryToken?: string | null;
+      hasReviewerPassword?: boolean;
+    }
+  | null
+  | undefined;
 
 function resolveSeedGallery(
   gallerySlug: string | undefined,
@@ -102,9 +127,11 @@ function visibleGalleryPhotos(
 
 function galleryViewIsLoading(
   gallerySlug: string | undefined,
+  sharePath: boolean,
   hasFetchedGallery: boolean,
   gallery: GallerySeed,
 ) {
+  if (sharePath) return !hasFetchedGallery;
   return Boolean(gallerySlug) && !hasFetchedGallery && gallery === undefined;
 }
 
@@ -117,11 +144,15 @@ export function useGalleryView(
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const galleryScrollYRef = useRef(0);
+  const shareRoute = parseShareGalleryPath(pathname);
+  const shareKind = shareRoute?.kind;
+  const shareToken = shareRoute?.token;
+  const role: GalleryViewRole = galleryRoleFromPath(pathname) ?? 'photographer';
 
   const seededGallery = seededGalleryView(gallerySlug, initialGallery, pendingGallery);
   const [gallery, setGallery] = useState<GallerySeed>(seededGallery.gallery);
   const [galleryLoadState, setGalleryLoadState] = useState<'idle' | 'loading' | 'done'>(
-    seededGallery.galleryLoadState,
+    shareRoute ? 'loading' : seededGallery.galleryLoadState,
   );
   const [photos, setPhotos] = useState<GalleryPhoto[]>([]);
   const [status, setStatus] = useState<
@@ -141,14 +172,15 @@ export function useGalleryView(
   const photosRef = useRef(photos);
   const filteredPhotosRef = useRef<GalleryPhoto[]>([]);
   const loadGenerationRef = useRef(0);
-  const [prevGallerySlug, setPrevGallerySlug] = useState(gallerySlug);
+  const galleryLoadKey = shareKind && shareToken ? `${shareKind}:${shareToken}` : gallerySlug;
+  const [prevGalleryLoadKey, setPrevGalleryLoadKey] = useState(galleryLoadKey);
 
-  if (prevGallerySlug !== gallerySlug) {
+  if (prevGalleryLoadKey !== galleryLoadKey) {
     const nextSeed = seededGalleryView(gallerySlug, initialGallery, pendingGallery);
-    setPrevGallerySlug(gallerySlug);
+    setPrevGalleryLoadKey(galleryLoadKey);
     setGallery(nextSeed.gallery);
     setGalleryNameInput(nextSeed.galleryNameInput);
-    setGalleryLoadState(nextSeed.galleryLoadState);
+    setGalleryLoadState(shareRoute ? 'loading' : nextSeed.galleryLoadState);
     setPhotos([]);
     setFilteredTotalCount(0);
     setStatus('LoadingFirstPage');
@@ -156,7 +188,11 @@ export function useGalleryView(
     setSelectionMode(false);
   }
 
-  const { sortOrder, searchTerm, photoIdFromUrl, filters } = readGalleryQuery(searchParams);
+  const query = readGalleryQuery(searchParams);
+  const sortOrder = query.sortOrder;
+  const searchTerm = query.searchTerm;
+  const photoIdFromUrl = query.photoIdFromUrl;
+  const filters = role === 'photographer' ? query.filters : { minRating: null, color: null };
   const deferredSearchTerm = useDeferredValue(searchTerm);
 
   const galleryId = gallery?.id || gallery?._id;
@@ -249,6 +285,27 @@ export function useGalleryView(
   }, [photos]);
 
   useEffect(() => {
+    if (shareKind && shareToken) {
+      let cancelled = false;
+      getShareGalleryAction({ token: shareToken, kind: shareKind }).then(
+        (g) => {
+          if (cancelled) return;
+          setGallery(g);
+          setGalleryNameInput(g?.name ?? '');
+          setGalleryLoadState('done');
+        },
+        () => {
+          if (cancelled) return;
+          setGallery(null);
+          setGalleryLoadState('done');
+        },
+      );
+
+      return () => {
+        cancelled = true;
+      };
+    }
+
     if (!gallerySlug) return;
 
     let cancelled = false;
@@ -269,7 +326,7 @@ export function useGalleryView(
     return () => {
       cancelled = true;
     };
-  }, [gallerySlug]);
+  }, [gallerySlug, shareKind, shareToken]);
 
   const onLoadFirstPage = useEffectEvent(() => {
     void loadPhotos(true);
@@ -518,7 +575,7 @@ export function useGalleryView(
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!isAdmin) return;
+      if (role !== 'photographer') return;
       const hotkey = gallerySelectionHotkey(event);
       if (!hotkey) return;
 
@@ -535,10 +592,10 @@ export function useGalleryView(
     return () => {
       globalThis.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isAdmin]);
+  }, [role]);
 
   async function handleCopySelectionString() {
-    if (!galleryId || !hasActiveFilter) return;
+    if (role !== 'photographer' || !galleryId || !hasActiveFilter) return;
     if (!navigator.clipboard) {
       toast.error('Clipboard is not available');
       return;
@@ -564,6 +621,15 @@ export function useGalleryView(
 
   async function handleDownloadAll() {
     if (!galleryId || isDownloadingAll) return;
+    if (
+      !galleryChrome({
+        role,
+        mode: gallery?.mode,
+        downloadsEnabled: gallery?.downloadsEnabled,
+      }).canDownload
+    ) {
+      return;
+    }
 
     if (filteredTotalCount === 0) {
       toast.error('No photos to download');
@@ -624,13 +690,31 @@ export function useGalleryView(
     searchTerm,
     filters,
     isAdmin,
+    role,
+    chrome: galleryChrome({
+      role,
+      mode: gallery?.mode,
+      downloadsEnabled: gallery?.downloadsEnabled,
+      watermarkEnabled: gallery?.watermarkEnabled,
+    }),
+    watermarkText: galleryChrome({
+      role,
+      watermarkEnabled: gallery?.watermarkEnabled,
+    }).showWatermark
+      ? galleryWatermarkLabel(gallery?.watermarkText, gallery?.name)
+      : '',
     filteredPhotos,
     filteredTotalCount,
     selectedPhotoIndex,
     photoIdFromUrl,
     galleryScrollY: galleryScrollYRef.current,
     loadMoreRef,
-    isGalleryLoading: galleryViewIsLoading(gallerySlug, hasFetchedGallery, gallery),
+    isGalleryLoading: galleryViewIsLoading(
+      gallerySlug,
+      Boolean(shareRoute),
+      hasFetchedGallery,
+      gallery,
+    ),
     isPhotosLoading:
       status === 'LoadingFirstPage' ||
       (photos.length === 0 && filteredTotalCount > 0 && status === 'LoadingMore'),

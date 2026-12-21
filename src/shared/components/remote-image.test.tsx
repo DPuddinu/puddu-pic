@@ -7,11 +7,13 @@ vi.mock('next/image', () => ({
     alt,
     placeholder,
     blurDataURL,
+    unoptimized,
     onError,
   }: {
     alt: string;
     placeholder?: string;
     blurDataURL?: string;
+    unoptimized?: boolean;
     onError?: () => void;
   }) {
     return (
@@ -20,6 +22,7 @@ vi.mock('next/image', () => ({
         aria-label={alt}
         data-placeholder={placeholder}
         data-blur={blurDataURL}
+        data-unoptimized={unoptimized ? 'true' : 'false'}
         onClick={() => onError?.()}
       >
         {alt}
@@ -73,6 +76,12 @@ test('names the failure in the lightbox', () => {
     screen.getByRole('button', { name: 'Could not load this photo. Retry photo' }),
   ).toBeTruthy();
   expect(screen.queryByText('The server took too long to respond.')).toBeNull();
+});
+
+test('loads gallery image routes without the optimizer', () => {
+  render(<RemoteImage src="/api/gallery/image/photo-1?size=thumb" alt="Portrait" sizes="100vw" />);
+
+  expect(screen.getByRole('button', { name: 'Portrait' }).dataset.unoptimized).toBe('true');
 });
 
 test('shows a tiny jpeg while the full photo loads', () => {

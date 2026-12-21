@@ -79,4 +79,103 @@ describe('assertMutationAllowed', () => {
       ),
     ).resolves.toBeUndefined();
   });
+
+  it('rejects share_session mutations from another origin', async () => {
+    await expect(
+      assertMutationAllowed(
+        request({
+          headers: {
+            cookie: 'share_session=abc',
+            host: 'localhost:3000',
+            origin: 'https://evil.example',
+          },
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('rejects reviewer_unlock mutations from another origin', async () => {
+    await expect(
+      assertMutationAllowed(
+        request({
+          headers: {
+            cookie: 'reviewer_unlock=abc',
+            host: 'localhost:3000',
+            origin: 'https://evil.example',
+          },
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('rejects reviewer_session mutations from another origin', async () => {
+    await expect(
+      assertMutationAllowed(
+        request({
+          headers: {
+            cookie: 'reviewer_session=abc',
+            host: 'localhost:3000',
+            origin: 'https://evil.example',
+          },
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('allows share_session mutations from the same origin', async () => {
+    await expect(
+      assertMutationAllowed(
+        request({
+          headers: {
+            cookie: 'share_session=abc',
+            host: 'localhost:3000',
+            origin: 'http://localhost:3000',
+          },
+        }),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it('allows reviewer_unlock mutations from the same origin', async () => {
+    await expect(
+      assertMutationAllowed(
+        request({
+          headers: {
+            cookie: 'reviewer_unlock=abc',
+            host: 'localhost:3000',
+            origin: 'http://localhost:3000',
+          },
+        }),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it('allows reviewer_session mutations from the same origin', async () => {
+    await expect(
+      assertMutationAllowed(
+        request({
+          headers: {
+            cookie: 'reviewer_session=abc',
+            host: 'localhost:3000',
+            origin: 'http://localhost:3000',
+          },
+        }),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it('rejects share_session mutations that only send a bogus bearer token', async () => {
+    await expect(
+      assertMutationAllowed(
+        request({
+          headers: {
+            cookie: 'share_session=abc',
+            host: 'localhost:3000',
+            origin: 'https://evil.example',
+            authorization: 'Bearer not-a-real-token',
+          },
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ApiError);
+  });
 });

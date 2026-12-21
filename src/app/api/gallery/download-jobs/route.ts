@@ -1,7 +1,9 @@
 import { after } from 'next/server';
 import { NextResponse } from 'next/server';
+import { ApiError } from '@/data/api-csrf';
 import { parseJsonObject, withApiHandler } from '@/data/api-http';
 import { parseGalleryDownloadFilters } from '@/features/gallery/lib/gallery-download-params';
+import { assertGalleryDownloadAccess } from '@/data/downloads';
 import { createGalleryDownloadJob, processGalleryDownloadJob } from '@/data/download-jobs';
 import { NATIVE_STREAM_MAX_PHOTOS } from '@/features/gallery/lib/download-constants';
 import { assertDownloadAllowed } from '@/data/download-limit';
@@ -17,6 +19,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: parsed.error }, { status: parsed.status });
     }
 
+    await assertGalleryDownloadAccess(parsed.filters.galleryId);
+
     try {
       const job = await createGalleryDownloadJob(parsed.filters);
       const jobId = job.id;
@@ -31,6 +35,9 @@ export async function POST(request: Request) {
         zipName: job.zipName,
       });
     } catch (error) {
+      if (error instanceof ApiError) {
+        throw error;
+      }
       const message = error instanceof Error ? error.message : 'Failed to create download job';
       const status =
         message === 'Gallery not found' || message === 'No photos to download'

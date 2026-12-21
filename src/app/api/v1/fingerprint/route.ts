@@ -4,9 +4,14 @@ import { withApiHandler } from '@/data/api-http';
 import { issueGalleryFingerprint, readGalleryFingerprintId } from '@/data/gallery-fingerprint';
 import { consumeRequestLimit } from '@/data/request-limit';
 import { readClientIp } from '@/data/request-ip';
+import { verifySession } from '@/data/session';
 
 export async function POST(request: Request) {
   return withApiHandler(request, async () => {
+    const session = await verifySession();
+    if (!session.isAdmin) {
+      throw new ApiError(401, 'Unauthorized');
+    }
     const existingId = await readGalleryFingerprintId();
     if (!existingId) {
       const allowed = await consumeRequestLimit(

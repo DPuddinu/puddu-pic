@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { AnimatePresence, LazyMotion, MotionConfig, domAnimation, m } from 'motion/react';
 import { PhotoCard, PhotoCardSkeleton } from '@/features/gallery/components/photo-card';
+import type { GalleryViewRole } from '@/features/gallery/lib/gallery-selection';
 
 interface GalleryPhoto {
   id: string;
@@ -14,6 +15,7 @@ interface GalleryPhoto {
   color?: string;
   caption?: string;
   filename?: string;
+  hasPreview?: boolean;
 }
 
 interface GalleryPhotoGridProps {
@@ -36,6 +38,11 @@ interface GalleryPhotoGridProps {
   readonly onColorOptimistic: (photoId: string, newColor: string | undefined) => void;
   readonly onColorConfirmed: (photoId: string, result: { color?: string } | null) => void;
   readonly onDeleted: (photoId: string) => void;
+  readonly galleryRole?: GalleryViewRole;
+  readonly mode?: string | null;
+  readonly downloadsEnabled?: number | boolean | null;
+  readonly watermarkEnabled?: number | boolean | null;
+  readonly watermarkText?: string;
 }
 
 const photoMotion = {
@@ -82,6 +89,11 @@ export function GalleryPhotoGrid({
   onColorOptimistic,
   onColorConfirmed,
   onDeleted,
+  galleryRole = 'photographer',
+  mode,
+  downloadsEnabled,
+  watermarkEnabled,
+  watermarkText,
 }: GalleryPhotoGridProps) {
   const [firstPageIds, setFirstPageIds] = useState<ReadonlySet<string> | null>(null);
   if (isPhotosLoading && firstPageIds !== null) {
@@ -139,6 +151,12 @@ export function GalleryPhotoGrid({
                     color={photo.color}
                     caption={photo.caption}
                     filename={photo.filename}
+                    hasPreview={photo.hasPreview}
+                    galleryRole={galleryRole}
+                    mode={mode}
+                    downloadsEnabled={downloadsEnabled}
+                    watermarkEnabled={watermarkEnabled}
+                    watermarkText={watermarkText}
                     isSelected={selectionMode && selectedPhotoIds.has(photo.id)}
                     selectionMode={selectionMode}
                     onImageClick={() => onImageClick(photo.id)}

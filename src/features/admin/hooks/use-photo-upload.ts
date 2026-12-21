@@ -2,7 +2,7 @@
 
 import { useState, useRef } from 'react';
 import { to } from '@/shared/lib/utils';
-import { getR2UploadUrlAction } from '@/features/admin/actions/r2';
+import { createPhotoPreviewAction, getR2UploadUrlAction } from '@/features/admin/actions/r2';
 import { sendPhotoAction } from '@/features/admin/actions/photos';
 import { createBlurDataUrl } from '@/shared/lib/blur-data-url';
 
@@ -16,6 +16,39 @@ export function isUploadableImage(file: File) {
   if (file.type.startsWith('image/')) return true;
   const name = file.name.toLowerCase();
   return IMAGE_EXTENSIONS.some((extension) => name.endsWith(extension));
+}
+
+async function putUpload(
+  uploadUrl: string,
+  contentType: string,
+  body: XMLHttpRequestBodyInit,
+  filename: string,
+  onProgress?: (loaded: number, total: number) => void,
+) {
+  const xhr = new XMLHttpRequest();
+  const promise = new Promise<void>((resolve, reject) => {
+    xhr.upload.addEventListener('progress', (e) => {
+      if (e.lengthComputable) {
+        onProgress?.(e.loaded, e.total);
+      }
+    });
+
+    xhr.addEventListener('load', () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve();
+      } else {
+        reject(new Error(`Failed to upload "${filename}": status ${xhr.status}`));
+      }
+    });
+
+    xhr.addEventListener('error', () => reject(new Error(`Network error uploading "${filename}"`)));
+    xhr.addEventListener('abort', () => reject(new Error(`Upload of "${filename}" aborted`)));
+  });
+
+  xhr.open('PUT', uploadUrl);
+  xhr.setRequestHeader('Content-Type', contentType);
+  xhr.send(body);
+  await promise;
 }
 
 export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void) {
@@ -39,32 +72,17 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
       file.size,
     );
 
-    const xhr = new XMLHttpRequest();
-    const promise = new Promise<void>((resolve, reject) => {
-      xhr.upload.addEventListener('progress', (e) => {
-        if (e.lengthComputable) {
-          onProgress(e.loaded, e.total);
-        }
-      });
+    await putUpload(uploadUrl, contentType, file, file.name, onProgress);
 
-      xhr.addEventListener('load', () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          resolve();
-        } else {
-          reject(new Error(`Failed to upload "${file.name}": status ${xhr.status}`));
-        }
-      });
-
-      xhr.addEventListener('error', () =>
-        reject(new Error(`Network error uploading "${file.name}"`)),
-      );
-      xhr.addEventListener('abort', () => reject(new Error(`Upload of "${file.name}" aborted`)));
-    });
-
-    xhr.open('PUT', uploadUrl);
-    xhr.setRequestHeader('Content-Type', contentType);
-    xhr.send(file);
-    await promise;
+    let previewR2Key: string | undefined;
+    try {
+      const previewKey = await createPhotoPreviewAction(key);
+      if (previewKey) {
+        previewR2Key = previewKey;
+      }
+    } catch {
+      previewR2Key = undefined;
+    }
 
     const blurDataUrl = await blurDataUrlPromise;
     await sendPhotoAction({
@@ -72,6 +90,7 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
       galleryId,
       filename: file.name,
       ...(blurDataUrl ? { blurDataUrl } : {}),
+      ...(previewR2Key ? { previewR2Key } : {}),
     });
   };
 

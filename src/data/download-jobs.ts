@@ -5,6 +5,7 @@ import { ZipArchive } from 'archiver';
 import { db } from '@/db';
 import { galleryDownloadJobs } from '@/db/schema';
 import {
+  assertGalleryDownloadAccess,
   getGalleryDownloadMeta,
   readGalleryDownloadPhotos,
   photoDownloadFilename,
@@ -18,7 +19,7 @@ import {
 import { fillArchive } from '@/features/gallery/lib/gallery-zip-stream';
 import { pipeReadableToR2Multipart } from '@/data/r2-multipart-sink';
 import { deleteR2Object, getR2DownloadUrl } from '@/data/r2';
-import { verifySession } from '@/data/session';
+import { requireAdmin } from '@/data/session';
 import { DOWNLOAD_JOB_TTL_MS } from '@/features/gallery/lib/download-constants';
 
 export type DownloadJobStatus = 'pending' | 'processing' | 'ready' | 'failed';
@@ -50,7 +51,7 @@ async function sweepExpiredDownloadJobs() {
 }
 
 export async function createGalleryDownloadJob(filters: GalleryDownloadFilters) {
-  await verifySession();
+  await assertGalleryDownloadAccess(filters.galleryId);
   await sweepExpiredDownloadJobs();
   const gallery = await getGalleryDownloadMeta(filters.galleryId);
   if (!gallery) {
@@ -180,8 +181,10 @@ async function loadJob(jobId: string) {
 }
 
 export async function getGalleryDownloadJob(jobId: string) {
-  await verifySession();
-  return loadJob(jobId);
+  const job = await loadJob(jobId);
+  if (!job) return null;
+  await assertGalleryDownloadAccess(job.galleryId);
+  return job;
 }
 
 export async function processGalleryDownloadJob(jobId: string) {
@@ -339,14 +342,14 @@ export async function processGalleryDownloadJob(jobId: string) {
 }
 
 export async function runGalleryDownloadJob(jobId: string) {
-  await verifySession();
+  await requireAdmin();
   await processGalleryDownloadJob(jobId);
 }
 
 export async function galleryDownloadJobPublicView(jobId: string) {
-  await verifySession();
   const job = await loadJob(jobId);
   if (!job) return null;
+  await assertGalleryDownloadAccess(job.galleryId);
 
   const now = new Date();
   if (timestampMs(job.expiresAt) <= now.getTime()) {

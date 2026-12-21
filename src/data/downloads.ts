@@ -1,6 +1,7 @@
 import 'server-only';
 
-import { verifySession } from '@/data/session';
+import { ApiError } from '@/data/api-csrf';
+import { resolveGalleryAccess } from '@/data/gallery-access';
 import { galleryPhotoFilterConditions } from '@/data/photo-filters';
 import { db } from '@/db';
 import { galleries, photos } from '@/db/schema';
@@ -30,6 +31,44 @@ export function uniqueDownloadFilename(filename: string, used: Map<string, numbe
   return `${filename.slice(0, extensionIndex)} (${count})${filename.slice(extensionIndex)}`;
 }
 
+export async function readPhotoGalleryId(photoId: string) {
+  const photo = await db
+    .select({ galleryId: photos.galleryId })
+    .from(photos)
+    .where(eq(photos.id, photoId))
+    .then((rows) => rows[0]);
+  return photo?.galleryId ?? null;
+}
+
+export async function assertPhotographerGalleryAccess(galleryId: string) {
+  const access = await resolveGalleryAccess({ galleryId });
+  if (access.role === 'photographer') {
+    return;
+  }
+  if (access.role !== 'none') {
+    throw new ApiError(404, 'Not found');
+  }
+  if (access.missingPhotographer) {
+    throw new ApiError(401, 'Unauthorized');
+  }
+  throw new ApiError(404, 'Not found');
+}
+
+export async function assertGalleryDownloadAccess(galleryId: string) {
+  const access = await resolveGalleryAccess({ galleryId });
+  if (access.role === 'photographer') {
+    return;
+  }
+  if (
+    (access.role === 'easy' || access.role === 'delivery') &&
+    access.mode === 'easy' &&
+    access.downloadsEnabled
+  ) {
+    return;
+  }
+  throw new ApiError(404, 'Gallery not found');
+}
+
 export async function readGalleryDownloadPhotos(args: {
   galleryId: string;
   minRating?: number;
@@ -57,7 +96,7 @@ export async function listGalleryDownloadPhotos(args: {
   color?: string;
   searchTerm?: string;
 }) {
-  await verifySession();
+  await assertGalleryDownloadAccess(args.galleryId);
   return readGalleryDownloadPhotos(args);
 }
 
@@ -67,7 +106,7 @@ export async function listGalleryPhotoFilenames(args: {
   color?: string;
   searchTerm?: string;
 }) {
-  await verifySession();
+  await assertPhotographerGalleryAccess(args.galleryId);
   const results = await db
     .select({ filename: photos.filename })
     .from(photos)
@@ -77,7 +116,7 @@ export async function listGalleryPhotoFilenames(args: {
 }
 
 export async function getGalleryDownloadMeta(galleryId: string) {
-  await verifySession();
+  await assertGalleryDownloadAccess(galleryId);
   const gallery = await db
     .select({ name: galleries.name, slug: galleries.slug })
     .from(galleries)

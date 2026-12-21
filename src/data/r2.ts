@@ -147,6 +147,49 @@ export async function getR2ObjectStream(key: string): Promise<Readable> {
   throw new Error(`R2 object body is not a readable stream: ${key}`);
 }
 
+export type R2ObjectPayload = {
+  body: ReadableStream;
+  contentType: string;
+  contentLength: number | undefined;
+};
+
+function r2BodyToWebStream(body: unknown, key: string): ReadableStream {
+  if (body instanceof Readable) {
+    return Readable.toWeb(body) as ReadableStream;
+  }
+  if (
+    typeof body === 'object' &&
+    body !== null &&
+    'transformToWebStream' in body &&
+    typeof body.transformToWebStream === 'function'
+  ) {
+    return body.transformToWebStream() as ReadableStream;
+  }
+  throw new Error(`R2 object body is not a readable stream: ${key}`);
+}
+
+export async function getR2ObjectPayload(key: string): Promise<R2ObjectPayload | null> {
+  const client = getR2Client();
+  const bucketName = requireBucketName();
+  try {
+    const result = await client.send(
+      new GetObjectCommand({
+        Bucket: bucketName,
+        Key: key,
+      }),
+    );
+    if (!result.Body) return null;
+    return {
+      body: r2BodyToWebStream(result.Body, key),
+      contentType: result.ContentType ?? '',
+      contentLength: result.ContentLength,
+    };
+  } catch (error) {
+    if (isR2NotFound(error)) return null;
+    throw error;
+  }
+}
+
 export async function putR2Object(
   key: string,
   body: Buffer | Uint8Array | ArrayBuffer,

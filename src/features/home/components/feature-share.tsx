@@ -19,12 +19,11 @@ export function FeatureShare() {
     <section className="mx-auto grid max-w-7xl gap-8 px-4 pt-10 pb-16 sm:px-6 md:grid-cols-2 md:items-start md:gap-10 md:pt-16 md:pb-28 lg:grid-cols-12 lg:gap-10 lg:pb-32">
       <Reveal className="min-w-0 lg:col-span-6 lg:pt-6">
         <h2 className="font-display text-[clamp(2.25rem,4.4vw,3.75rem)] leading-[1] font-bold tracking-[-0.03em] text-balance font-stretch-expanded">
-          One link. No app, no account, no password.
+          One link. No app, no account.
         </h2>
         <p className="mt-6 max-w-[52ch] text-lg leading-relaxed text-muted-foreground text-pretty">
-          Your photographer sends a single link. Open it on your phone at the reception or on the
-          laptop a week later; it goes straight to your photos, and anyone you forward it to sees
-          the same gallery.
+          An Easy link opens the photos. A Pro reviewer link asks for the password your photographer
+          sent.
         </p>
       </Reveal>
 
@@ -32,7 +31,7 @@ export function FeatureShare() {
         <Reveal className="min-w-0 lg:col-span-5 lg:col-start-8" delay={0.12}>
           <div className="rounded-2xl rounded-bl-sm bg-muted px-4 py-3.5 sm:px-5 sm:py-4">
             <p className="text-[15px] leading-relaxed">
-              They’re ready! Have a look and mark the ones you want for the album.
+              They’re ready! Have a look.
             </p>
             <button
               type="button"
@@ -42,7 +41,7 @@ export function FeatureShare() {
             >
               <Link2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               <span className="min-w-0 flex-1 truncate font-mono text-[13px]">
-                /gallery/giulia-and-marco
+                /e/giulia-and-marco
               </span>
               <ChevronDown
                 aria-hidden

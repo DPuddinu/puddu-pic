@@ -7,6 +7,7 @@ import { useClientSession } from '@/shared/components/providers/client-session';
 import { adminLogout } from '@/features/admin/actions/session';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useSearchParamsDebounced } from '@/features/gallery/hooks/use-search-params-debounced';
+import { isGallerySearchPath, isShareGalleryPath } from '@/features/gallery/lib/gallery-selection';
 
 import { UploadButton } from '@/features/admin/components/upload-button';
 import { ThemeToggle } from './theme-toggle';
@@ -22,7 +23,7 @@ function SearchInput({
 }>) {
   return (
     <div className={`relative w-full ${className}`}>
-      <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+      <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
       <input
         suppressHydrationWarning
         type="search"
@@ -43,7 +44,9 @@ export function Navbar() {
   const searchParams = useSearchParams();
   const isSearchOpen = searchParams.has('fileName');
   const [searchValue, setSearchValue] = useSearchParamsDebounced('fileName');
-  const isGalleryPage = pathname.startsWith('/gallery/');
+  const isGalleryPage = isGallerySearchPath(pathname);
+  const isSharePage = isShareGalleryPath(pathname);
+  const showPhotographerTools = isAdmin && !isSharePage;
 
   const toggleSearch = () => {
     const params = new URLSearchParams(searchParams.toString());
@@ -74,7 +77,7 @@ export function Navbar() {
             <img src="/icons/icon.svg" alt="" className="size-6" />
             <span className="truncate">PudduPics</span>
           </Link>
-          {isAdmin && (
+          {showPhotographerTools && (
             <div className="flex min-w-0 items-center gap-2">
               <span className="hidden rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary uppercase tracking-wider sm:inline">
                 Admin
@@ -108,7 +111,7 @@ export function Navbar() {
               {isSearchOpen ? <X className="size-5" /> : <Search className="size-5" />}
             </Button>
           )}
-          {isAdmin && (
+          {showPhotographerTools && (
             <>
               <UploadButton />
               <Button variant="ghost" size="icon" onClick={handleLogout} title="Logout">

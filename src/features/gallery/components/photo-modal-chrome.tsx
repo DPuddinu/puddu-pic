@@ -8,11 +8,16 @@ import { cn } from '@/shared/lib/utils';
 import { SELECTION_COLORS } from '@/features/gallery/lib/selection-colors';
 import { getDisplayRating } from '@/features/gallery/lib/rating';
 import type { PhotoModalPhoto } from './photo-modal';
+import { PhotoWatermark } from './photo-card';
+import { galleryChrome, type GalleryViewRole } from '@/features/gallery/lib/gallery-selection';
 
 const EASE_OUT_STRONG = [0.23, 1, 0.32, 1] as const;
 
 interface PhotoModalChromeProps {
   readonly currentPhoto: PhotoModalPhoto;
+  readonly galleryRole?: GalleryViewRole;
+  readonly watermarkEnabled?: number | boolean | null;
+  readonly watermarkText?: string;
   readonly onClose: () => void;
   readonly onPrev: () => void;
   readonly onNext: () => void;
@@ -23,6 +28,9 @@ interface PhotoModalChromeProps {
 
 export function PhotoModalChrome({
   currentPhoto,
+  galleryRole = 'photographer',
+  watermarkEnabled,
+  watermarkText,
   onClose,
   onPrev,
   onNext,
@@ -30,6 +38,8 @@ export function PhotoModalChrome({
   onColorSelect,
   children,
 }: PhotoModalChromeProps) {
+  const chrome = galleryChrome({ role: galleryRole, watermarkEnabled });
+  const showMarks = chrome.canRate || chrome.canColor;
   return (
     <LazyMotion features={domAnimation} strict>
       <MotionConfig reducedMotion="user">
@@ -75,47 +85,55 @@ export function PhotoModalChrome({
               {children}
             </m.div>
 
-            <m.div
-              initial={{ opacity: 0, y: 8 }}
-              animate={{
-                opacity: 1,
-                y: 0,
-                transition: { duration: 0.2, delay: 0.06, ease: EASE_OUT_STRONG },
-              }}
-              exit={{ opacity: 0, transition: { duration: 0.1 } }}
-              className="absolute bottom-4 md:bottom-10 inset-x-0 mx-auto w-full max-w-sm px-4 z-110"
-            >
-              <div className="flex flex-col items-center gap-2.5 p-4 bg-black/70 rounded-3xl border border-white/10 shadow-2xl">
-                <div className="flex items-center justify-between gap-3 w-full">
-                  <StarRating
-                    rating={getDisplayRating({
-                      avgRating: currentPhoto.avgRating,
-                      userRating: currentPhoto.userRating,
-                    })}
-                    onRate={onRate}
-                    size="sm"
-                  />
-                  <div className="flex gap-3">
-                    {SELECTION_COLORS.map((c) => (
-                      <button
-                        key={c.name}
-                        type="button"
-                        onClick={() => onColorSelect(c.name)}
-                        className={cn(
-                          'size-3 cursor-pointer rounded-full transition-[scale,opacity,box-shadow] duration-160 ease-out-strong hover:scale-125 active:scale-90',
-                          c.class,
-                          currentPhoto.color === c.name
-                            ? 'ring-2 ring-offset-2 ring-white scale-110'
-                            : 'opacity-40 hover:opacity-100',
-                        )}
-                        title={`Mark as ${c.name}`}
-                        aria-label={`Mark as ${c.name}`}
+            {chrome.showWatermark && watermarkText ? <PhotoWatermark text={watermarkText} /> : null}
+
+            {showMarks ? (
+              <m.div
+                initial={{ opacity: 0, y: 8 }}
+                animate={{
+                  opacity: 1,
+                  y: 0,
+                  transition: { duration: 0.2, delay: 0.06, ease: EASE_OUT_STRONG },
+                }}
+                exit={{ opacity: 0, transition: { duration: 0.1 } }}
+                className="absolute bottom-4 md:bottom-10 inset-x-0 mx-auto w-full max-w-sm px-4 z-110"
+              >
+                <div className="flex flex-col items-center gap-2.5 p-4 bg-black/70 rounded-3xl border border-white/10 shadow-2xl">
+                  <div className="flex items-center justify-between gap-3 w-full">
+                    {chrome.canRate ? (
+                      <StarRating
+                        rating={getDisplayRating({
+                          avgRating: currentPhoto.avgRating,
+                          userRating: currentPhoto.userRating,
+                        })}
+                        onRate={onRate}
+                        size="sm"
                       />
-                    ))}
+                    ) : null}
+                    {chrome.canColor ? (
+                      <div className="flex gap-3">
+                        {SELECTION_COLORS.map((c) => (
+                          <button
+                            key={c.name}
+                            type="button"
+                            onClick={() => onColorSelect(c.name)}
+                            className={cn(
+                              'size-3 cursor-pointer rounded-full transition-[scale,opacity,box-shadow] duration-160 ease-out-strong hover:scale-125 active:scale-90',
+                              c.class,
+                              currentPhoto.color === c.name
+                                ? 'ring-2 ring-offset-2 ring-white scale-110'
+                                : 'opacity-40 hover:opacity-100',
+                            )}
+                            title={`Mark as ${c.name}`}
+                            aria-label={`Mark as ${c.name}`}
+                          />
+                        ))}
+                      </div>
+                    ) : null}
                   </div>
                 </div>
-              </div>
-            </m.div>
+              </m.div>
+            ) : null}
 
             <button
               type="button"

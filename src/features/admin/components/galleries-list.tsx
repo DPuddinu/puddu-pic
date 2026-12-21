@@ -18,6 +18,9 @@ import {
 import { getStorageUsageAction } from '@/features/admin/actions/photos';
 import { ConfirmDialog } from '@/shared/components/confirm-dialog';
 
+type GalleryMode = 'easy' | 'pro';
+type GalleryStatus = 'proof' | 'delivery';
+
 type GalleryListItem = {
   id: string;
   name: string;
@@ -25,6 +28,8 @@ type GalleryListItem = {
   photoCount: number;
   previewUrl: string | null;
   previewBlurDataUrl?: string | null;
+  mode?: GalleryMode;
+  status?: GalleryStatus;
 };
 
 type StorageUsage = {
@@ -146,22 +151,62 @@ function StorageUsageCard({ storageUsage }: { readonly storageUsage: StorageUsag
 function CreateGalleryCard({
   inputRef,
   isCreating,
+  mode,
+  onModeChange,
   onCreate,
 }: {
   readonly inputRef: RefObject<HTMLInputElement | null>;
   readonly isCreating: boolean;
+  readonly mode: GalleryMode | null;
+  readonly onModeChange: (mode: GalleryMode) => void;
   readonly onCreate: () => void;
 }) {
   return (
     <Card>
       <CardHeader>
         <CardTitle>New Gallery</CardTitle>
-        <CardDescription>Create a new empty gallery.</CardDescription>
+        <CardDescription>Choose Easy or Pro, then create the gallery.</CardDescription>
       </CardHeader>
       <CardContent>
         <div className="space-y-4">
           <Input placeholder="Gallery name..." ref={inputRef} />
-          <Button className="w-full" type="button" disabled={isCreating} onClick={onCreate}>
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">Mode</legend>
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                type="button"
+                variant={mode === 'easy' ? 'default' : 'outline'}
+                aria-pressed={mode === 'easy'}
+                onClick={() => onModeChange('easy')}
+              >
+                Easy
+              </Button>
+              <Button
+                type="button"
+                variant={mode === 'pro' ? 'default' : 'outline'}
+                aria-pressed={mode === 'pro'}
+                onClick={() => onModeChange('pro')}
+              >
+                Pro
+              </Button>
+            </div>
+            {mode === 'easy' ? (
+              <p className="text-sm text-muted-foreground">
+                One link. People can look and download. A username is enough to choose.
+              </p>
+            ) : null}
+            {mode === 'pro' ? (
+              <p className="text-sm text-muted-foreground">
+                A look-only viewer link, and a reviewer link with a password.
+              </p>
+            ) : null}
+          </fieldset>
+          <Button
+            className="w-full"
+            type="button"
+            disabled={isCreating || mode === null}
+            onClick={onCreate}
+          >
             {isCreating ? (
               <Loader2 className="size-4 animate-spin" />
             ) : (
@@ -215,15 +260,28 @@ function GalleryCard({
           </div>
         ) : (
           <div className="flex items-center justify-between">
-            <CardTitle className="text-base truncate">
-              {previewFailed ? (
-                <Link href={`/gallery/${gallery.slug}`} prefetch={true} onClick={onOpen}>
-                  {gallery.name}
-                </Link>
-              ) : (
-                gallery.name
-              )}
-            </CardTitle>
+            <div className="min-w-0">
+              <CardTitle className="text-base truncate">
+                {previewFailed ? (
+                  <Link href={`/gallery/${gallery.slug}`} prefetch={true} onClick={onOpen}>
+                    {gallery.name}
+                  </Link>
+                ) : (
+                  gallery.name
+                )}
+              </CardTitle>
+              {gallery.mode || gallery.status ? (
+                <p className="text-xs text-muted-foreground">
+                  {gallery.mode === 'pro' ? 'Pro' : gallery.mode === 'easy' ? 'Easy' : null}
+                  {gallery.mode && gallery.status ? ' · ' : null}
+                  {gallery.status === 'delivery'
+                    ? 'Delivery'
+                    : gallery.status === 'proof'
+                      ? 'Proof'
+                      : null}
+                </p>
+              ) : null}
+            </div>
             <div className="flex items-center gap-1 transition-opacity">
               <Button
                 size="icon-xs"
@@ -286,6 +344,7 @@ export function GalleriesList({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [isCreating, setIsCreating] = useState(false);
+  const [createMode, setCreateMode] = useState<GalleryMode | null>(null);
   const [deleteGalleryId, setDeleteGalleryId] = useState<string | null>(null);
   const [failedPreviewIds, setFailedPreviewIds] = useState<ReadonlySet<string>>(new Set());
 
@@ -302,13 +361,15 @@ export function GalleriesList({
 
   const handleCreate = () => {
     const newGalleryName = inputRef.current?.value;
-    if (!newGalleryName?.trim()) return;
+    if (!newGalleryName?.trim() || !createMode) return;
+    const mode = createMode;
     setIsCreating(true);
 
     startTransition(async () => {
-      const { data, error } = await to(createGalleryAction(newGalleryName));
+      const { data, error } = await to(createGalleryAction(newGalleryName, mode));
       if (!error && data) {
         inputRef.current!.value = '';
+        setCreateMode(null);
         setGalleries((prev) => [
           {
             id: data.id,
@@ -316,6 +377,8 @@ export function GalleriesList({
             slug: data.slug,
             photoCount: 0,
             previewUrl: null,
+            mode: data.mode,
+            status: data.status,
           },
           ...(prev ?? []),
         ]);
@@ -365,6 +428,8 @@ export function GalleriesList({
               <CreateGalleryCard
                 inputRef={inputRef}
                 isCreating={isCreating}
+                mode={createMode}
+                onModeChange={setCreateMode}
                 onCreate={handleCreate}
               />
             </div>

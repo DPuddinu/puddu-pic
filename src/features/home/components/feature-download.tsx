@@ -85,12 +85,11 @@ export function FeatureDownload() {
       <div className="mx-auto grid max-w-7xl gap-14 px-4 py-24 sm:px-6 md:py-32 lg:grid-cols-12 lg:gap-10">
         <Reveal className="lg:col-span-5">
           <h2 className="font-display text-[clamp(2.25rem,4.4vw,3.75rem)] leading-[1] font-bold tracking-[-0.03em] text-balance font-stretch-expanded">
-            Take them home, full size.
+            Easy links can download.
           </h2>
           <p className="mt-6 max-w-[48ch] text-lg leading-relaxed text-muted-foreground text-pretty">
-            Save one photo straight from the grid, or everything you’ve filtered as a single ZIP.
-            Small sets are zipped right in your browser; big ones are packed on the server first, so
-            even the whole wedding comes down in one file.
+            An Easy share link can download the photos. Pro share links do not download. Photographer
+            download stays a signed-in tool.
           </p>
         </Reveal>
 

@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
 import { ApiError } from '@/data/api-csrf';
-import { parseJsonObject, readString, requireAdminRequest, withApiHandler } from '@/data/api-http';
+import {
+  jsonError,
+  parseJsonObject,
+  readString,
+  requireAdminRequest,
+  withApiHandler,
+} from '@/data/api-http';
 import {
   parseColorFilter,
   parseFingerprint,
@@ -13,6 +19,7 @@ import {
   requireFilename,
   requireId,
 } from '@/data/api-params';
+import { resolveGalleryAccess, type GalleryAccessRole } from '@/data/gallery-access';
 import { createPhoto, listPhotosPaginated } from '@/data/photos';
 import { readSignedFingerprintId } from '@/data/gallery-fingerprint';
 import { revalidatePhotoMutation } from '@/data/revalidate-gallery';
@@ -22,10 +29,22 @@ type RouteContext = {
   params: Promise<{ id: string }>;
 };
 
+const PHOTO_READ_ROLES = new Set<GalleryAccessRole>([
+  'photographer',
+  'easy',
+  'viewer',
+  'delivery',
+  'reviewer_unlock',
+]);
+
 export async function GET(request: Request, context: RouteContext) {
   return withApiHandler(request, async () => {
     const { id: rawId } = await context.params;
     const galleryId = requireId(rawId, 'gallery id');
+    const access = await resolveGalleryAccess({ galleryId });
+    if (access.deniedShare || !PHOTO_READ_ROLES.has(access.role)) {
+      return jsonError(404, 'Gallery not found');
+    }
     const url = new URL(request.url);
     const fingerprintToken = parseFingerprint(url.searchParams.get('fingerprint'));
     const clientFingerprint = fingerprintToken
@@ -53,6 +72,10 @@ export async function POST(request: Request, context: RouteContext) {
     await requireAdminRequest(request);
     const { id: rawId } = await context.params;
     const galleryId = requireId(rawId, 'gallery id');
+    const access = await resolveGalleryAccess({ galleryId });
+    if (access.role !== 'photographer') {
+      return jsonError(404, 'Gallery not found');
+    }
     const body = await parseJsonObject(request);
     const r2Key = readString(body.r2Key);
     const filename = requireFilename(body.filename);

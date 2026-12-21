@@ -12,6 +12,7 @@ import { useLockBodyScroll } from '@/shared/hooks/use-lock-body-scroll';
 import { usePhotoModalCarousel } from '@/features/gallery/hooks/use-photo-modal-carousel';
 import { PhotoModalCarousel } from './photo-modal-carousel';
 import { PhotoModalChrome } from './photo-modal-chrome';
+import type { GalleryViewRole } from '@/features/gallery/lib/gallery-selection';
 
 export interface PhotoModalPhoto {
   id: string;
@@ -37,6 +38,9 @@ interface PhotoModalProps {
   readonly onPhotoColorChanged?: (photoId: string, color: { color?: string } | null) => void;
   readonly onIndexChange?: (index: number) => void;
   readonly onNearEnd?: () => void;
+  readonly galleryRole?: GalleryViewRole;
+  readonly watermarkEnabled?: number | boolean | null;
+  readonly watermarkText?: string;
 }
 
 export function PhotoModal({
@@ -48,6 +52,9 @@ export function PhotoModal({
   onPhotoColorChanged,
   onIndexChange,
   onNearEnd,
+  galleryRole = 'photographer',
+  watermarkEnabled,
+  watermarkText,
 }: PhotoModalProps) {
   const { fingerprint } = useClientSession();
   const [isZoomed, setIsZoomed] = useState(false);
@@ -141,6 +148,9 @@ export function PhotoModal({
   return (
     <PhotoModalChrome
       currentPhoto={currentPhoto}
+      galleryRole={galleryRole}
+      watermarkEnabled={watermarkEnabled}
+      watermarkText={watermarkText}
       onClose={onClose}
       onPrev={handlePrev}
       onNext={handleNext}

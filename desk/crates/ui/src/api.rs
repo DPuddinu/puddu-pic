@@ -53,6 +53,21 @@ impl std::fmt::Display for ApiError {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GalleryMode {
+    Easy,
+    Pro,
+}
+
+impl GalleryMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Easy => "easy",
+            Self::Pro => "pro",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct GallerySummary {
     pub id: String,
@@ -209,11 +224,15 @@ impl ApiClient {
         Ok(body.galleries)
     }
 
-    pub fn create_gallery(&self, name: &str) -> Result<GallerySummary, ApiError> {
+    pub fn create_gallery(
+        &self,
+        name: &str,
+        mode: GalleryMode,
+    ) -> Result<GallerySummary, ApiError> {
         let url = format!("{}/api/v1/galleries", self.base_url);
         let request =
             self.authorized_json(self.agent.post(&url).timeout(Duration::from_secs(20)))?;
-        let response = map_ureq(request.send_json(json!({ "name": name })))?;
+        let response = map_ureq(request.send_json(json!({ "name": name, "mode": mode.as_str() })))?;
         let body: GalleryCreateResponse = response
             .into_json()
             .map_err(|err| ApiError::new(format!("Create gallery response was invalid: {err}")))?;
@@ -264,7 +283,7 @@ impl ApiClient {
             url.push_str("&fileName=");
             url.push_str(&encode_query(file_name));
         }
-        let response = map_ureq(self.agent.get(&url).timeout(Duration::from_secs(20)).call())?;
+        let response = self.authorized(self.agent.get(&url).timeout(Duration::from_secs(20)))?;
         response
             .into_json()
             .map_err(|err| ApiError::new(format!("Photo list was invalid: {err}")))
@@ -323,7 +342,16 @@ impl ApiClient {
     }
 
     pub fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>, ApiError> {
-        let response = map_ureq(self.agent.get(url).timeout(Duration::from_secs(30)).call())?;
+        let resolved = self.resolve_url(url);
+        let mut request = self.agent.get(&resolved).timeout(Duration::from_secs(30));
+        if self.is_same_origin(&resolved) {
+            let token = self
+                .token
+                .as_deref()
+                .ok_or_else(|| ApiError::new("Not signed in"))?;
+            request = request.set("Authorization", &format!("Bearer {token}"));
+        }
+        let response = map_ureq(request.call())?;
         let mut bytes = Vec::new();
         response
             .into_reader()
@@ -418,6 +446,18 @@ impl ApiClient {
             .into_json()
             .map_err(|err| ApiError::new(format!("Register response was invalid: {err}")))?;
         Ok(parsed.photo)
+    }
+
+    fn resolve_url(&self, url: &str) -> String {
+        if url.starts_with('/') {
+            format!("{}{url}", self.base_url)
+        } else {
+            url.to_string()
+        }
+    }
+
+    fn is_same_origin(&self, url: &str) -> bool {
+        url == self.base_url || url.starts_with(&format!("{}/", self.base_url))
     }
 
     fn authorized(&self, request: ureq::Request) -> Result<ureq::Response, ApiError> {
@@ -771,10 +811,22 @@ mod tests {
             }
             ("POST", "/api/v1/galleries") => {
                 let body = String::from_utf8_lossy(&req.body);
-                if body.contains("Taken") {
+                if !body.contains("\"mode\":\"easy\"") && !body.contains("\"mode\":\"pro\"") {
+                    (
+                        400,
+                        r#"{"error":"Invalid gallery mode"}"#.into(),
+                        "application/json",
+                    )
+                } else if body.contains("Taken") {
                     (
                         409,
                         r#"{"error":"A gallery with this name already exists"}"#.into(),
+                        "application/json",
+                    )
+                } else if body.contains("\"mode\":\"pro\"") {
+                    (
+                        201,
+                        r#"{"gallery":{"id":"g3","name":"Studio","slug":"studio"}}"#.into(),
                         "application/json",
                     )
                 } else {
@@ -823,10 +875,27 @@ mod tests {
         client.set_token(Some("tok-1".into()));
         let galleries = client.list_galleries().unwrap();
         assert_eq!(galleries[0].name, "Wedding");
-        let created = client.create_gallery("Fresh").unwrap();
+        let created = client.create_gallery("Fresh", GalleryMode::Easy).unwrap();
         assert_eq!(created.id, "g2");
-        let conflict = client.create_gallery("Taken").unwrap_err();
+        let created_pro = client.create_gallery("Studio", GalleryMode::Pro).unwrap();
+        assert_eq!(created_pro.id, "g3");
+        let conflict = client
+            .create_gallery("Taken", GalleryMode::Easy)
+            .unwrap_err();
         assert!(conflict.is_conflict());
+        let captured = server.captured.lock().unwrap();
+        let create_bodies: Vec<String> = captured
+            .iter()
+            .filter(|req| req.method == "POST" && req.path == "/api/v1/galleries")
+            .map(|req| String::from_utf8_lossy(&req.body).into_owned())
+            .collect();
+        assert!(create_bodies.iter().any(|body| {
+            body.contains("\"name\":\"Fresh\"") && body.contains("\"mode\":\"easy\"")
+        }));
+        assert!(create_bodies.iter().any(|body| {
+            body.contains("\"name\":\"Studio\"") && body.contains("\"mode\":\"pro\"")
+        }));
+        drop(captured);
 
         let mut upload_client = ApiClient::new(&server_for_presign.url);
         upload_client.set_token(Some("tok-1".into()));
@@ -864,13 +933,14 @@ mod tests {
     fn lists_photos_renames_and_deletes() {
         let server = MockServer::start(|req| match (req.method.as_str(), req.path.as_str()) {
             ("GET", path) if path.starts_with("/api/v1/galleries/g1/photos") => {
+                assert_eq!(req.authorization.as_deref(), Some("Bearer tok-1"));
                 assert!(path.contains("sort=rating-high"));
                 assert!(path.contains("rating=4"));
                 assert!(path.contains("color=green"));
                 assert!(path.contains("fileName=keep"));
                 (
                     200,
-                    r#"{"page":[{"id":"p1","url":"https://cdn.example/p1.jpg","avgRating":4.0,"totalRatings":1,"filename":"keep.jpg"}],"hasMore":true,"totalCount":13}"#
+                    r#"{"page":[{"id":"p1","url":"/api/gallery/image/p1?size=display","thumbUrl":"/api/gallery/image/p1?size=thumb","avgRating":4.0,"totalRatings":1,"filename":"keep.jpg"}],"hasMore":true,"totalCount":13}"#
                         .into(),
                     "application/json",
                 )
@@ -904,11 +974,105 @@ mod tests {
             )
             .unwrap();
         assert_eq!(page.page[0].id, "p1");
+        assert_eq!(
+            page.page[0].url.as_deref(),
+            Some("/api/gallery/image/p1?size=display")
+        );
+        assert_eq!(
+            page.page[0].thumb_url.as_deref(),
+            Some("/api/gallery/image/p1?size=thumb")
+        );
         assert!(page.has_more);
         assert_eq!(page.total_count, 13);
         let renamed = client.rename_gallery("g1", "Renamed").unwrap();
         assert_eq!(renamed.name, "Renamed");
         client.delete_photo("p1").unwrap();
         client.delete_gallery("g1").unwrap();
+    }
+
+    #[test]
+    fn authorized_list_and_image_headers() {
+        let server = MockServer::start(|req| match (req.method.as_str(), req.path.as_str()) {
+            ("GET", path) if path.starts_with("/api/v1/galleries/g1/photos") => {
+                if req.authorization.as_deref() != Some("Bearer tok-1") {
+                    return (
+                        401,
+                        r#"{"error":"Unauthorized"}"#.into(),
+                        "application/json",
+                    );
+                }
+                (
+                    200,
+                    r#"{"page":[{"id":"p1","url":"/api/gallery/image/p1?size=display","thumbUrl":"/api/gallery/image/p1?size=thumb","avgRating":0.0,"totalRatings":0,"filename":"keep.jpg"}],"hasMore":false,"totalCount":1}"#
+                        .into(),
+                    "application/json",
+                )
+            }
+            ("GET", path) if path.starts_with("/api/gallery/image/p1") => {
+                if req.authorization.as_deref() != Some("Bearer tok-1") {
+                    return (
+                        401,
+                        r#"{"error":"Unauthorized"}"#.into(),
+                        "application/json",
+                    );
+                }
+                (200, "jpeg-bytes".into(), "image/jpeg")
+            }
+            _ => (404, r#"{"error":"missing"}"#.into(), "application/json"),
+        });
+
+        let unsigned = ApiClient::new(&server.url);
+        let unsigned_err = unsigned
+            .list_photos(
+                "g1",
+                &PhotoListQuery {
+                    offset: 0,
+                    limit: 12,
+                    sort: "newest".into(),
+                    rating: None,
+                    color: None,
+                    file_name: None,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(unsigned_err.message, "Not signed in");
+
+        let mut client = ApiClient::new(&server.url);
+        client.set_token(Some("tok-1".into()));
+        let page = client
+            .list_photos(
+                "g1",
+                &PhotoListQuery {
+                    offset: 0,
+                    limit: 12,
+                    sort: "newest".into(),
+                    rating: None,
+                    color: None,
+                    file_name: None,
+                },
+            )
+            .unwrap();
+        let thumb = page.page[0].thumb_url.as_deref().unwrap();
+        assert_eq!(thumb, "/api/gallery/image/p1?size=thumb");
+        let bytes = client.fetch_bytes(thumb).unwrap();
+        assert_eq!(bytes, b"jpeg-bytes");
+        let display = format!("{}/api/gallery/image/p1?size=display", server.url);
+        let display_bytes = client.fetch_bytes(&display).unwrap();
+        assert_eq!(display_bytes, b"jpeg-bytes");
+
+        let captured = server.captured.lock().unwrap();
+        let list_req = captured
+            .iter()
+            .find(|req| req.path.starts_with("/api/v1/galleries/g1/photos"))
+            .unwrap();
+        assert_eq!(list_req.authorization.as_deref(), Some("Bearer tok-1"));
+        let image_reqs: Vec<_> = captured
+            .iter()
+            .filter(|req| req.path.starts_with("/api/gallery/image/p1"))
+            .collect();
+        assert_eq!(image_reqs.len(), 2);
+        for req in image_reqs {
+            assert_eq!(req.authorization.as_deref(), Some("Bearer tok-1"));
+        }
     }
 }

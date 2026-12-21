@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { parseJsonObject, withApiHandler } from '@/data/api-http';
 import { parseGalleryDownloadFilters } from '@/features/gallery/lib/gallery-download-params';
 import {
+  assertGalleryDownloadAccess,
   getGalleryDownloadMeta,
   listGalleryDownloadPhotos,
   photoDownloadFilename,
@@ -25,6 +26,7 @@ async function buildZipResponse(input: {
   }
 
   const { filters } = parsed;
+  await assertGalleryDownloadAccess(filters.galleryId);
   const gallery = await getGalleryDownloadMeta(filters.galleryId);
   if (!gallery) {
     return NextResponse.json({ error: 'Gallery not found' }, { status: 404 });

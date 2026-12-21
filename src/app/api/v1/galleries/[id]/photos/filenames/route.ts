@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
-import { withApiHandler } from '@/data/api-http';
+import { ApiError, jsonError, withApiHandler } from '@/data/api-http';
 import { parseColorFilter, parseRatingFilter, parseSearchTerm, requireId } from '@/data/api-params';
+import { resolveGalleryAccess } from '@/data/gallery-access';
 import { listPhotoFilenames } from '@/data/photos';
 
 type RouteContext = {
@@ -11,6 +12,16 @@ export async function GET(request: Request, context: RouteContext) {
   return withApiHandler(request, async () => {
     const { id: rawId } = await context.params;
     const galleryId = requireId(rawId, 'gallery id');
+    const access = await resolveGalleryAccess({ galleryId });
+    if (access.role !== 'photographer') {
+      if (access.role !== 'none') {
+        return jsonError(404, 'Gallery not found');
+      }
+      if (access.missingPhotographer) {
+        throw new ApiError(401, 'Unauthorized');
+      }
+      return jsonError(404, 'Gallery not found');
+    }
     const url = new URL(request.url);
     const filenames = await listPhotoFilenames({
       galleryId,

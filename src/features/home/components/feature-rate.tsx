@@ -76,12 +76,10 @@ export function FeatureRate() {
 
         <Reveal className="lg:col-span-6 lg:col-start-7" delay={0.12}>
           <h2 className="font-display text-[clamp(2.25rem,4.4vw,3.75rem)] leading-[1] font-bold tracking-[-0.03em] text-balance font-stretch-expanded">
-            Star it. Tag it. Come back to it.
+            Reviewers mark the frames.
           </h2>
           <p className="mt-6 max-w-[52ch] text-lg leading-relaxed text-muted-foreground text-pretty">
-            Open any photo full screen, swipe through the set, pinch to zoom in on faces. Stars are
-            saved on your device, so there’s nothing to sign up for, and everyone who rates adds to
-            the photo’s average.
+            Easy uses a username. Pro uses a password, then a name and email.
           </p>
 
           <div className="mt-10 space-y-8 border-t border-white/10 pt-8">
@@ -100,7 +98,7 @@ export function FeatureRate() {
               </div>
             </div>
             <div>
-              <p className="text-sm text-muted-foreground">Colour tag, shared with everyone</p>
+              <p className="text-sm text-muted-foreground">Colour tag</p>
               <div className="mt-3 flex gap-3">
                 {SELECTION_COLORS.map((c) => (
                   <button

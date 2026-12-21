@@ -10,6 +10,7 @@ export type GalleryPhoto = {
   color?: string;
   caption?: string;
   filename?: string;
+  hasPreview?: boolean;
 };
 
 export interface GalleryPhotoDto {
@@ -23,6 +24,7 @@ export interface GalleryPhotoDto {
   readonly color?: string | null;
   readonly caption?: string | null;
   readonly filename?: string | null;
+  readonly hasPreview?: boolean;
 }
 
 export function mapGalleryPhotoDto(photo: GalleryPhotoDto): GalleryPhoto {
@@ -37,6 +39,7 @@ export function mapGalleryPhotoDto(photo: GalleryPhotoDto): GalleryPhoto {
     color: photo.color ?? undefined,
     caption: photo.caption ?? undefined,
     filename: photo.filename ?? undefined,
+    hasPreview: photo.hasPreview,
   };
 }
 
