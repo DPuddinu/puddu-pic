@@ -9,8 +9,7 @@ export default async function GalleryPage({
 }: Readonly<{
   params: Promise<{ slug: string }>;
 }>) {
-  const { slug } = await params;
-  const session = await verifySession();
+  const [{ slug }, session] = await Promise.all([params, verifySession()]);
   if (!session.isAdmin) {
     notFound();
   }

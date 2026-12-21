@@ -116,17 +116,19 @@ async function gallerySlugFor(galleryId: string | null) {
 }
 
 async function loadGalleryAccess(galleryId: string): Promise<GalleryAccessContext> {
-  const access = await resolveGalleryAccess({ galleryId });
-  const gallery = await db
-    .select({
-      id: galleries.id,
-      slug: galleries.slug,
-      mode: galleries.mode,
-      downloadsEnabled: galleries.downloadsEnabled,
-    })
-    .from(galleries)
-    .where(eq(galleries.id, galleryId))
-    .then((res) => res[0]);
+  const [access, gallery] = await Promise.all([
+    resolveGalleryAccess({ galleryId }),
+    db
+      .select({
+        id: galleries.id,
+        slug: galleries.slug,
+        mode: galleries.mode,
+        downloadsEnabled: galleries.downloadsEnabled,
+      })
+      .from(galleries)
+      .where(eq(galleries.id, galleryId))
+      .then((res) => res[0]),
+  ]);
   if (!gallery) {
     throw new ApiError(404, 'Gallery not found');
   }
@@ -574,12 +576,10 @@ export async function ratePhoto(args: {
 
   const ip = readClientIp(await headers());
   const windowMs = 15 * 60 * 1000;
-  const ipAllowed = await consumeRequestLimit(`rating:ip:${ip}`, 30, windowMs);
-  const fingerprintAllowed = await consumeRequestLimit(
-    `rating:fp:${PHOTOGRAPHER_RATING_FINGERPRINT}`,
-    20,
-    windowMs,
-  );
+  const [ipAllowed, fingerprintAllowed] = await Promise.all([
+    consumeRequestLimit(`rating:ip:${ip}`, 30, windowMs),
+    consumeRequestLimit(`rating:fp:${PHOTOGRAPHER_RATING_FINGERPRINT}`, 20, windowMs),
+  ]);
   if (!ipAllowed || !fingerprintAllowed) {
     throw new Error('Too many rating attempts');
   }

@@ -8,8 +8,7 @@ export default async function EasyShareGalleryPage({
 }: Readonly<{
   params: Promise<{ easyToken: string }>;
 }>) {
-  const { easyToken } = await params;
-  const session = await readShareSession();
+  const [{ easyToken }, session] = await Promise.all([params, readShareSession()]);
   if (!session || session.role !== 'easy' || session.token !== easyToken) {
     notFound();
   }

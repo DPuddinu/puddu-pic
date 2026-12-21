@@ -72,157 +72,269 @@ function photographerShareGallery(gallery: {
   };
 }
 
-export function GalleryView({ gallerySlug, initialGallery, role: roleProp }: GalleryViewProps) {
-  const pathname = usePathname();
-  const shareRoute = parseShareGalleryPath(pathname);
-  const g = useGalleryView(gallerySlug, initialGallery);
-  const role = roleProp ?? g.role;
+function GalleryViewMessage({
+  message,
+  href,
+  linkLabel,
+}: {
+  readonly message: string;
+  readonly href: string;
+  readonly linkLabel: string;
+}) {
+  return (
+    <div className="flex flex-col items-center justify-center py-20 text-center">
+      <p className="text-muted-foreground text-lg">{message}</p>
+      <Link href={href} className="mt-4 cursor-pointer text-primary hover:underline">
+        {linkLabel}
+      </Link>
+    </div>
+  );
+}
 
-  if (!gallerySlug && !shareRoute && !g.isGalleryLoading) {
-    return (
-      <div className="flex flex-col items-center justify-center py-20 text-center">
-        <p className="text-muted-foreground text-lg">Select a gallery to view photos.</p>
-        <Link href="/galleries" className="mt-4 cursor-pointer text-primary hover:underline">
-          View all galleries
-        </Link>
-      </div>
-    );
-  }
+type GalleryViewState = ReturnType<typeof useGalleryView>;
+type LoadedGallery = NonNullable<GalleryViewState['gallery']>;
 
-  if (g.hasFetchedGallery && g.gallery === null) {
-    return (
-      <div className="flex flex-col items-center justify-center py-20 text-center">
-        <p className="text-muted-foreground text-lg">Gallery not found.</p>
-        <Link href="/" className="mt-4 cursor-pointer text-primary hover:underline">
-          Go back to galleries
-        </Link>
-      </div>
-    );
-  }
+function visibleGalleryPhotos(g: GalleryViewState) {
+  if (!g.chrome.hideMissingPreview) return g.filteredPhotos;
+  return g.filteredPhotos.filter((photo) => photo.hasPreview !== false && Boolean(photo.imageUrl));
+}
 
-  if (g.isGalleryLoading || !g.gallery) {
-    return <GalleryPageSkeleton galleryName={g.gallery?.name} />;
-  }
+function selectedVisiblePhotoIndex(
+  photoIdFromUrl: string | null,
+  photos: ReturnType<typeof visibleGalleryPhotos>,
+) {
+  if (photoIdFromUrl === null) return -1;
+  return photos.findIndex((photo) => photo.id === photoIdFromUrl);
+}
 
-  const galleryId = g.gallery.id || g.gallery._id;
-  const refreshPhotos = () => g.loadPhotos(true, { merge: true });
-  const photographer = role === 'photographer';
-  const shareGallery = photographer ? photographerShareGallery(g.gallery) : null;
-  const visiblePhotos = g.chrome.hideMissingPreview
-    ? g.filteredPhotos.filter((photo) => photo.hasPreview !== false && Boolean(photo.imageUrl))
-    : g.filteredPhotos;
-  const selectedPhotoIndex = g.photoIdFromUrl
-    ? visiblePhotos.findIndex((photo) => photo.id === g.photoIdFromUrl)
-    : -1;
+function deleteSelectedDescription(count: number) {
+  const noun = count === 1 ? 'photo' : 'photos';
+  return `This will permanently delete ${count} selected ${noun}. This cannot be undone.`;
+}
 
-  const galleryPage = (
+function GalleryLoadedToolbar({
+  g,
+  gallery,
+  galleryId,
+  role,
+  photographer,
+  onUploadComplete,
+}: {
+  readonly g: GalleryViewState;
+  readonly gallery: LoadedGallery;
+  readonly galleryId: string | undefined;
+  readonly role: GalleryViewRole;
+  readonly photographer: boolean;
+  readonly onUploadComplete: () => void;
+}) {
+  const shareGallery = photographer ? photographerShareGallery(gallery) : null;
+  return (
+    <GalleryToolbar
+      galleryName={gallery.name}
+      galleryId={galleryId}
+      galleryRole={role}
+      mode={gallery.mode}
+      downloadsEnabled={gallery.downloadsEnabled}
+      editMode={g.isEditingGalleryName ? 'editing' : 'viewing'}
+      galleryNameInput={g.galleryNameInput}
+      saving={g.isSavingGalleryName}
+      selectedCount={g.selectedPhotoIds.size}
+      downloadDisabled={g.isDownloadingAll || g.isPhotosLoading || g.filteredTotalCount === 0}
+      downloadLabel={galleryDownloadLabel(
+        g.isDownloadingAll,
+        g.isPhotosLoading,
+        g.filteredTotalCount,
+        g.downloadProgressLabel,
+      )}
+      filters={g.filters}
+      sortOrder={g.sortOrder}
+      hasActiveFilter={g.hasActiveFilter}
+      selectionMode={g.selectionMode}
+      shareControl={shareGallery ? <GallerySharePanel gallery={shareGallery} /> : undefined}
+      onGalleryNameInputChange={g.setGalleryNameInput}
+      onSaveGalleryName={g.handleSaveGalleryName}
+      onCancelEditGalleryName={() => {
+        g.setIsEditingGalleryName(false);
+        g.setGalleryNameInput(gallery.name ?? '');
+      }}
+      onStartEditGalleryName={() => {
+        g.setGalleryNameInput(gallery.name ?? '');
+        g.setIsEditingGalleryName(true);
+      }}
+      onCopySelection={g.handleCopySelectionString}
+      onDeleteSelected={g.handleDeleteSelected}
+      onUploadComplete={onUploadComplete}
+      onDownloadAll={g.handleDownloadAll}
+      onToggleSelectionMode={g.handleToggleSelectionMode}
+      onFiltersChange={g.setFilters}
+      onSortChange={g.setSortOrder}
+    />
+  );
+}
+
+function GalleryLoadedGrid({
+  g,
+  gallery,
+  role,
+  photographer,
+  photos,
+}: {
+  readonly g: GalleryViewState;
+  readonly gallery: LoadedGallery;
+  readonly role: GalleryViewRole;
+  readonly photographer: boolean;
+  readonly photos: ReturnType<typeof visibleGalleryPhotos>;
+}) {
+  return (
+    <GalleryPhotoGrid
+      photos={photos}
+      selectedPhotoIds={g.selectedPhotoIds}
+      selectionMode={g.selectionMode}
+      status={g.status}
+      isPhotosLoading={g.isPhotosLoading}
+      searchTerm={g.searchTerm}
+      emptyDetail={photographer ? 'Drop images here to upload.' : 'No photos in this gallery yet.'}
+      galleryId={gallery.id}
+      loadMoreRef={g.loadMoreRef}
+      galleryRole={role}
+      mode={gallery.mode}
+      downloadsEnabled={gallery.downloadsEnabled}
+      watermarkEnabled={gallery.watermarkEnabled}
+      watermarkText={g.watermarkText}
+      onImageClick={g.handlePhotoImageClick}
+      onSelectClick={g.handlePhotoSelectClick}
+      onRateOptimistic={g.handlePhotoRateOptimistic}
+      onRateConfirmed={g.handlePhotoRateConfirmed}
+      onColorOptimistic={g.handlePhotoColorOptimistic}
+      onColorConfirmed={g.handlePhotoColorConfirmed}
+      onDeleted={g.handlePhotoDeleted}
+    />
+  );
+}
+
+function GalleryLoadedModal({
+  g,
+  gallery,
+  role,
+  photos,
+  selectedPhotoIndex,
+}: {
+  readonly g: GalleryViewState;
+  readonly gallery: LoadedGallery;
+  readonly role: GalleryViewRole;
+  readonly photos: ReturnType<typeof visibleGalleryPhotos>;
+  readonly selectedPhotoIndex: number;
+}) {
+  if (g.photoIdFromUrl === null || selectedPhotoIndex < 0) return null;
+  return (
+    <PhotoModal
+      key="gallery-photo-modal"
+      photos={photos}
+      initialIndex={selectedPhotoIndex}
+      lockScrollY={g.galleryScrollY}
+      galleryRole={role}
+      watermarkEnabled={gallery.watermarkEnabled}
+      watermarkText={g.watermarkText}
+      onClose={() => g.setPhotoInUrl(null)}
+      onIndexChange={(index) => g.setPhotoInUrl(photos[index]?.id ?? null)}
+      onNearEnd={g.loadMorePhotos}
+      onPhotoRated={g.handlePhotoRateConfirmed}
+      onPhotoColorChanged={(photoId, result) => {
+        if (result) g.handlePhotoColorConfirmed(photoId, result);
+      }}
+    />
+  );
+}
+
+function GalleryLoadedPage({
+  g,
+  gallery,
+  galleryId,
+  role,
+  photographer,
+  onUploadComplete,
+}: {
+  readonly g: GalleryViewState;
+  readonly gallery: LoadedGallery;
+  readonly galleryId: string | undefined;
+  readonly role: GalleryViewRole;
+  readonly photographer: boolean;
+  readonly onUploadComplete: () => void;
+}) {
+  const visiblePhotos = visibleGalleryPhotos(g);
+  const selectedPhotoIndex = selectedVisiblePhotoIndex(g.photoIdFromUrl, visiblePhotos);
+
+  return (
     <div className="flex flex-1 flex-col bg-zinc-50 dark:bg-black">
       <main className="container mx-auto py-8 px-4 transition-opacity duration-200 ease-out-strong starting:opacity-0">
         <div className="flex flex-col gap-8">
           <section className="space-y-4">
-            <GalleryToolbar
-              galleryName={g.gallery.name}
+            <GalleryLoadedToolbar
+              g={g}
+              gallery={gallery}
               galleryId={galleryId}
-              galleryRole={role}
-              mode={g.gallery.mode}
-              downloadsEnabled={g.gallery.downloadsEnabled}
-              editMode={g.isEditingGalleryName ? 'editing' : 'viewing'}
-              galleryNameInput={g.galleryNameInput}
-              saving={g.isSavingGalleryName}
-              selectedCount={g.selectedPhotoIds.size}
-              downloadDisabled={
-                g.isDownloadingAll || g.isPhotosLoading || g.filteredTotalCount === 0
-              }
-              downloadLabel={galleryDownloadLabel(
-                g.isDownloadingAll,
-                g.isPhotosLoading,
-                g.filteredTotalCount,
-                g.downloadProgressLabel,
-              )}
-              filters={g.filters}
-              sortOrder={g.sortOrder}
-              hasActiveFilter={g.hasActiveFilter}
-              selectionMode={g.selectionMode}
-              shareControl={shareGallery ? <GallerySharePanel gallery={shareGallery} /> : undefined}
-              onGalleryNameInputChange={g.setGalleryNameInput}
-              onSaveGalleryName={g.handleSaveGalleryName}
-              onCancelEditGalleryName={() => {
-                g.setIsEditingGalleryName(false);
-                g.setGalleryNameInput(g.gallery?.name ?? '');
-              }}
-              onStartEditGalleryName={() => {
-                g.setGalleryNameInput(g.gallery?.name ?? '');
-                g.setIsEditingGalleryName(true);
-              }}
-              onCopySelection={g.handleCopySelectionString}
-              onDeleteSelected={g.handleDeleteSelected}
-              onUploadComplete={refreshPhotos}
-              onDownloadAll={g.handleDownloadAll}
-              onToggleSelectionMode={g.handleToggleSelectionMode}
-              onFiltersChange={g.setFilters}
-              onSortChange={g.setSortOrder}
+              role={role}
+              photographer={photographer}
+              onUploadComplete={onUploadComplete}
             />
-
-            <GalleryPhotoGrid
+            <GalleryLoadedGrid
+              g={g}
+              gallery={gallery}
+              role={role}
+              photographer={photographer}
               photos={visiblePhotos}
-              selectedPhotoIds={g.selectedPhotoIds}
-              selectionMode={g.selectionMode}
-              status={g.status}
-              isPhotosLoading={g.isPhotosLoading}
-              searchTerm={g.searchTerm}
-              emptyDetail={
-                photographer ? 'Drop images here to upload.' : 'No photos in this gallery yet.'
-              }
-              galleryId={g.gallery.id}
-              loadMoreRef={g.loadMoreRef}
-              galleryRole={role}
-              mode={g.gallery.mode}
-              downloadsEnabled={g.gallery.downloadsEnabled}
-              watermarkEnabled={g.gallery.watermarkEnabled}
-              watermarkText={g.watermarkText}
-              onImageClick={g.handlePhotoImageClick}
-              onSelectClick={g.handlePhotoSelectClick}
-              onRateOptimistic={g.handlePhotoRateOptimistic}
-              onRateConfirmed={g.handlePhotoRateConfirmed}
-              onColorOptimistic={g.handlePhotoColorOptimistic}
-              onColorConfirmed={g.handlePhotoColorConfirmed}
-              onDeleted={g.handlePhotoDeleted}
             />
           </section>
         </div>
       </main>
 
       <AnimatePresence>
-        {g.photoIdFromUrl !== null && selectedPhotoIndex >= 0 && (
-          <PhotoModal
-            key="gallery-photo-modal"
-            photos={visiblePhotos}
-            initialIndex={selectedPhotoIndex}
-            lockScrollY={g.galleryScrollY}
-            galleryRole={role}
-            watermarkEnabled={g.gallery.watermarkEnabled}
-            watermarkText={g.watermarkText}
-            onClose={() => g.setPhotoInUrl(null)}
-            onIndexChange={(index) => g.setPhotoInUrl(visiblePhotos[index]?.id ?? null)}
-            onNearEnd={g.loadMorePhotos}
-            onPhotoRated={g.handlePhotoRateConfirmed}
-            onPhotoColorChanged={(photoId, result) => {
-              if (result) g.handlePhotoColorConfirmed(photoId, result);
-            }}
-          />
-        )}
+        <GalleryLoadedModal
+          g={g}
+          gallery={gallery}
+          role={role}
+          photos={visiblePhotos}
+          selectedPhotoIndex={selectedPhotoIndex}
+        />
       </AnimatePresence>
 
       <ConfirmDialog
         open={g.deleteSelectedOpen}
         onOpenChange={g.setDeleteSelectedOpen}
         title="Delete selected photos?"
-        description={`This will permanently delete ${g.selectedPhotoIds.size} selected ${g.selectedPhotoIds.size === 1 ? 'photo' : 'photos'}. This cannot be undone.`}
+        description={deleteSelectedDescription(g.selectedPhotoIds.size)}
         onConfirm={() => {
           void g.confirmDeleteSelected();
         }}
       />
     </div>
+  );
+}
+
+function GalleryLoadedView({
+  g,
+  role,
+}: {
+  readonly g: GalleryViewState;
+  readonly role: GalleryViewRole;
+}) {
+  const gallery = g.gallery;
+  if (!gallery) {
+    return <GalleryPageSkeleton galleryName={undefined} />;
+  }
+
+  const galleryId = gallery.id || gallery._id;
+  const refreshPhotos = () => g.loadPhotos(true, { merge: true });
+  const photographer = role === 'photographer';
+  const galleryPage = (
+    <GalleryLoadedPage
+      g={g}
+      gallery={gallery}
+      galleryId={galleryId}
+      role={role}
+      photographer={photographer}
+      onUploadComplete={refreshPhotos}
+    />
   );
 
   if (!photographer || !galleryId) return galleryPage;
@@ -232,4 +344,33 @@ export function GalleryView({ gallerySlug, initialGallery, role: roleProp }: Gal
       <GalleryDropZone>{galleryPage}</GalleryDropZone>
     </PhotoUploadProvider>
   );
+}
+
+export function GalleryView({ gallerySlug, initialGallery, role: roleProp }: GalleryViewProps) {
+  const pathname = usePathname();
+  const shareRoute = parseShareGalleryPath(pathname);
+  const g = useGalleryView(gallerySlug, initialGallery);
+  const role = roleProp ?? g.role;
+
+  if (!gallerySlug && !shareRoute && !g.isGalleryLoading) {
+    return (
+      <GalleryViewMessage
+        message="Select a gallery to view photos."
+        href="/galleries"
+        linkLabel="View all galleries"
+      />
+    );
+  }
+
+  if (g.hasFetchedGallery && g.gallery === null) {
+    return (
+      <GalleryViewMessage message="Gallery not found." href="/" linkLabel="Go back to galleries" />
+    );
+  }
+
+  if (g.isGalleryLoading || !g.gallery) {
+    return <GalleryPageSkeleton galleryName={g.gallery?.name} />;
+  }
+
+  return <GalleryLoadedView g={g} role={role} />;
 }

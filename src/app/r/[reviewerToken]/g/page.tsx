@@ -8,8 +8,7 @@ export default async function ReviewerShareGalleryPage({
 }: Readonly<{
   params: Promise<{ reviewerToken: string }>;
 }>) {
-  const { reviewerToken } = await params;
-  const unlock = await readReviewerUnlock();
+  const [{ reviewerToken }, unlock] = await Promise.all([params, readReviewerUnlock()]);
   if (!unlock || unlock.reviewerToken !== reviewerToken) {
     notFound();
   }

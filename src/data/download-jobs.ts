@@ -38,16 +38,18 @@ async function sweepExpiredDownloadJobs() {
     .from(galleryDownloadJobs)
     .where(lt(galleryDownloadJobs.expiresAt, new Date()));
 
-  for (const job of expired) {
-    if (job.r2Key) {
-      try {
-        await deleteR2Object(job.r2Key);
-      } catch {
-        // ignore cleanup errors
+  await Promise.all(
+    expired.map(async (job) => {
+      if (job.r2Key) {
+        try {
+          await deleteR2Object(job.r2Key);
+        } catch {
+          // ignore cleanup errors
+        }
       }
-    }
-    await db.delete(galleryDownloadJobs).where(eq(galleryDownloadJobs.id, job.id));
-  }
+      await db.delete(galleryDownloadJobs).where(eq(galleryDownloadJobs.id, job.id));
+    }),
+  );
 }
 
 export async function createGalleryDownloadJob(filters: GalleryDownloadFilters) {

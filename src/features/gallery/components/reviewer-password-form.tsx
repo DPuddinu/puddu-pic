@@ -16,6 +16,7 @@ export function ReviewerPasswordForm({
   readonly limited?: boolean;
 }) {
   const passwordRef = useRef<HTMLInputElement>(null);
+  const requestIdRef = useRef(0);
   const [pending, setPending] = useState(false);
   const [wrong, setWrong] = useState(false);
   const [rateLimited, setRateLimited] = useState(limited);
@@ -29,21 +30,35 @@ export function ReviewerPasswordForm({
     const password = passwordRef.current?.value ?? '';
     if (!password) return;
 
+    const requestId = requestIdRef.current + 1;
+    requestIdRef.current = requestId;
     setPending(true);
     setWrong(false);
+
+    let result: Awaited<ReturnType<typeof unlockReviewerGallery>> | undefined;
+    let submitError: unknown;
     try {
-      const result = await unlockReviewerGallery({ token, password });
-      if (result.status === 429) {
-        setRateLimited(true);
-        return;
-      }
-      setWrong(true);
-      passwordRef.current?.focus();
+      result = await unlockReviewerGallery({ token, password });
     } catch (error) {
-      unstable_rethrow(error);
-    } finally {
-      setPending(false);
+      submitError = error;
     }
+
+    if (requestId !== requestIdRef.current) return;
+
+    if (submitError !== undefined) {
+      setPending(false);
+      unstable_rethrow(submitError);
+      return;
+    }
+
+    if (result?.status === 429) {
+      setRateLimited(true);
+      setPending(false);
+      return;
+    }
+    setWrong(true);
+    passwordRef.current?.focus();
+    setPending(false);
   }
 
   return (

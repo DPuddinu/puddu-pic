@@ -17,7 +17,7 @@ export function jwtSecretBytes() {
 }
 
 export function timingSafeEqualString(left: string, right: string) {
-  const secret = process.env.JWT_SECRET || 'timing-safe-compare';
+  const secret = jwtSecretBytes();
   const leftDigest = createHmac('sha256', secret).update(left).digest();
   const rightDigest = createHmac('sha256', secret).update(right).digest();
   return timingSafeEqual(leftDigest, rightDigest);

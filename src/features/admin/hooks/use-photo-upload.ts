@@ -171,20 +171,25 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
     };
 
     const workers = Array.from({ length: Math.min(CONCURRENCY_LIMIT, files.length) }, worker);
+    let workerError: unknown;
     try {
       await Promise.all(workers);
-    } finally {
-      if (uploadCompleteTimer) {
-        clearTimeout(uploadCompleteTimer);
-        uploadCompleteTimer = undefined;
-      }
-      flushUploadComplete();
-      uploadingRef.current = false;
-      setIsUploading(false);
-      setProgress(0);
-      setUploadStats({ completed: 0, total: 0 });
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      if (folderInputRef.current) folderInputRef.current.value = '';
+    } catch (error) {
+      workerError = error;
+    }
+    if (uploadCompleteTimer) {
+      clearTimeout(uploadCompleteTimer);
+      uploadCompleteTimer = undefined;
+    }
+    flushUploadComplete();
+    uploadingRef.current = false;
+    setIsUploading(false);
+    setProgress(0);
+    setUploadStats({ completed: 0, total: 0 });
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (folderInputRef.current) folderInputRef.current.value = '';
+    if (workerError !== undefined) {
+      throw workerError;
     }
   };
 

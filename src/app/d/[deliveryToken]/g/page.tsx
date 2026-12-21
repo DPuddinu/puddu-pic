@@ -8,8 +8,7 @@ export default async function DeliveryShareGalleryPage({
 }: Readonly<{
   params: Promise<{ deliveryToken: string }>;
 }>) {
-  const { deliveryToken } = await params;
-  const session = await readShareSession();
+  const [{ deliveryToken }, session] = await Promise.all([params, readShareSession()]);
   if (!session || session.role !== 'delivery' || session.token !== deliveryToken) {
     notFound();
   }

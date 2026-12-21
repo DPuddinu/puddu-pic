@@ -220,6 +220,134 @@ function CreateGalleryCard({
   );
 }
 
+function galleryModeLabel(mode: GalleryMode | undefined) {
+  if (mode === 'pro') return 'Pro';
+  if (mode === 'easy') return 'Easy';
+  return null;
+}
+
+function galleryStatusLabel(status: GalleryStatus | undefined) {
+  if (status === 'delivery') return 'Delivery';
+  if (status === 'proof') return 'Proof';
+  return null;
+}
+
+function GalleryCardEditor({
+  galleryName,
+  editingName,
+  onEditingNameChange,
+  onSaveName,
+}: {
+  readonly galleryName: string;
+  readonly editingName: string;
+  readonly onEditingNameChange: (name: string) => void;
+  readonly onSaveName: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <Input value={editingName} onChange={(e) => onEditingNameChange(e.target.value)} autoFocus />
+      <Button size="icon-xs" aria-label={`Save ${galleryName}`} onClick={onSaveName}>
+        <Check className="size-4" />
+      </Button>
+    </div>
+  );
+}
+
+function GalleryCardTitle({
+  gallery,
+  previewFailed,
+  onOpen,
+}: {
+  readonly gallery: GalleryListItem;
+  readonly previewFailed: boolean;
+  readonly onOpen: () => void;
+}) {
+  return (
+    <CardTitle className="text-base truncate">
+      {previewFailed ? (
+        <Link href={`/gallery/${gallery.slug}`} prefetch={true} onClick={onOpen}>
+          {gallery.name}
+        </Link>
+      ) : (
+        gallery.name
+      )}
+    </CardTitle>
+  );
+}
+
+function GalleryCardMeta({ gallery }: { readonly gallery: GalleryListItem }) {
+  const modeLabel = galleryModeLabel(gallery.mode);
+  const statusLabel = galleryStatusLabel(gallery.status);
+  if (!modeLabel && !statusLabel) return null;
+  return (
+    <p className="text-xs text-muted-foreground">
+      {modeLabel}
+      {modeLabel && statusLabel ? ' · ' : null}
+      {statusLabel}
+    </p>
+  );
+}
+
+function GalleryCardActions({
+  galleryName,
+  onStartEdit,
+  onAskDelete,
+}: {
+  readonly galleryName: string;
+  readonly onStartEdit: () => void;
+  readonly onAskDelete: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-1 transition-opacity">
+      <Button
+        size="icon-xs"
+        variant="ghost"
+        aria-label={`Rename ${galleryName}`}
+        onClick={onStartEdit}
+      >
+        <Pencil className="size-4" />
+      </Button>
+      <Button
+        size="icon-xs"
+        variant="ghost"
+        className="text-destructive hover:bg-destructive/10"
+        aria-label={`Delete ${galleryName}`}
+        onClick={onAskDelete}
+      >
+        <Trash2 className="size-4" />
+      </Button>
+    </div>
+  );
+}
+
+function GalleryCardSummary({
+  gallery,
+  previewFailed,
+  onOpen,
+  onStartEdit,
+  onAskDelete,
+}: {
+  readonly gallery: GalleryListItem;
+  readonly previewFailed: boolean;
+  readonly onOpen: () => void;
+  readonly onStartEdit: () => void;
+  readonly onAskDelete: () => void;
+}) {
+  return (
+    <div className="flex items-center justify-between">
+      <div className="min-w-0">
+        <GalleryCardTitle gallery={gallery} previewFailed={previewFailed} onOpen={onOpen} />
+        <GalleryCardMeta gallery={gallery} />
+      </div>
+      <GalleryCardActions
+        galleryName={gallery.name}
+        onStartEdit={onStartEdit}
+        onAskDelete={onAskDelete}
+      />
+    </div>
+  );
+}
+
 function GalleryCard({
   gallery,
   isEditing,
@@ -248,60 +376,20 @@ function GalleryCard({
       <GalleryCover gallery={gallery} onOpen={onOpen} onPreviewFailed={onPreviewFailed} />
       <CardHeader className="p-4 space-y-0">
         {isEditing ? (
-          <div className="flex items-center gap-2">
-            <Input
-              value={editingName}
-              onChange={(e) => onEditingNameChange(e.target.value)}
-              autoFocus
-            />
-            <Button size="icon-xs" aria-label={`Save ${gallery.name}`} onClick={onSaveName}>
-              <Check className="size-4" />
-            </Button>
-          </div>
+          <GalleryCardEditor
+            galleryName={gallery.name}
+            editingName={editingName}
+            onEditingNameChange={onEditingNameChange}
+            onSaveName={onSaveName}
+          />
         ) : (
-          <div className="flex items-center justify-between">
-            <div className="min-w-0">
-              <CardTitle className="text-base truncate">
-                {previewFailed ? (
-                  <Link href={`/gallery/${gallery.slug}`} prefetch={true} onClick={onOpen}>
-                    {gallery.name}
-                  </Link>
-                ) : (
-                  gallery.name
-                )}
-              </CardTitle>
-              {gallery.mode || gallery.status ? (
-                <p className="text-xs text-muted-foreground">
-                  {gallery.mode === 'pro' ? 'Pro' : gallery.mode === 'easy' ? 'Easy' : null}
-                  {gallery.mode && gallery.status ? ' · ' : null}
-                  {gallery.status === 'delivery'
-                    ? 'Delivery'
-                    : gallery.status === 'proof'
-                      ? 'Proof'
-                      : null}
-                </p>
-              ) : null}
-            </div>
-            <div className="flex items-center gap-1 transition-opacity">
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={`Rename ${gallery.name}`}
-                onClick={onStartEdit}
-              >
-                <Pencil className="size-4" />
-              </Button>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                className="text-destructive hover:bg-destructive/10"
-                aria-label={`Delete ${gallery.name}`}
-                onClick={onAskDelete}
-              >
-                <Trash2 className="size-4" />
-              </Button>
-            </div>
-          </div>
+          <GalleryCardSummary
+            gallery={gallery}
+            previewFailed={previewFailed}
+            onOpen={onOpen}
+            onStartEdit={onStartEdit}
+            onAskDelete={onAskDelete}
+          />
         )}
       </CardHeader>
     </Card>

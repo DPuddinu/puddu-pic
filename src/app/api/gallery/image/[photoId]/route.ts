@@ -84,14 +84,14 @@ export async function GET(request: Request, context: RouteContext) {
       return jsonError(404, 'Photo not found');
     }
 
-    const headers = new Headers({
-      'Content-Type': imageContentType(object.contentType, key),
-      'Cache-Control': 'private, max-age=60',
+    return new Response(object.body, {
+      headers: {
+        'Content-Type': imageContentType(object.contentType, key),
+        'Cache-Control': 'private, max-age=60',
+        ...(object.contentLength !== undefined
+          ? { 'Content-Length': String(object.contentLength) }
+          : {}),
+      },
     });
-    if (object.contentLength !== undefined) {
-      headers.set('Content-Length', String(object.contentLength));
-    }
-
-    return new Response(object.body, { headers });
   });
 }

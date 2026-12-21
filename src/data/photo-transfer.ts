@@ -21,15 +21,6 @@ function isUniqueConstraintError(error: unknown) {
   return error instanceof Error && error.message.includes('UNIQUE');
 }
 
-async function gallerySlugFor(galleryId: string) {
-  const gallery = await db
-    .select({ slug: galleries.slug })
-    .from(galleries)
-    .where(eq(galleries.id, galleryId))
-    .then((res) => res[0]);
-  return gallery?.slug ?? null;
-}
-
 async function requireGallery(galleryId: string) {
   const gallery = await db
     .select({ id: galleries.id, slug: galleries.slug })
@@ -82,16 +73,22 @@ export async function movePhotos(
   const moved: string[] = [];
   const sourceGalleryIds = new Set<string>();
 
+  const idsToMove: string[] = [];
   for (const photoId of photoIds) {
     const photo = found.get(photoId);
     if (!photo) continue;
+    moved.push(photo.id);
     if (photo.galleryId === targetGalleryId) {
-      moved.push(photo.id);
       continue;
     }
     if (photo.galleryId) sourceGalleryIds.add(photo.galleryId);
-    await db.update(photos).set({ galleryId: targetGalleryId }).where(eq(photos.id, photo.id));
-    moved.push(photo.id);
+    idsToMove.push(photo.id);
+  }
+  if (idsToMove.length > 0) {
+    await db
+      .update(photos)
+      .set({ galleryId: targetGalleryId })
+      .where(inArray(photos.id, idsToMove));
   }
 
   return {
@@ -190,8 +187,14 @@ export async function copyPhotos(
 
 export async function gallerySlugsFor(galleryIds: readonly string[]) {
   const slugs = new Map<string, string | null>();
+  if (galleryIds.length === 0) return slugs;
+  const rows = await db
+    .select({ id: galleries.id, slug: galleries.slug })
+    .from(galleries)
+    .where(inArray(galleries.id, [...galleryIds]));
+  const found = new Map(rows.map((row) => [row.id, row.slug]));
   for (const galleryId of galleryIds) {
-    slugs.set(galleryId, await gallerySlugFor(galleryId));
+    slugs.set(galleryId, found.get(galleryId) ?? null);
   }
   return slugs;
 }

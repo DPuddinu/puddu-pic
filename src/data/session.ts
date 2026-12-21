@@ -97,16 +97,18 @@ export async function createAdminSession(username: string, password: string) {
 
 export async function clearAdminSession() {
   const { bearer, cookie } = await readSessionTokens();
-  for (const token of [bearer, cookie]) {
-    if (!token) continue;
-    const payload = await readAdminPayload(token);
-    if (!payload || typeof payload.jti !== 'string') continue;
-    const expiresAt =
-      typeof payload.exp === 'number'
-        ? new Date(payload.exp * 1000)
-        : new Date(Date.now() + TOKEN_TTL_SECONDS * 1000);
-    await revokeAdminToken(payload.jti, expiresAt);
-  }
+  await Promise.all(
+    [bearer, cookie].map(async (token) => {
+      if (!token) return;
+      const payload = await readAdminPayload(token);
+      if (!payload || typeof payload.jti !== 'string') return;
+      const expiresAt =
+        typeof payload.exp === 'number'
+          ? new Date(payload.exp * 1000)
+          : new Date(Date.now() + TOKEN_TTL_SECONDS * 1000);
+      await revokeAdminToken(payload.jti, expiresAt);
+    }),
+  );
   const cookieStore = await cookies();
   cookieStore.delete('admin_token');
   return { success: true as const };

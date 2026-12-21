@@ -29,8 +29,10 @@ export async function POST(request: Request) {
     const missing: string[] = [];
     const galleries = new Map<string, string | null>();
 
-    for (const photoId of photoIds) {
-      const result = await deletePhoto(photoId);
+    const results = await Promise.all(
+      photoIds.map(async (photoId) => ({ photoId, result: await deletePhoto(photoId) })),
+    );
+    for (const { photoId, result } of results) {
       if (!result) {
         missing.push(photoId);
         continue;

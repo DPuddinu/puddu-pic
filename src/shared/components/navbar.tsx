@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import { Link, useTransitionRouter } from 'next-view-transitions';
 import { Search, LogOut, X } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
@@ -74,7 +75,7 @@ export function Navbar() {
             href="/"
             className="flex shrink-0 cursor-pointer items-center gap-2 font-bold text-xl tracking-tight"
           >
-            <img src="/icons/icon.svg" alt="" className="size-6" />
+            <Image src="/icons/icon.svg" alt="" width={24} height={24} className="size-6" />
             <span className="truncate">PudduPics</span>
           </Link>
           {showPhotographerTools && (

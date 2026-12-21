@@ -8,8 +8,7 @@ export default async function ViewerShareGalleryPage({
 }: Readonly<{
   params: Promise<{ viewerToken: string }>;
 }>) {
-  const { viewerToken } = await params;
-  const session = await readShareSession();
+  const [{ viewerToken }, session] = await Promise.all([params, readShareSession()]);
   if (!session || session.role !== 'viewer' || session.token !== viewerToken) {
     notFound();
   }
