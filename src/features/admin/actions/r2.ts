@@ -10,6 +10,6 @@ export async function getR2UploadUrlAction(
   return createPhotoUpload(filename, contentType, contentLength);
 }
 
-export async function createPhotoPreviewAction(originalR2Key: string) {
-  return createPhotoPreview(originalR2Key);
+export async function createPhotoPreviewAction(originalR2Key: string, bucketId: string) {
+  return createPhotoPreview(originalR2Key, bucketId);
 }

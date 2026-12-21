@@ -1,7 +1,14 @@
 import 'server-only';
 
 import { eq, inArray } from 'drizzle-orm';
-import { copyR2Object, deleteR2Object } from '@/data/r2';
+import { getR2BucketAccess, pickFillR2Bucket } from '@/data/r2-buckets';
+import {
+  copyR2Object,
+  deleteR2Object,
+  headR2Object,
+  nextR2ObjectKey,
+  type R2BucketAccess,
+} from '@/data/r2';
 import { filenameFromStorageKey, sanitizeUploadFilename } from '@/data/upload-validation';
 import { requireAdmin } from '@/data/session';
 import { db } from '@/db';
@@ -33,29 +40,40 @@ async function requireGallery(galleryId: string) {
   return gallery;
 }
 
-function nextStorageKey(filename: string) {
-  return `${Date.now()}-${crypto.randomUUID()}-${filename}`;
-}
-
-async function copyStoredKey(sourceKey: string | null, filename: string) {
+async function copyStoredKey(
+  sourceBucket: R2BucketAccess,
+  destBucket: R2BucketAccess,
+  sourceKey: string | null,
+  filename: string,
+) {
   if (!sourceKey) return null;
-  const destKey = nextStorageKey(filename);
-  await copyR2Object(sourceKey, destKey);
+  const destKey = nextR2ObjectKey(filename);
+  await copyR2Object(sourceBucket, sourceKey, destBucket, destKey);
   return destKey;
 }
 
-async function deleteCopiedKeys(keys: readonly (string | null)[]) {
+async function deleteCopiedKeys(bucket: R2BucketAccess, keys: readonly (string | null)[]) {
   await Promise.all(
     keys
       .filter((key): key is string => Boolean(key))
       .map(async (key) => {
         try {
-          await deleteR2Object(key);
+          await deleteR2Object(bucket, key);
         } catch (error) {
           console.error('Failed to delete copied R2 object:', error);
         }
       }),
   );
+}
+
+async function photoCopyBytes(bucket: R2BucketAccess, keys: readonly (string | null)[]) {
+  let total = 0;
+  for (const key of keys) {
+    if (!key) continue;
+    const head = await headR2Object(bucket, key);
+    total += head?.contentLength ?? 0;
+  }
+  return total;
 }
 
 export async function movePhotos(
@@ -127,13 +145,30 @@ export async function copyPhotos(
     const filename = photo.filename
       ? sanitizeUploadFilename(photo.filename)
       : sanitizeUploadFilename(filenameFromStorageKey(photo.r2Key));
+    const sourceBucket = await getR2BucketAccess(photo.bucketId);
+    const incomingBytes = await photoCopyBytes(sourceBucket, [
+      photo.r2Key,
+      photo.previewR2Key,
+      photo.floatCacheR2Key,
+    ]);
+    const destBucket = await pickFillR2Bucket(incomingBytes);
     const copiedKeys: Array<string | null> = [];
     try {
-      const r2Key = await copyStoredKey(photo.r2Key, filename);
+      const r2Key = await copyStoredKey(sourceBucket, destBucket, photo.r2Key, filename);
       copiedKeys.push(r2Key);
-      const previewR2Key = await copyStoredKey(photo.previewR2Key, filename);
+      const previewR2Key = await copyStoredKey(
+        sourceBucket,
+        destBucket,
+        photo.previewR2Key,
+        filename,
+      );
       copiedKeys.push(previewR2Key);
-      const floatCacheR2Key = await copyStoredKey(photo.floatCacheR2Key, filename);
+      const floatCacheR2Key = await copyStoredKey(
+        sourceBucket,
+        destBucket,
+        photo.floatCacheR2Key,
+        filename,
+      );
       copiedKeys.push(floatCacheR2Key);
 
       const created = await db.transaction(async (tx) => {
@@ -141,6 +176,7 @@ export async function copyPhotos(
           .insert(photos)
           .values({
             r2Key,
+            bucketId: destBucket.id,
             galleryId: targetGalleryId,
             caption: photo.caption,
             filename,
@@ -168,7 +204,7 @@ export async function copyPhotos(
       });
       copied.push(created.id);
     } catch (error) {
-      await deleteCopiedKeys(copiedKeys);
+      await deleteCopiedKeys(destBucket, copiedKeys);
       if (isUniqueConstraintError(error)) {
         throw new Error('Upload already registered');
       }

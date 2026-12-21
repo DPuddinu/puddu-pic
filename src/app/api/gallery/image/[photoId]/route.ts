@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { jsonError, withApiHandler } from '@/data/api-http';
 import { requireId } from '@/data/api-params';
 import { resolveGalleryAccess, type GalleryAccessRole } from '@/data/gallery-access';
+import { getR2BucketAccess } from '@/data/r2-buckets';
 import { getR2ObjectPayload } from '@/data/r2';
 import { db } from '@/db';
 import { photos } from '@/db/schema';
@@ -60,6 +61,7 @@ export async function GET(request: Request, context: RouteContext) {
         galleryId: photos.galleryId,
         previewR2Key: photos.previewR2Key,
         r2Key: photos.r2Key,
+        bucketId: photos.bucketId,
       })
       .from(photos)
       .where(eq(photos.id, photoId))
@@ -79,7 +81,8 @@ export async function GET(request: Request, context: RouteContext) {
       return jsonError(404, 'Photo not found');
     }
 
-    const object = await getR2ObjectPayload(key);
+    const bucket = await getR2BucketAccess(photo.bucketId);
+    const object = await getR2ObjectPayload(bucket, key);
     if (!object) {
       return jsonError(404, 'Photo not found');
     }

@@ -3,6 +3,7 @@ import { LoginForm } from '@/features/admin/components/login-form';
 import { Suspense } from 'react';
 import { getAdminGalleries } from '@/data/galleries';
 import { getAdminStorageUsage } from '@/data/storage';
+import { listAdminR2Buckets } from '@/data/r2-buckets';
 import { GalleriesList } from '@/features/admin/components/galleries-list';
 
 export default function AdminPage() {
@@ -32,13 +33,18 @@ function AdminContentPage() {
 }
 
 async function AdminContent() {
-  const [initialGalleries, initialStorageUsage] = await Promise.all([
+  const [initialGalleries, initialStorageUsage, initialBuckets] = await Promise.all([
     getAdminGalleries(),
     getAdminStorageUsage(),
+    listAdminR2Buckets(),
   ]);
 
   return (
-    <GalleriesList initialGalleries={initialGalleries} initialStorageUsage={initialStorageUsage} />
+    <GalleriesList
+      initialGalleries={initialGalleries}
+      initialStorageUsage={initialStorageUsage}
+      initialBuckets={initialBuckets}
+    />
   );
 }
 

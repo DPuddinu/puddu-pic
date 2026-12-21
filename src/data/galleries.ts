@@ -8,6 +8,7 @@ import {
   type GalleryListItem,
   type GallerySummary,
 } from '@/data/gallery-cache';
+import { getR2BucketAccess } from '@/data/r2-buckets';
 import { deleteR2Object } from '@/data/r2';
 import { DuplicateGalleryNameError, isDuplicateGalleryName } from '@/data/gallery-name';
 import { hashReviewerPassword, isReviewerPasswordLength } from '@/data/reviewer-password';
@@ -186,12 +187,17 @@ function mintReplacementToken(current: string | null) {
   return token;
 }
 
-async function deleteStoredKeys(keys: readonly (string | null | undefined)[]) {
+async function deleteStoredKeys(
+  bucketId: string | null,
+  keys: readonly (string | null | undefined)[],
+) {
   const r2Keys = keys.filter((key): key is string => Boolean(key));
+  if (r2Keys.length === 0) return;
+  const bucket = await getR2BucketAccess(bucketId);
   await Promise.all(
     r2Keys.map(async (key) => {
       try {
-        await deleteR2Object(key);
+        await deleteR2Object(bucket, key);
       } catch (error) {
         console.error('Failed to delete R2 object:', error);
       }
@@ -462,9 +468,9 @@ export async function deleteGallery(id: string): Promise<GalleryShareState> {
   await db.delete(galleries).where(eq(galleries.id, id));
   await Promise.all([
     ...galleryPhotos.map((photo) =>
-      deleteStoredKeys([photo.r2Key, photo.previewR2Key, photo.floatCacheR2Key]),
+      deleteStoredKeys(photo.bucketId, [photo.r2Key, photo.previewR2Key, photo.floatCacheR2Key]),
     ),
-    ...downloadJobs.map((job) => deleteStoredKeys([job.r2Key])),
+    ...downloadJobs.map((job) => deleteStoredKeys(job.bucketId, [job.r2Key])),
   ]);
   return sharePathsFromRow(existing);
 }

@@ -70,6 +70,7 @@ async function revalidatePhotoGalleryPaths(galleryId: string | null, gallerySlug
 
 export async function sendPhotoAction(args: {
   r2Key?: string;
+  bucketId?: string;
   galleryId: string;
   caption?: string;
   filename?: string;

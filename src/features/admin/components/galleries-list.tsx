@@ -5,8 +5,15 @@ import { AnimatePresence, LazyMotion, MotionConfig, domAnimation, m } from 'moti
 import { useClientSession } from '@/shared/components/providers/client-session';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card';
-import { Loader2, Plus, Pencil, Trash2, Folder, Database, Check } from 'lucide-react';
+import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/shared/ui/dialog';
+import { Loader2, Pencil, Trash2, Folder, Database, Check } from 'lucide-react';
 import { Link } from 'next-view-transitions';
 import { to } from '@/shared/lib/utils';
 import { RemoteImage, useRemoteImageFailure } from '@/shared/components/remote-image';
@@ -17,6 +24,7 @@ import {
 } from '@/features/admin/actions/galleries';
 import { getStorageUsageAction } from '@/features/admin/actions/photos';
 import { ConfirmDialog } from '@/shared/components/confirm-dialog';
+import { BucketsCard, type AdminBucket } from '@/features/admin/components/buckets-card';
 
 type GalleryMode = 'easy' | 'pro';
 type GalleryStatus = 'proof' | 'delivery';
@@ -109,46 +117,90 @@ function formatBytes(bytes: number) {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
-function StorageUsageCard({ storageUsage }: { readonly storageUsage: StorageUsage | undefined }) {
-  const usagePercent = storageUsage ? (storageUsage.usedBytes / storageUsage.limit) * 100 : 0;
+type DeskView = 'galleries' | 'storage';
+
+function storageUsagePercent(storageUsage: StorageUsage | undefined) {
+  if (!storageUsage || storageUsage.limit <= 0) return 0;
+  return (storageUsage.usedBytes / storageUsage.limit) * 100;
+}
+
+function StorageUsageStrip({ storageUsage }: { readonly storageUsage: StorageUsage | undefined }) {
+  const usagePercent = storageUsagePercent(storageUsage);
 
   return (
-    <Card className="md:col-span-2">
-      <CardHeader>
-        <CardTitle>Storage Usage</CardTitle>
-        <CardDescription>Monitor your Cloudflare R2 storage limits.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div className="flex items-center gap-4">
-          <div className="p-3 bg-primary/10 rounded-full">
-            <Database className="size-6 text-primary" />
-          </div>
-          <div className="flex-1 space-y-2">
-            <div className="flex justify-between text-sm font-medium">
-              <span>
-                {formatBytes(storageUsage?.usedBytes ?? 0)} /{' '}
-                {formatBytes(storageUsage?.limit ?? 0)}
+    <div className="rounded-xl border bg-card px-4 py-3">
+      <div className="flex items-center gap-3">
+        <Database className="size-4 shrink-0 text-primary" />
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm">
+            <span className="font-medium">
+              {formatBytes(storageUsage?.usedBytes ?? 0)} / {formatBytes(storageUsage?.limit ?? 0)}
+              <span className="font-normal text-muted-foreground">
                 {' · '}
                 {storageUsage?.count ?? 0} photos
               </span>
-              <span>{usagePercent.toFixed(2)}% used</span>
-            </div>
-            <div className="h-2.5 w-full bg-secondary rounded-full overflow-hidden">
-              <m.div
-                className="h-full origin-left bg-primary"
-                initial={{ scaleX: 0 }}
-                animate={{ scaleX: Math.min(usagePercent, 100) / 100 }}
-                transition={{ duration: 0.6, ease: [0.23, 1, 0.32, 1] }}
-              />
-            </div>
+            </span>
+            <span className="text-muted-foreground">{usagePercent.toFixed(1)}% used</span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+            <m.div
+              className="h-full origin-left bg-primary"
+              initial={{ scaleX: 0 }}
+              animate={{ scaleX: Math.min(usagePercent, 100) / 100 }}
+              transition={{ duration: 0.6, ease: [0.23, 1, 0.32, 1] }}
+            />
           </div>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }
 
-function CreateGalleryCard({
+function DeskViewSwitch({
+  view,
+  usagePercent,
+  onViewChange,
+}: {
+  readonly view: DeskView;
+  readonly usagePercent: number;
+  readonly onViewChange: (view: DeskView) => void;
+}) {
+  const showUsageChip = usagePercent >= 80;
+
+  return (
+    <div
+      role="tablist"
+      aria-label="Desk views"
+      className="grid grid-cols-2 gap-1 rounded-lg border bg-muted/40 p-1"
+    >
+      <Button
+        type="button"
+        role="tab"
+        aria-selected={view === 'galleries'}
+        variant={view === 'galleries' ? 'default' : 'ghost'}
+        className="w-full"
+        onClick={() => onViewChange('galleries')}
+      >
+        Galleries
+      </Button>
+      <Button
+        type="button"
+        role="tab"
+        aria-selected={view === 'storage'}
+        variant={view === 'storage' ? 'default' : 'ghost'}
+        className="w-full"
+        onClick={() => onViewChange('storage')}
+      >
+        Storage
+        {showUsageChip ? (
+          <span className="ml-2 text-xs opacity-80">{usagePercent.toFixed(0)}%</span>
+        ) : null}
+      </Button>
+    </div>
+  );
+}
+
+function CreateGalleryForm({
   inputRef,
   isCreating,
   mode,
@@ -162,61 +214,49 @@ function CreateGalleryCard({
   readonly onCreate: () => void;
 }) {
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>New Gallery</CardTitle>
-        <CardDescription>Choose Easy or Pro, then create the gallery.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-4">
-          <Input placeholder="Gallery name..." ref={inputRef} />
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium">Mode</legend>
-            <div className="grid grid-cols-2 gap-2">
-              <Button
-                type="button"
-                variant={mode === 'easy' ? 'default' : 'outline'}
-                aria-pressed={mode === 'easy'}
-                onClick={() => onModeChange('easy')}
-              >
-                Easy
-              </Button>
-              <Button
-                type="button"
-                variant={mode === 'pro' ? 'default' : 'outline'}
-                aria-pressed={mode === 'pro'}
-                onClick={() => onModeChange('pro')}
-              >
-                Pro
-              </Button>
-            </div>
-            {mode === 'easy' ? (
-              <p className="text-sm text-muted-foreground">
-                One link. People can look and download. A username is enough to choose.
-              </p>
-            ) : null}
-            {mode === 'pro' ? (
-              <p className="text-sm text-muted-foreground">
-                A look-only viewer link, and a reviewer link with a password.
-              </p>
-            ) : null}
-          </fieldset>
+    <div className="space-y-4">
+      <Input placeholder="Gallery name..." ref={inputRef} />
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-medium">Mode</legend>
+        <div className="grid grid-cols-2 gap-2">
           <Button
-            className="w-full"
             type="button"
-            disabled={isCreating || mode === null}
-            onClick={onCreate}
+            variant={mode === 'easy' ? 'default' : 'outline'}
+            aria-pressed={mode === 'easy'}
+            onClick={() => onModeChange('easy')}
           >
-            {isCreating ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <Plus className="size-4 mr-2" />
-            )}
-            Create
+            Easy
+          </Button>
+          <Button
+            type="button"
+            variant={mode === 'pro' ? 'default' : 'outline'}
+            aria-pressed={mode === 'pro'}
+            onClick={() => onModeChange('pro')}
+          >
+            Pro
           </Button>
         </div>
-      </CardContent>
-    </Card>
+        {mode === 'easy' ? (
+          <p className="text-sm text-muted-foreground">
+            One link. People can look and download. A username is enough to choose.
+          </p>
+        ) : null}
+        {mode === 'pro' ? (
+          <p className="text-sm text-muted-foreground">
+            A look-only viewer link, and a reviewer link with a password.
+          </p>
+        ) : null}
+      </fieldset>
+      <Button
+        className="w-full"
+        type="button"
+        disabled={isCreating || mode === null}
+        onClick={onCreate}
+      >
+        {isCreating && <Loader2 className="size-4 animate-spin" />}
+        Create
+      </Button>
+    </div>
   );
 }
 
@@ -399,13 +439,16 @@ function GalleryCard({
 export function GalleriesList({
   initialGalleries,
   initialStorageUsage,
+  initialBuckets,
 }: {
   initialGalleries?: GalleryListItem[];
   initialStorageUsage?: StorageUsage;
+  initialBuckets?: AdminBucket[];
 }) {
   const { isAdmin, setPendingGallery } = useClientSession();
   const [galleries, setGalleries] = useState<GalleryListItem[] | undefined>(initialGalleries);
   const [storageUsage, setStorageUsage] = useState<StorageUsage | undefined>(initialStorageUsage);
+  const [buckets, setBuckets] = useState<AdminBucket[]>(initialBuckets ?? []);
 
   const [optimisticGalleries, addOptimisticGallery] = useOptimistic(
     galleries || [],
@@ -433,8 +476,11 @@ export function GalleriesList({
   const [editingName, setEditingName] = useState('');
   const [isCreating, setIsCreating] = useState(false);
   const [createMode, setCreateMode] = useState<GalleryMode | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
   const [deleteGalleryId, setDeleteGalleryId] = useState<string | null>(null);
   const [failedPreviewIds, setFailedPreviewIds] = useState<ReadonlySet<string>>(new Set());
+  const [deskView, setDeskView] = useState<DeskView>('galleries');
+  const usagePercent = storageUsagePercent(storageUsage);
 
   if (!isAdmin) {
     return (
@@ -447,6 +493,15 @@ export function GalleriesList({
     );
   }
 
+  const handleCreateOpenChange = (open: boolean) => {
+    if (isCreating) return;
+    setCreateOpen(open);
+    if (!open) {
+      setCreateMode(null);
+      if (inputRef.current) inputRef.current.value = '';
+    }
+  };
+
   const handleCreate = () => {
     const newGalleryName = inputRef.current?.value;
     if (!newGalleryName?.trim() || !createMode) return;
@@ -456,8 +511,9 @@ export function GalleriesList({
     startTransition(async () => {
       const { data, error } = await to(createGalleryAction(newGalleryName, mode));
       if (!error && data) {
-        inputRef.current!.value = '';
+        if (inputRef.current) inputRef.current.value = '';
         setCreateMode(null);
+        setCreateOpen(false);
         setGalleries((prev) => [
           {
             id: data.id,
@@ -504,84 +560,123 @@ export function GalleriesList({
       <MotionConfig reducedMotion="user">
         <div className="flex-1 bg-zinc-50 dark:bg-black p-8">
           <div className="container mx-auto max-w-5xl space-y-8">
-            <div className="flex flex-col gap-2">
-              <h1 className="text-3xl font-bold tracking-tight">Gallery Management</h1>
-              <p className="text-muted-foreground">
-                Create and manage your client photo galleries.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              <StorageUsageCard storageUsage={storageUsage} />
-              <CreateGalleryCard
-                inputRef={inputRef}
-                isCreating={isCreating}
-                mode={createMode}
-                onModeChange={setCreateMode}
-                onCreate={handleCreate}
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-col gap-2">
+                <h1 className="text-3xl font-bold tracking-tight">Desk</h1>
+                <p className="text-muted-foreground">
+                  {deskView === 'galleries'
+                    ? 'Create and manage your photo galleries.'
+                    : 'Monitor storage and manage R2 buckets.'}
+                </p>
+              </div>
+              <DeskViewSwitch
+                view={deskView}
+                usagePercent={usagePercent}
+                onViewChange={setDeskView}
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-              {galleries === undefined &&
-                [1, 2, 3].map((id) => (
-                  <Card key={`skeleton-${id}`}>
-                    <div className="aspect-video skeleton" />
-                    <CardContent className="p-4 space-y-2">
-                      <div className="h-4 w-3/4 rounded skeleton" />
-                      <div className="h-3 w-1/2 rounded skeleton" />
-                    </CardContent>
-                  </Card>
-                ))}
-              <AnimatePresence mode="popLayout" initial={false}>
-                {galleries !== undefined &&
-                  optimisticGalleries.map((gallery) => (
-                    <m.div
-                      key={gallery.id}
-                      layout
-                      initial={galleryMotion.initial}
-                      animate={galleryMotion.animate}
-                      exit={galleryMotion.exit}
-                      transition={galleryMotion.transition}
-                    >
-                      <GalleryCard
-                        gallery={gallery}
-                        isEditing={editingId === gallery.id}
-                        editingName={editingName}
-                        previewFailed={failedPreviewIds.has(gallery.id)}
-                        onOpen={() => {
-                          setPendingGallery({
-                            id: gallery.id,
-                            name: gallery.name,
-                            slug: gallery.slug,
-                          });
-                        }}
-                        onPreviewFailed={(failed) => {
-                          setFailedPreviewIds((current) => {
-                            const next = new Set(current);
-                            if (failed) next.add(gallery.id);
-                            else next.delete(gallery.id);
-                            return next;
-                          });
-                        }}
-                        onEditingNameChange={setEditingName}
-                        onSaveName={() => handleUpdateName(gallery.id)}
-                        onStartEdit={() => {
-                          setEditingId(gallery.id);
-                          setEditingName(gallery.name);
-                        }}
-                        onAskDelete={() => setDeleteGalleryId(gallery.id)}
-                      />
-                    </m.div>
-                  ))}
-              </AnimatePresence>
-              {galleries !== undefined && optimisticGalleries.length === 0 && (
-                <div className="col-span-full py-20 text-center border-2 border-dashed rounded-xl">
-                  <Folder className="size-12 mx-auto text-muted-foreground/30 mb-4" />
-                  <p className="text-muted-foreground">No galleries created yet.</p>
+            {deskView === 'galleries' ? (
+              <div className="space-y-8">
+                <div className="flex justify-end">
+                  <Button type="button" onClick={() => setCreateOpen(true)}>
+                    New gallery
+                  </Button>
                 </div>
-              )}
-            </div>
+
+                <Dialog open={createOpen} onOpenChange={handleCreateOpenChange}>
+                  <DialogContent className="max-w-md">
+                    <div className="space-y-2">
+                      <DialogHeader>
+                        <DialogTitle>New Gallery</DialogTitle>
+                        <DialogDescription>
+                          Choose Easy or Pro, then create the gallery.
+                        </DialogDescription>
+                      </DialogHeader>
+                      <CreateGalleryForm
+                        inputRef={inputRef}
+                        isCreating={isCreating}
+                        mode={createMode}
+                        onModeChange={setCreateMode}
+                        onCreate={handleCreate}
+                      />
+                    </div>
+                  </DialogContent>
+                </Dialog>
+
+                <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                  {galleries === undefined &&
+                    [1, 2, 3].map((id) => (
+                      <Card key={`skeleton-${id}`}>
+                        <div className="aspect-video skeleton" />
+                        <CardContent className="space-y-2 p-4">
+                          <div className="h-4 w-3/4 rounded skeleton" />
+                          <div className="h-3 w-1/2 rounded skeleton" />
+                        </CardContent>
+                      </Card>
+                    ))}
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    {galleries !== undefined &&
+                      optimisticGalleries.map((gallery) => (
+                        <m.div
+                          key={gallery.id}
+                          layout
+                          initial={galleryMotion.initial}
+                          animate={galleryMotion.animate}
+                          exit={galleryMotion.exit}
+                          transition={galleryMotion.transition}
+                        >
+                          <GalleryCard
+                            gallery={gallery}
+                            isEditing={editingId === gallery.id}
+                            editingName={editingName}
+                            previewFailed={failedPreviewIds.has(gallery.id)}
+                            onOpen={() => {
+                              setPendingGallery({
+                                id: gallery.id,
+                                name: gallery.name,
+                                slug: gallery.slug,
+                              });
+                            }}
+                            onPreviewFailed={(failed) => {
+                              setFailedPreviewIds((current) => {
+                                const next = new Set(current);
+                                if (failed) next.add(gallery.id);
+                                else next.delete(gallery.id);
+                                return next;
+                              });
+                            }}
+                            onEditingNameChange={setEditingName}
+                            onSaveName={() => handleUpdateName(gallery.id)}
+                            onStartEdit={() => {
+                              setEditingId(gallery.id);
+                              setEditingName(gallery.name);
+                            }}
+                            onAskDelete={() => setDeleteGalleryId(gallery.id)}
+                          />
+                        </m.div>
+                      ))}
+                  </AnimatePresence>
+                  {galleries !== undefined && optimisticGalleries.length === 0 && (
+                    <div className="col-span-full rounded-xl border-2 border-dashed py-20 text-center">
+                      <Folder className="mx-auto mb-4 size-12 text-muted-foreground/30" />
+                      <p className="text-muted-foreground">No galleries created yet.</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-6">
+                <StorageUsageStrip storageUsage={storageUsage} />
+                <BucketsCard
+                  buckets={buckets}
+                  onBucketsChange={(next) => {
+                    setBuckets(next);
+                    void refreshStorage();
+                  }}
+                />
+              </div>
+            )}
           </div>
 
           <ConfirmDialog

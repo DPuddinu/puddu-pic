@@ -6,19 +6,18 @@ import { GalleriesList } from './galleries-list';
 
 const { createGalleryAction, updateGalleryNameAction, deleteGalleryAction, getStorageUsageAction } =
   vi.hoisted(() => ({
-    createGalleryAction:
-      vi.fn<
-        (
-          name: string,
-          mode: 'easy' | 'pro',
-        ) => Promise<{
-          id: string;
-          name: string;
-          slug: string;
-          mode: 'easy' | 'pro';
-          status: 'proof' | 'delivery';
-        }>
-      >(),
+    createGalleryAction: vi.fn<
+      (
+        name: string,
+        mode: 'easy' | 'pro',
+      ) => Promise<{
+        id: string;
+        name: string;
+        slug: string;
+        mode: 'easy' | 'pro';
+        status: 'proof' | 'delivery';
+      }>
+    >(),
     updateGalleryNameAction: vi.fn<(id: string, name: string) => Promise<void>>(),
     deleteGalleryAction: vi.fn<(id: string) => Promise<void>>(),
     getStorageUsageAction:
@@ -33,6 +32,11 @@ vi.mock('@/features/admin/actions/galleries', () => ({
 
 vi.mock('@/features/admin/actions/photos', () => ({
   getStorageUsageAction,
+}));
+
+vi.mock('@/features/admin/actions/buckets', () => ({
+  addR2BucketAction: vi.fn<() => Promise<void>>(),
+  listR2BucketsAction: vi.fn<() => Promise<[]>>(async () => []),
 }));
 
 vi.mock('next/image', () => ({
@@ -90,7 +94,23 @@ test('creates a gallery through the mocked action', async () => {
     status: 'proof',
   }));
 
-  renderAdmin(<GalleriesList initialGalleries={[]} initialStorageUsage={storage} />);
+  renderAdmin(
+    <GalleriesList
+      initialGalleries={[]}
+      initialStorageUsage={storage}
+      initialBuckets={[
+        {
+          id: 'bucket-1',
+          label: 'Main',
+          bucketName: 'photos',
+          usedBytes: 0,
+          limit: 1024,
+          filling: true,
+        },
+      ]}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'New gallery' }));
   fireEvent.change(screen.getByPlaceholderText('Gallery name...'), {
     target: { value: 'Wedding' },
   });
@@ -99,6 +119,11 @@ test('creates a gallery through the mocked action', async () => {
 
   expect(await screen.findByRole('heading', { name: 'Wedding' })).toBeTruthy();
   expect(createGalleryAction).toHaveBeenCalledWith('Wedding', 'easy');
+  expect(screen.queryByRole('heading', { name: 'R2 Buckets' })).toBeNull();
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Storage' }));
+  expect(screen.getByRole('heading', { name: 'R2 Buckets' })).toBeTruthy();
+  expect(screen.getByText('Filling')).toBeTruthy();
   expect(process.env.TURSO_CONNECTION_URL).toBeUndefined();
 });
 

@@ -7,7 +7,7 @@ afterEach(() => {
 
 describe('createBlurDataUrl', () => {
   it('draws a 10px-long jpeg and returns that data url', async () => {
-    const drawImage = vi.fn();
+    const drawImage = vi.fn<() => void>();
     const canvas = {
       width: 0,
       height: 0,

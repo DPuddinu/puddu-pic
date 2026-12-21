@@ -78,6 +78,7 @@ export async function POST(request: Request, context: RouteContext) {
     }
     const body = await parseJsonObject(request);
     const r2Key = readString(body.r2Key);
+    const bucketId = readString(body.bucketId);
     const filename = requireFilename(body.filename);
     const caption = typeof body.caption === 'string' ? body.caption.slice(0, 500) : undefined;
     const sourceKind =
@@ -92,6 +93,7 @@ export async function POST(request: Request, context: RouteContext) {
     try {
       const photo = await createPhoto({
         r2Key,
+        bucketId,
         galleryId,
         filename,
         caption,
@@ -109,6 +111,7 @@ export async function POST(request: Request, context: RouteContext) {
       if (
         error instanceof Error &&
         (error.message === 'Invalid storage key' ||
+          error.message === 'R2 bucket not found' ||
           error.message === 'Upload not found' ||
           error.message === 'Preview upload not found' ||
           error.message === 'Upload already registered' ||

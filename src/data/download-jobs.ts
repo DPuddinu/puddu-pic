@@ -18,6 +18,7 @@ import {
 } from '@/features/gallery/lib/gallery-download-params';
 import { fillArchive } from '@/features/gallery/lib/gallery-zip-stream';
 import { pipeReadableToR2Multipart } from '@/data/r2-multipart-sink';
+import { getR2BucketAccess, pickFillR2Bucket } from '@/data/r2-buckets';
 import { deleteR2Object, getR2DownloadUrl } from '@/data/r2';
 import { requireAdmin } from '@/data/session';
 import { DOWNLOAD_JOB_TTL_MS } from '@/features/gallery/lib/download-constants';
@@ -42,7 +43,8 @@ async function sweepExpiredDownloadJobs() {
     expired.map(async (job) => {
       if (job.r2Key) {
         try {
-          await deleteR2Object(job.r2Key);
+          const bucket = await getR2BucketAccess(job.bucketId);
+          await deleteR2Object(bucket, job.r2Key);
         } catch {
           // ignore cleanup errors
         }
@@ -97,6 +99,7 @@ export async function createGalleryDownloadJob(filters: GalleryDownloadFilters) 
   const now = new Date();
   const expiresAt = new Date(now.getTime() + DOWNLOAD_JOB_TTL_MS);
   const r2Key = `downloads/${filters.galleryId}/${Date.now()}-${zipName}`;
+  const bucket = await pickFillR2Bucket(1);
 
   const [job] = await db
     .insert(galleryDownloadJobs)
@@ -105,6 +108,7 @@ export async function createGalleryDownloadJob(filters: GalleryDownloadFilters) 
       filtersJson: JSON.stringify(filters),
       status: 'pending',
       r2Key,
+      bucketId: bucket.id,
       zipName,
       photoCount: photos.length,
       processedCount: 0,
@@ -226,7 +230,8 @@ export async function processGalleryDownloadJob(jobId: string) {
   if (timestampMs(job.expiresAt) <= now.getTime()) {
     if (job.r2Key) {
       try {
-        await deleteR2Object(job.r2Key);
+        const bucket = await getR2BucketAccess(job.bucketId);
+        await deleteR2Object(bucket, job.r2Key);
       } catch {
         // ignore cleanup errors
       }
@@ -271,6 +276,7 @@ export async function processGalleryDownloadJob(jobId: string) {
   const usedFilenames = new Map<string, number>();
   const entries = photos.map((photo) => ({
     r2Key: photo.r2Key,
+    bucketId: photo.bucketId,
     filename: uniqueDownloadFilename(
       photoDownloadFilename(photo.filename, photo.r2Key),
       usedFilenames,
@@ -278,6 +284,7 @@ export async function processGalleryDownloadJob(jobId: string) {
   }));
 
   const r2Key = job.r2Key ?? `downloads/${filters.galleryId}/${jobId}.zip`;
+  const bucket = await getR2BucketAccess(job.bucketId);
   const archive = new ZipArchive({ store: true });
   const heartbeat = setInterval(() => {
     void db
@@ -288,6 +295,7 @@ export async function processGalleryDownloadJob(jobId: string) {
 
   try {
     const uploadPromise = pipeReadableToR2Multipart({
+      bucket,
       key: r2Key,
       contentType: 'application/zip',
       source: archive,
@@ -357,7 +365,8 @@ export async function galleryDownloadJobPublicView(jobId: string) {
   if (timestampMs(job.expiresAt) <= now.getTime()) {
     if (job.r2Key) {
       try {
-        await deleteR2Object(job.r2Key);
+        const bucket = await getR2BucketAccess(job.bucketId);
+        await deleteR2Object(bucket, job.r2Key);
       } catch {
         // ignore
       }
@@ -369,7 +378,8 @@ export async function galleryDownloadJobPublicView(jobId: string) {
   const status = isJobStatus(job.status) ? job.status : 'failed';
   let downloadUrl: string | undefined;
   if (status === 'ready' && job.r2Key) {
-    downloadUrl = await getR2DownloadUrl(job.r2Key, job.zipName);
+    const bucket = await getR2BucketAccess(job.bucketId);
+    downloadUrl = await getR2DownloadUrl(bucket, job.r2Key, job.zipName);
   }
 
   return {

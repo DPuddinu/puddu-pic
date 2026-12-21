@@ -11,6 +11,7 @@ import {
 import { getCachedPhotosPaginated, type PhotoPage } from '@/data/photo-cache';
 import { galleryPhotoFilterConditions } from '@/data/photo-filters';
 import { galleryImageUrl } from '@/data/media';
+import { getR2BucketAccess } from '@/data/r2-buckets';
 import { getR2DownloadUrl, deleteR2Object, headR2Object } from '@/data/r2';
 import {
   assertStorageKey,
@@ -161,12 +162,17 @@ function canDownloadOriginals(access: GalleryAccessResult) {
   );
 }
 
-async function deleteStoredKeys(keys: readonly (string | null | undefined)[]) {
+async function deleteStoredKeys(
+  bucketId: string | null,
+  keys: readonly (string | null | undefined)[],
+) {
   const r2Keys = keys.filter((key): key is string => Boolean(key));
+  if (r2Keys.length === 0) return;
+  const bucket = await getR2BucketAccess(bucketId);
   await Promise.all(
     r2Keys.map(async (key) => {
       try {
-        await deleteR2Object(key);
+        await deleteR2Object(bucket, key);
       } catch (error) {
         console.error('Failed to delete R2 object:', error);
       }
@@ -398,6 +404,7 @@ export async function listPhotoFilenames(args: {
 
 export async function createPhoto(args: {
   r2Key?: string;
+  bucketId?: string;
   galleryId: string;
   caption?: string;
   filename?: string;
@@ -412,12 +419,16 @@ export async function createPhoto(args: {
   if (!args.r2Key) {
     throw new Error('Invalid storage key');
   }
+  if (!args.bucketId) {
+    throw new Error('R2 bucket not found');
+  }
   assertStorageKey(args.r2Key);
   if (args.previewR2Key) {
     assertStorageKey(args.previewR2Key);
   }
 
-  const uploaded = await headR2Object(args.r2Key);
+  const bucket = await getR2BucketAccess(args.bucketId);
+  const uploaded = await headR2Object(bucket, args.r2Key);
   if (!uploaded) {
     throw new Error('Upload not found');
   }
@@ -434,7 +445,7 @@ export async function createPhoto(args: {
   }
 
   if (args.previewR2Key) {
-    const preview = await headR2Object(args.previewR2Key);
+    const preview = await headR2Object(bucket, args.previewR2Key);
     if (!preview) {
       throw new Error('Preview upload not found');
     }
@@ -462,6 +473,7 @@ export async function createPhoto(args: {
         .insert(photos)
         .values({
           r2Key: args.r2Key,
+          bucketId: bucket.id,
           galleryId: args.galleryId,
           caption: args.caption,
           filename,
@@ -707,7 +719,7 @@ export async function deletePhoto(
 
   await db.delete(photos).where(eq(photos.id, photoId));
   await db.delete(claimedStorageKeys).where(eq(claimedStorageKeys.photoId, photoId));
-  await deleteStoredKeys([photo.r2Key, photo.previewR2Key, photo.floatCacheR2Key]);
+  await deleteStoredKeys(photo.bucketId, [photo.r2Key, photo.previewR2Key, photo.floatCacheR2Key]);
 
   return {
     galleryId: photo.galleryId,
@@ -731,6 +743,7 @@ export async function getPhotoDownloadUrl(photoId: string) {
   }
 
   const filename = photoDownloadFilename(photo.filename, photo.r2Key);
-  const url = await getR2DownloadUrl(photo.r2Key, filename);
+  const bucket = await getR2BucketAccess(photo.bucketId);
+  const url = await getR2DownloadUrl(bucket, photo.r2Key, filename);
   return { url, filename };
 }

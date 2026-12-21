@@ -2,7 +2,8 @@ import 'server-only';
 
 import { Readable } from 'node:stream';
 import sharp from 'sharp';
-import { getR2Object, getR2UploadUrl, headR2Object, putR2Object } from '@/data/r2';
+import { getR2BucketAccess, pickFillR2Bucket } from '@/data/r2-buckets';
+import { getR2Object, getR2UploadUrl, headR2Object, nextR2ObjectKey, putR2Object } from '@/data/r2';
 import { requireAdmin } from '@/data/session';
 import {
   assertStorageKey,
@@ -28,7 +29,8 @@ export async function createPhotoUpload(
   if (!Number.isInteger(contentLength) || contentLength < 1 || contentLength > MAX_UPLOAD_BYTES) {
     throw new Error('Invalid upload size');
   }
-  const upload = await getR2UploadUrl(safeFilename, resolvedType, contentLength);
+  const bucket = await pickFillR2Bucket(contentLength);
+  const upload = await getR2UploadUrl(bucket, safeFilename, resolvedType, contentLength);
   return { ...upload, contentType: resolvedType };
 }
 
@@ -52,8 +54,9 @@ export async function encodeJpegPreview(input: Buffer | Uint8Array) {
     .toBuffer();
 }
 
-async function readR2ObjectBytes(key: string) {
-  const body = await getR2Object(key);
+async function readR2ObjectBytes(bucketId: string, key: string) {
+  const bucket = await getR2BucketAccess(bucketId);
+  const body = await getR2Object(bucket, key);
   if (typeof body.transformToByteArray === 'function') {
     return Buffer.from(await body.transformToByteArray());
   }
@@ -67,23 +70,27 @@ async function readR2ObjectBytes(key: string) {
   throw new Error(`R2 object body is not readable: ${key}`);
 }
 
-export async function createPhotoPreview(originalR2Key: string): Promise<string | null> {
+export async function createPhotoPreview(
+  originalR2Key: string,
+  bucketId: string,
+): Promise<string | null> {
   await requireAdmin();
   try {
     assertStorageKey(originalR2Key);
-    const uploaded = await headR2Object(originalR2Key);
+    const bucket = await getR2BucketAccess(bucketId);
+    const uploaded = await headR2Object(bucket, originalR2Key);
     if (!uploaded || uploaded.contentLength < 1 || uploaded.contentLength > MAX_UPLOAD_BYTES) {
       return null;
     }
-    const originalBytes = await readR2ObjectBytes(originalR2Key);
+    const originalBytes = await readR2ObjectBytes(bucket.id, originalR2Key);
     const previewBytes = await encodeJpegPreview(originalBytes);
     if (previewBytes.length < 1 || previewBytes.length > MAX_UPLOAD_BYTES) {
       return null;
     }
     const previewName = previewFilename(filenameFromStorageKey(originalR2Key));
-    const preview = await getR2UploadUrl(previewName, 'image/jpeg', previewBytes.length);
-    await putR2Object(preview.key, previewBytes, 'image/jpeg');
-    return preview.key;
+    const previewKey = nextR2ObjectKey(previewName);
+    await putR2Object(bucket, previewKey, previewBytes, 'image/jpeg');
+    return previewKey;
   } catch {
     return null;
   }

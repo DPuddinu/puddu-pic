@@ -48,6 +48,7 @@ async function buildZipResponse(input: {
   const usedFilenames = new Map<string, number>();
   const entries = photos.map((photo) => ({
     r2Key: photo.r2Key,
+    bucketId: photo.bucketId,
     filename: uniqueDownloadFilename(
       photoDownloadFilename(photo.filename, photo.r2Key),
       usedFilenames,

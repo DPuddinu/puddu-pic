@@ -66,7 +66,7 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
     if (!galleryId) throw new Error('No gallery selected');
     const requestedType = file.type || 'application/octet-stream';
     const blurDataUrlPromise = createBlurDataUrl(file);
-    const { uploadUrl, key, contentType } = await getR2UploadUrlAction(
+    const { uploadUrl, key, contentType, bucketId } = await getR2UploadUrlAction(
       file.name,
       requestedType,
       file.size,
@@ -76,7 +76,7 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
 
     let previewR2Key: string | undefined;
     try {
-      const previewKey = await createPhotoPreviewAction(key);
+      const previewKey = await createPhotoPreviewAction(key, bucketId);
       if (previewKey) {
         previewR2Key = previewKey;
       }
@@ -87,6 +87,7 @@ export function usePhotoUpload(galleryId?: string, onUploadComplete?: () => void
     const blurDataUrl = await blurDataUrlPromise;
     await sendPhotoAction({
       r2Key: key,
+      bucketId,
       galleryId,
       filename: file.name,
       ...(blurDataUrl ? { blurDataUrl } : {}),

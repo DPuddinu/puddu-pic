@@ -9,6 +9,20 @@ import {
 } from 'drizzle-orm/sqlite-core';
 import { createId } from '@paralleldrive/cuid2';
 
+export const r2Buckets = sqliteTable('r2_buckets', {
+  id: text('id')
+    .primaryKey()
+    .$defaultFn(() => createId()),
+  label: text('label').notNull(),
+  bucketName: text('bucket_name').notNull(),
+  accountId: text('account_id').notNull(),
+  accessKeyId: text('access_key_id').notNull(),
+  secretCiphertext: text('secret_ciphertext').notNull(),
+  createdAt: integer('created_at', { mode: 'timestamp' })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 export const galleries = sqliteTable('galleries', {
   id: text('id')
     .primaryKey()
@@ -44,6 +58,7 @@ export const photos = sqliteTable(
       .$defaultFn(() => createId()),
     storageId: text('storage_id'), // Convex legacy
     r2Key: text('r2_key'),
+    bucketId: text('bucket_id').references(() => r2Buckets.id, { onDelete: 'restrict' }),
     galleryId: text('gallery_id').references(() => galleries.id, { onDelete: 'cascade' }),
     caption: text('caption'),
     filename: text('filename'),
@@ -119,6 +134,7 @@ export const galleryDownloadJobs = sqliteTable('gallery_download_jobs', {
   filtersJson: text('filters_json').notNull(),
   status: text('status').notNull().default('pending'),
   r2Key: text('r2_key'),
+  bucketId: text('bucket_id').references(() => r2Buckets.id, { onDelete: 'restrict' }),
   zipName: text('zip_name').notNull(),
   error: text('error'),
   photoCount: integer('photo_count').notNull().default(0),

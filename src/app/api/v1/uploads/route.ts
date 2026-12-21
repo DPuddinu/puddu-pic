@@ -21,7 +21,8 @@ export async function POST(request: Request) {
         error instanceof Error &&
         (error.message === 'Invalid filename' ||
           error.message === 'Unsupported upload type' ||
-          error.message === 'Invalid upload size')
+          error.message === 'Invalid upload size' ||
+          error.message === 'All storage buckets are full')
       ) {
         throw new ApiError(400, error.message);
       }

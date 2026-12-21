@@ -11,12 +11,13 @@ const { getR2UploadUrlAction, sendPhotoAction, createBlurDataUrl } = vi.hoisted(
         filename: string,
         contentType: string,
         contentLength?: number,
-      ) => Promise<{ uploadUrl: string; key: string; contentType: string }>
+      ) => Promise<{ uploadUrl: string; key: string; contentType: string; bucketId: string }>
     >(),
   sendPhotoAction:
     vi.fn<
       (args: {
         r2Key?: string;
+        bucketId?: string;
         galleryId: string;
         filename?: string;
         blurDataUrl?: string;
@@ -69,6 +70,7 @@ beforeEach(() => {
     uploadUrl: 'https://uploads.test/put',
     key: 'photos/sample.jpg',
     contentType: 'image/jpeg',
+    bucketId: 'bucket-1',
   });
   sendPhotoAction.mockResolvedValue();
   vi.stubGlobal('XMLHttpRequest', FakeUploadRequest);
@@ -87,6 +89,7 @@ test('uploads a photo through the mocked presign and save actions', async () => 
   await waitFor(() => {
     expect(sendPhotoAction).toHaveBeenCalledWith({
       r2Key: 'photos/sample.jpg',
+      bucketId: 'bucket-1',
       galleryId: 'gallery-1',
       filename: 'sample.jpg',
     });
@@ -110,6 +113,7 @@ test('saves the tiny jpeg generated during upload', async () => {
   await waitFor(() => {
     expect(sendPhotoAction).toHaveBeenCalledWith({
       r2Key: 'photos/sample.jpg',
+      bucketId: 'bucket-1',
       galleryId: 'gallery-1',
       filename: 'sample.jpg',
       blurDataUrl: 'data:image/jpeg;base64,tiny',

@@ -80,13 +80,15 @@ export async function readGalleryDownloadPhotos(args: {
   const results = await db
     .select({
       r2Key: photos.r2Key,
+      bucketId: photos.bucketId,
       filename: photos.filename,
     })
     .from(photos)
     .where(and(...conditions));
 
-  return results.filter((photo): photo is { r2Key: string; filename: string | null } =>
-    Boolean(photo.r2Key),
+  return results.filter(
+    (photo): photo is { r2Key: string; bucketId: string | null; filename: string | null } =>
+      Boolean(photo.r2Key),
   );
 }
 

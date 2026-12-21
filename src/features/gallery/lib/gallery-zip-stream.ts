@@ -1,8 +1,9 @@
 import { Readable } from 'node:stream';
 import { ZipArchive } from 'archiver';
+import { getR2BucketAccess } from '@/data/r2-buckets';
 import { getR2ObjectStream } from '@/data/r2';
 
-export type ZipEntry = { r2Key: string; filename: string };
+export type ZipEntry = { r2Key: string; bucketId: string | null; filename: string };
 
 const R2_LOOKAHEAD = 3;
 
@@ -49,10 +50,12 @@ export async function fillArchive(
     if (!entry) return;
     nextIndex += 1;
     opening.push(
-      getR2ObjectStream(entry.r2Key).then(
-        (stream) => ({ stream }),
-        (error: unknown) => ({ error }),
-      ),
+      getR2BucketAccess(entry.bucketId)
+        .then((bucket) => getR2ObjectStream(bucket, entry.r2Key))
+        .then(
+          (stream) => ({ stream }),
+          (error: unknown) => ({ error }),
+        ),
     );
   };
 

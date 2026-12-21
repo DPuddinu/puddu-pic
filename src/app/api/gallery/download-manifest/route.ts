@@ -9,6 +9,7 @@ import {
   sanitizeZipBasename,
   uniqueDownloadFilename,
 } from '@/data/downloads';
+import { getR2BucketAccess } from '@/data/r2-buckets';
 import { getR2DownloadUrl } from '@/data/r2';
 import { CLIENT_ZIP_MAX_PHOTOS } from '@/features/gallery/lib/download-constants';
 import { assertDownloadAllowed } from '@/data/download-limit';
@@ -52,7 +53,8 @@ export async function POST(request: Request) {
           photoDownloadFilename(photo.filename, photo.r2Key),
           usedFilenames,
         );
-        const url = await getR2DownloadUrl(photo.r2Key, filename);
+        const bucket = await getR2BucketAccess(photo.bucketId);
+        const url = await getR2DownloadUrl(bucket, photo.r2Key, filename);
         return { filename, url };
       }),
     );

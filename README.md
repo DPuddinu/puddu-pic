@@ -20,6 +20,8 @@ R2_ACCOUNT_ID=your-r2-account-id
 R2_BUCKET_NAME=photos
 R2_PUBLIC_URL=https://your-bucket.r2.dev
 R2_SECRET_ACCESS_KEY=your-r2-secret-access-key
+
+The first R2 bucket is registered from these values. Additional buckets can be added from the admin page.
 ```
 
 Install dependencies and start the app:

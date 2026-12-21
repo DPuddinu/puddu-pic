@@ -54,24 +54,24 @@ Photo list `limit` max is 100.
 
 ## Admin
 
-| Method | Path                                        | Notes                                                                          |
-| ------ | ------------------------------------------- | ------------------------------------------------------------------------------ |
-| GET    | `/api/v1/galleries`                         | List with previews                                                             |
-| POST   | `/api/v1/galleries`                         | `{ name }`                                                                     |
-| PATCH  | `/api/v1/galleries/:id`                     | `{ name }`                                                                     |
-| DELETE | `/api/v1/galleries/:id`                     | Deletes photos and objects                                                     |
-| POST   | `/api/v1/uploads`                           | `{ filename, contentType, contentLength }` → `{ uploadUrl, key, contentType }` |
-| POST   | `/api/v1/galleries/:galleryId/photos`       | Register after PUT to `uploadUrl`                                              |
-| DELETE | `/api/v1/photos/:photoId`                   |                                                                                |
-| POST   | `/api/v1/photos/delete`                     | `{ photoIds }` max 100                                                         |
-| GET    | `/api/v1/admin/storage`                     | `{ usage: { count, usedBytes, limit } }`                                       |
-| POST   | `/api/gallery/download-jobs/:jobId/process` | Manual job retry                                                               |
+| Method | Path                                        | Notes                                                                                    |
+| ------ | ------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/galleries`                         | List with previews                                                                       |
+| POST   | `/api/v1/galleries`                         | `{ name }`                                                                               |
+| PATCH  | `/api/v1/galleries/:id`                     | `{ name }`                                                                               |
+| DELETE | `/api/v1/galleries/:id`                     | Deletes photos and objects                                                               |
+| POST   | `/api/v1/uploads`                           | `{ filename, contentType, contentLength }` → `{ uploadUrl, key, contentType, bucketId }` |
+| POST   | `/api/v1/galleries/:galleryId/photos`       | Register after PUT to `uploadUrl`                                                        |
+| DELETE | `/api/v1/photos/:photoId`                   |                                                                                          |
+| POST   | `/api/v1/photos/delete`                     | `{ photoIds }` max 100                                                                   |
+| GET    | `/api/v1/admin/storage`                     | `{ usage: { count, usedBytes, limit } }`                                                 |
+| POST   | `/api/gallery/download-jobs/:jobId/process` | Manual job retry                                                                         |
 
 Upload flow:
 
 1. `POST /api/v1/uploads`
 2. `PUT` the file bytes to `uploadUrl` with the returned `contentType`
-3. `POST /api/v1/galleries/:galleryId/photos` with `{ r2Key, filename, caption?, sourceKind?, previewR2Key?, blurDataUrl?, rating? }`
+3. `POST /api/v1/galleries/:galleryId/photos` with `{ r2Key, bucketId, filename, caption?, sourceKind?, previewR2Key?, blurDataUrl?, rating? }`
 
 `rating` is `1`–`5`. When present, the uploaded photo keeps that vote and PudduPic shows it.
 
