@@ -126,7 +126,7 @@ export function assertUploadContentType(filename: string, contentType: string) {
 }
 
 export function assertStorageKey(key: string) {
-  if (!/^\d{10,}-[\w.\- ()[\]]+$/.test(key) || key.includes('..')) {
+  if (!/^\d{10,}-[^/\\]+$/.test(key) || key.includes('..')) {
     throw new Error('Invalid storage key');
   }
 }

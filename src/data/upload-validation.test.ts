@@ -35,5 +35,10 @@ describe('upload validation', () => {
   it('rejects storage keys with path separators', () => {
     expect(() => assertStorageKey('1234567890-photo.jpg')).not.toThrow();
     expect(() => assertStorageKey('../bucket/key')).toThrow('Invalid storage key');
+    expect(() => assertStorageKey('1234567890-folder/photo.jpg')).toThrow('Invalid storage key');
+  });
+
+  it('accepts legacy storage keys that contain filename characters', () => {
+    expect(() => assertStorageKey('1795866389446-Filomena e Bianca00999-b&w.jpg')).not.toThrow();
   });
 });
