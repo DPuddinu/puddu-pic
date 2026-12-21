@@ -1,66 +1,28 @@
 ---
-description: "useEffect discipline — when it is and is not the right tool, and what every surviving dep suppression must contain"
+description: "useEffect discipline for this Next.js app: when an Effect is the right tool, and what a surviving dependency suppression must contain"
 globs: **/*.{ts,tsx}
 alwaysApply: false
 ---
 
 # `useEffect` Discipline
 
-Before writing a `useEffect`, apply this one-line test: **is this synchronizing React state with a system that lives entirely outside React?** (A WebSocket, a browser API, a third-party SDK, a timer.) If yes, `useEffect` is the right tool. If no, there is almost certainly a better alternative.
+Before writing a `useEffect`, apply this test: is this synchronizing React state with a system that lives outside React? A WebSocket, a browser API, a third-party SDK, a timer. If yes, `useEffect` is the right tool. If no, use a different tool.
 
 References: [useEffect](https://react.dev/reference/react/useEffect) · [You Might Not Need an Effect](https://react.dev/learn/you-might-not-need-an-effect) · [useSyncExternalStore](https://react.dev/reference/react/useSyncExternalStore)
 
-## Decision tree — skip `useEffect` when…
+## Skip `useEffect` when
 
-| Situation | Correct alternative |
+| Situation | Use instead |
 |---|---|
-| Deriving or transforming data from props/state | Plain `const` during render (React Compiler memoizes it) |
-| Setting initial/default values on mount (store reset, passenger count, traveler count) | Enforce the constraint in the store's initial state or parent — not an Effect |
-| Firing analytics / notifications because the user did something | Move the call to the event handler or FSM transition that caused it |
-| Subscribing to a browser API (online status, window events, matchMedia) | `useSyncExternalStore` — see `useNetworkState` as the reference pattern |
-| Cleanup with no matching setup (`() => () => { teardown(); }`) | Merge the teardown into the effect that owns the corresponding setup |
-| Notifying a parent component about internal state changes | Call the parent callback in the same event handler that updates state |
+| Deriving data from props or state | A plain `const` during render |
+| Setting initial values on mount | Initial state, or the parent |
+| Firing analytics because the user did something | The event handler that caused it |
+| Subscribing to a browser API | `useSyncExternalStore` |
+| Cleanup with no matching setup | Merge teardown into the effect that owns setup |
+| Notifying a parent about an internal change | Call the parent callback in the same event handler |
 
-## Forbidden patterns (tracked tickets)
+## Dependency suppressions
 
-Do not replicate any of these. Each has an open ticket:
+`// eslint-disable-next-line react-hooks/exhaustive-deps` needs a structural fix in the same change: move the value inside the effect, or store it in a ref so it is no longer reactive.
 
-| Pattern | Why it is wrong | Ticket |
-|---|---|---|
-| `useEffect(() => { if (x !== default) setX(default); }, [])` to initialize state on mount | Not external-system sync; enforce in store initial state | FLO-1919 |
-| `CHECKOUT_STARTED` / one-shot analytics fired from `useEffect` with a `firedRef` guard and excluded reactive deps | Hand-rolled `useEffectEvent` substitute; fire from the FSM transition or use `useEffectEvent` | FLO-1920 |
-| `useEffect(() => () => { teardown(); }, [])` — cleanup with no setup body | React docs call this a code smell; merge into the effect that owns the setup | FLO-1922 |
-| Excluding hook-scope functions from deps with "they're stable in practice" | Functions defined inside a hook body are reactive values; make stability structural (see below) | FLO-1924 |
-| Subscribing to `isOnline` / browser APIs via `useEffect + useState` | Use `useSyncExternalStore` instead | FLO-1924 |
-
-## Dependency suppression policy
-
-`// eslint-disable-next-line react-hooks/exhaustive-deps` requires **one** of the following — no exceptions:
-
-1. **A structural fix in the same PR** — the dep is genuinely not needed because the code was restructured so the value is no longer reactive (moved inside the effect, stored in a `useRef`, etc.).
-2. **A `// TODO FLO-XXXX` ticket reference on the line immediately above** — the suppression is acknowledged technical debt with a concrete resolution path, not a permanent design choice.
-
-A comment that only explains *why* the dep was excluded, without either fixing the structure or referencing a ticket, is not acceptable and will be rejected at code review.
-
-## Making function references stable without `useCallback`
-
-**React Compiler is active — never write `useCallback`** (see `react-native.mdc`). To make a callback stable enough to exclude from an effect's dep array, use a `useRef` latest-value ref:
-
-```ts
-// Always-fresh callback ref — the effect reads callbackRef.current, which is not a reactive dep
-const callbackRef = useRef(callback);
-useEffect(() => { callbackRef.current = callback; }); // no deps — always synced
-
-// Inside the effect that needs the stable reference:
-callbackRef.current(args);
-```
-
-For a parameter (e.g. `intervalMs`) that should be snapshotted at mount, store it in a `useRef` before the effect so the effect body never references the reactive parameter directly:
-
-```ts
-const intervalMsRef = useRef(intervalMs);
-useEffect(() => {
-  const id = setInterval(() => setNowMs(Date.now()), intervalMsRef.current);
-  return () => clearInterval(id);
-}, []); // ✅ no suppression needed
-```
+React Compiler is active. Do not write `useCallback`. For a latest-value callback inside an effect, keep it in a ref and read `callbackRef.current`.

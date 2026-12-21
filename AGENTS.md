@@ -3,14 +3,13 @@ description:
 alwaysApply: true
 ---
 
-<!-- convex-ai-start -->
+PudduPics is a photographer gallery. Domain words live in `CONTEXT.md`. Read that file before naming galleries, links, reviewers, picks, comments, or delivery.
 
-This project uses [Convex](https://convex.dev) as its backend.
+When implementing a planned feature, read `docs/plans/00-implementation-order.md` and the matching file in `docs/plans/` and `docs/features/`. Designs live in `docs/design/`.
 
-When working on Convex code, **always read `convex/_generated/ai/guidelines.md` first** for important guidelines on how to correctly use Convex APIs and patterns. The file contains rules that override what you may have learned about Convex from training data.
+The database is Drizzle on libsql. Schema is `src/db/schema.ts`. Do not run `bun run db:push`, `drizzle-kit push`, `DROP TABLE`, or `scripts/apply-proofing-schema.ts` against a live database unless the photographer confirms.
 
-Convex agent skills for common tasks can be installed by running `npx convex ai-files install`.
-<!-- convex-ai-end -->
+Quality gate: `bun run check`. After a series of code changes, run it. Fix failures before declaring the work done.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

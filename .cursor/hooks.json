@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeShellExecution": [
+      {
+        "command": "node .cursor/hooks/block-destructive-db.mjs",
+        "matcher": "drizzle-kit|db:push|DROP TABLE|apply-proofing-schema",
+        "failClosed": true
+      }
+    ]
+  }
+}

@@ -5,7 +5,15 @@ import { getAdminGalleries } from '@/data/galleries';
 import { getAdminStorageUsage } from '@/data/storage';
 import { GalleriesList } from '@/features/admin/components/galleries-list';
 
-export default async function AdminPage() {
+export default function AdminPage() {
+  return (
+    <Suspense fallback={<AdminPageSkeleton />}>
+      <AdminPageContent />
+    </Suspense>
+  );
+}
+
+async function AdminPageContent() {
   const admin = (await verifySession()).isAdmin;
 
   if (admin) {
@@ -46,6 +54,28 @@ function AdminLoginContent() {
         </div>
 
         <LoginForm />
+      </div>
+    </div>
+  );
+}
+
+function AdminPageSkeleton() {
+  return (
+    <div className="flex min-h-[calc(100vh-4rem)] items-center justify-center bg-zinc-50 px-4 dark:bg-black">
+      <div className="w-full max-w-md space-y-8 rounded-2xl border bg-card p-8 shadow-sm">
+        <div className="space-y-2 text-center">
+          <div className="mx-auto h-8 w-40 rounded skeleton" />
+          <div className="mx-auto h-4 w-64 rounded skeleton" />
+        </div>
+        <div className="mt-8 space-y-6">
+          <div className="space-y-4">
+            <div className="h-4 w-20 rounded skeleton" />
+            <div className="h-10 w-full rounded skeleton" />
+            <div className="h-4 w-20 rounded skeleton" />
+            <div className="h-10 w-full rounded skeleton" />
+          </div>
+          <div className="h-10 w-full rounded skeleton" />
+        </div>
       </div>
     </div>
   );

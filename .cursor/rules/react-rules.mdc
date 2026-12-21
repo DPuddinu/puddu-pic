@@ -1,5 +1,5 @@
 ---
-description: Encodes the React Rules of React (react.dev/reference/rules) — purity, hook discipline, and component/hook call conventions. Agents must apply these when writing or reviewing any React component or hook.
+description: Encodes the React Rules of React for this Next.js app: purity, hook discipline, and component call conventions. Apply when writing or reviewing any React component or hook.
 globs: **/*.{ts,tsx}
 alwaysApply: false
 ---
@@ -8,177 +8,37 @@ alwaysApply: false
 
 Source: https://react.dev/reference/rules
 
-These rules are non-negotiable. Violations cause subtle runtime bugs — stale state, infinite render loops, hydration mismatches, and hook ordering crashes
+These rules are non-negotiable. Violations cause stale state, infinite render loops, hydration mismatches, and hook ordering crashes.
 
----
+## Components and Hooks must be pure
 
-## 1. Components and Hooks must be pure
-
-### Idempotency
-
-Components must produce the **same JSX output** for the same props, state, and context on every render. Do not introduce variance through random numbers, `Date.now()`, global mutable state, or I/O inside the render function body.
+Components must produce the same JSX for the same props, state, and context on every render. Keep `Math.random()`, `Date.now()`, global mutable state, and I/O out of the render body.
 
 ```tsx
-// ❌ non-deterministic render — violates idempotency
 function BadCard() {
-  return <Text>{Math.random()}</Text>;
+  return <p>{Math.random()}</p>;
 }
 
-// ✅ side-effect isolated to an event handler or effect
 function GoodCard() {
   const [value, setValue] = useState(0);
-  return <Button onPress={() => setValue(Math.random())} title={String(value)} />;
+  return <button onClick={() => setValue(Math.random())}>{value}</button>;
 }
 ```
 
-### No side effects in render
+The render path must stay free of side effects: no network, timers, subscriptions, prop/state mutation, or DOM writes. Put those in event handlers, `useEffect` for external systems, or server functions.
 
-The render path (component body, `useMemo`, `useCallback`, `use` calls) must be **free of side effects**:
+Never mutate props, state, hook arguments, or values already handed to JSX. Copy first.
 
-- No network requests, timers, or subscriptions
-- No mutations of variables, refs, or external state
-- No DOM/RN bridge calls (e.g. `Dimensions.get`, `AsyncStorage.setItem`)
-- No `console.log` that depends on render count for correctness
+React Compiler is active in this repo. Do not write `useMemo` or `useCallback`.
 
-Place side effects inside `useEffect`, event handlers, or async server functions.
+## React calls Components and Hooks
 
-### Props and state are immutable inside render
+Call components with JSX. Do not call `MyComponent()` as a plain function.
 
-Never mutate props or state objects directly. Always produce a new reference:
+Call hooks directly inside a component or another hook. Do not store a hook in a variable or pass it as a value.
 
-```tsx
-// ❌ mutates the prop object
-function BadList({ items }: { items: Item[] }) {
-  items.push({ id: 'new' }); // mutation
-  return <FlatList data={items} />;
-}
+## Rules of Hooks
 
-// ✅ derive a new array
-function GoodList({ items }: { items: Item[] }) {
-  const extended = [...items, { id: 'new' }];
-  return <FlatList data={extended} />;
-}
-```
+Call hooks at the top level only: never inside conditions, loops, nested functions, try/catch, or event handlers.
 
-### Hook return values and arguments are immutable after the call
-
-Do not mutate a value after passing it as a hook argument or after receiving it from a hook:
-
-```tsx
-// ❌ mutates a value returned by a hook — React may reuse the old reference
-const list = useItems(dep);
-list.push(item); // mutation after hook
-
-// ✅ derive a new array without mutating the hook's return value
-const extended = [...list, item];
-```
-
-Note: `useMemo` and `useCallback` are banned in this codebase — the React Compiler memoizes automatically. See `react-native.mdc`.
-
-### JSX values are immutable after they appear in JSX
-
-Once a value is referenced in a JSX expression it is "handed off" to React. Do not mutate it after that point in the same render:
-
-```tsx
-// ❌ mutates after JSX reference
-const el = <MyComponent style={style} />;
-style.color = 'red'; // mutation after JSX
-
-// ✅ produce the final value before JSX
-const finalStyle = { ...style, color: 'red' };
-const el = <MyComponent style={finalStyle} />;
-```
-
----
-
-## 2. React calls Components and Hooks
-
-### Never call component functions directly
-
-Components are invoked by React, not by your code. Calling a component as a plain function (`MyComponent()`) bypasses the reconciler: hooks inside it break, context is wrong, and updates are missed.
-
-```tsx
-// ❌ direct call — hooks inside MyComponent will misfire
-function Parent() {
-  return MyComponent({ title: 'Hi' }); // wrong
-}
-
-// ✅ use JSX — React controls the lifecycle
-function Parent() {
-  return <MyComponent title="Hi" />;
-}
-```
-
-### Never pass hooks as regular values
-
-Hooks must be called **directly inside** a React component or another hook. They cannot be stored in variables, arrays, or objects and called later, and they cannot be passed as props.
-
-```tsx
-// ❌ hook stored and called as a callback — violates Rules of Hooks
-const getState = useMyHook; // storing a hook reference
-doSomething(getState);      // passing it as a value
-
-// ✅ call the hook directly in the component
-const state = useMyHook();
-doSomething(state);
-```
-
----
-
-## 3. Rules of Hooks
-
-### Only call Hooks at the top level
-
-Do not call hooks inside:
-
-- `if` / `else` / `switch` blocks
-- `for` / `while` / `do…while` loops
-- Nested functions or arrow functions inside the component
-- `try` / `catch` / `finally` blocks
-- Event handlers or callbacks
-
-```tsx
-// ❌ conditional hook — ordering changes across renders → crash
-function BadComponent({ isAdmin }: { isAdmin: boolean }) {
-  if (isAdmin) {
-    const data = useFetch('/admin'); // illegal
-  }
-}
-
-// ✅ call unconditionally; guard with the returned value
-function GoodComponent({ isAdmin }: { isAdmin: boolean }) {
-  const data = useFetch(isAdmin ? '/admin' : null);
-  if (!isAdmin) return null;
-  return <AdminPanel data={data} />;
-}
-```
-
-### Only call Hooks from React functions
-
-Hooks may only be called from:
-
-1. **React function components** (PascalCase functions that return JSX or `null`)
-2. **Custom hooks** (functions whose name starts with `use`)
-
-Never call hooks from:
-
-- Plain JavaScript/TypeScript utility functions
-- Class component lifecycle methods
-- `useEffect` cleanup functions (the cleanup itself — hooks **inside** an effect are fine)
-- Non-React callbacks (event listeners, `setTimeout`, Promise `.then()`)
-
-```tsx
-// ❌ hook in a plain utility function
-function formatUser(id: string) {
-  const user = useUser(id); // illegal
-  return user.name;
-}
-
-// ✅ hook in a custom hook
-function useFormattedUser(id: string) {
-  const user = useUser(id);
-  return user.name;
-}
-```
-
----
+Call hooks only from function components or custom hooks whose names start with `use`.
