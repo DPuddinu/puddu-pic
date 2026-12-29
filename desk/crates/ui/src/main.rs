@@ -1,24 +1,27 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::backtrace::Backtrace;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     App, Application, Bounds, Context, CursorStyle, FocusHandle, Focusable, KeyBinding,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels,
-    Point, RenderImage, ScrollStrategy, ScrollWheelEvent, SharedString, TitlebarOptions,
-    UniformListScrollHandle, Window, WindowBounds, WindowOptions, actions, div, img, prelude::*,
-    px, relative, rgb, rgba, size, uniform_list,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    PathPromptOptions, Pixels, Point, RenderImage, ScrollStrategy, ScrollWheelEvent, SharedString,
+    TitlebarOptions, UniformListScrollHandle, Window, WindowBounds, WindowOptions, actions, div,
+    img, prelude::*, px, relative, rgb, rgba, size, uniform_list,
 };
 use image::{Frame, RgbaImage};
 use puddupic_core::{
-    CompressOptions, CompressProgress, CullMark, PhotoId, PhotoIndex, PhotoKind, PhotoMeta,
-    RAW_EXTENSIONS, Raster, ViewFilter, classify, compress_many, copy_many, decode_fit,
-    decode_jpeg_bytes, default_compressed_dir, default_selects_dir, load_thumbs_parallel,
-    move_many, read_rating, scan_dir, write_rating,
+    CompressOptions, CompressProgress, CullMark, PhotoId, PhotoIndex, PhotoKind, PhotoMeta, Raster,
+    ViewFilter, classify, compress_many, copy_many, decode_fit, decode_jpeg_bytes,
+    default_compressed_dir, default_selects_dir, load_thumbs_parallel, move_many, read_rating,
+    scan_dir, write_rating,
 };
 use smallvec::smallvec;
 
@@ -205,6 +208,13 @@ enum GalleryImageWindow {
     },
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum PickerOutcome {
+    Picked(Vec<PathBuf>),
+    Cancelled,
+    Error(String),
+}
+
 struct AppState {
     mode: Mode,
     index: PhotoIndex,
@@ -250,6 +260,7 @@ struct AppState {
     selection_save_gen: u64,
     ratings_gen: u64,
     rating_cancel: Arc<AtomicBool>,
+    picker_open: bool,
 }
 
 impl AppState {
@@ -299,6 +310,7 @@ impl AppState {
             selection_save_gen: 0,
             ratings_gen: 0,
             rating_cancel: Arc::new(AtomicBool::new(false)),
+            picker_open: false,
         }
     }
 
@@ -324,6 +336,29 @@ impl AppState {
         self.api_token = Some(token.clone());
         if let Some(client) = self.api_client.as_mut() {
             client.set_token(Some(token));
+        }
+    }
+
+    fn begin_picker(&mut self) -> bool {
+        if self.picker_open {
+            return false;
+        }
+        self.picker_open = true;
+        true
+    }
+
+    fn finish_picker<C, E>(
+        &mut self,
+        result: Result<Result<Option<Vec<PathBuf>>, E>, C>,
+    ) -> PickerOutcome
+    where
+        E: std::fmt::Display,
+    {
+        self.picker_open = false;
+        match result {
+            Ok(Ok(Some(paths))) if !paths.is_empty() => PickerOutcome::Picked(paths),
+            Ok(Err(err)) => PickerOutcome::Error(format!("Could not open picker: {err}")),
+            _ => PickerOutcome::Cancelled,
         }
     }
 
@@ -678,20 +713,59 @@ impl DeskRoot {
         .detach();
     }
 
+    fn prompt_paths(
+        &mut self,
+        options: PathPromptOptions,
+        cx: &mut Context<Self>,
+        on_pick: impl FnOnce(&mut Self, Vec<PathBuf>, &mut Context<Self>) + 'static,
+    ) {
+        if !self.state.begin_picker() {
+            return;
+        }
+        let receiver = cx.prompt_for_paths(options);
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            let _ = this.update(cx, |this, cx| match this.state.finish_picker(result) {
+                PickerOutcome::Picked(paths) => on_pick(this, paths, cx),
+                PickerOutcome::Error(message) => {
+                    this.state.status = message.clone().into();
+                    this.show_toast(ToastRequest::error(message), cx);
+                    cx.notify();
+                }
+                PickerOutcome::Cancelled => {}
+            });
+        })
+        .detach();
+    }
+
     fn start_gallery_upload(&mut self, cx: &mut Context<Self>) {
+        if self.state.upload_running {
+            return;
+        }
+        if self.state.galleries.open.is_none() {
+            self.show_toast(ToastRequest::error("Open a gallery first"), cx);
+            return;
+        }
+        self.prompt_paths(
+            PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: true,
+                prompt: Some("Upload".into()),
+            },
+            cx,
+            |this, paths, cx| {
+                this.upload_selected_gallery_paths(paths, cx);
+            },
+        );
+    }
+
+    fn upload_selected_gallery_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         if self.state.upload_running {
             return;
         }
         let Some(open) = self.state.galleries.open.clone() else {
             self.show_toast(ToastRequest::error("Open a gallery first"), cx);
-            return;
-        };
-        let mut extensions: Vec<&str> = vec!["jpg", "jpeg", "png"];
-        extensions.extend_from_slice(RAW_EXTENSIONS);
-        let Some(paths) = rfd::FileDialog::new()
-            .add_filter("Photos", &extensions)
-            .pick_files()
-        else {
             return;
         };
         let photos: Vec<KeptPhoto> = paths
@@ -1139,11 +1213,8 @@ impl DeskRoot {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.state.galleries.images_in_flight.remove(&key);
-                if let Some(raster) = decoded {
-                    this.state
-                        .galleries
-                        .images_mut()
-                        .insert(key, raster_to_render_image(raster));
+                if let Some(image) = decoded.and_then(raster_to_render_image) {
+                    this.state.galleries.images_mut().insert(key, image);
                     this.evict_gallery_images();
                     cx.notify();
                 }
@@ -2011,13 +2082,31 @@ impl DeskRoot {
         {
             return;
         }
-        let Some(path) = rfd::FileDialog::new().pick_folder() else {
-            return;
-        };
-        if let Some(s) = self.state.compress.as_mut() {
-            s.dest_dir = path;
-        }
-        cx.notify();
+        self.prompt_paths(
+            PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Select Folder".into()),
+            },
+            cx,
+            |this, paths, cx| {
+                if this
+                    .state
+                    .compress
+                    .as_ref()
+                    .is_some_and(|c| c.running.is_some())
+                {
+                    return;
+                }
+                if let Some(path) = paths.into_iter().next()
+                    && let Some(s) = this.state.compress.as_mut()
+                {
+                    s.dest_dir = path;
+                    cx.notify();
+                }
+            },
+        );
     }
 
     fn start_compress(&mut self, cx: &mut Context<Self>) {
@@ -2200,13 +2289,31 @@ impl DeskRoot {
         {
             return;
         }
-        let Some(path) = rfd::FileDialog::new().pick_folder() else {
-            return;
-        };
-        if let Some(session) = self.state.cull.as_mut() {
-            session.dest_dir = path;
-        }
-        cx.notify();
+        self.prompt_paths(
+            PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Select Folder".into()),
+            },
+            cx,
+            |this, paths, cx| {
+                if this
+                    .state
+                    .cull
+                    .as_ref()
+                    .is_some_and(|c| c.running.is_some())
+                {
+                    return;
+                }
+                if let Some(path) = paths.into_iter().next()
+                    && let Some(session) = this.state.cull.as_mut()
+                {
+                    session.dest_dir = path;
+                    cx.notify();
+                }
+            },
+        );
     }
 
     fn set_header_filter(&mut self, filter: HeaderFilter, cx: &mut Context<Self>) {
@@ -2700,9 +2807,24 @@ impl DeskRoot {
 
     fn open_folder(&mut self, cx: &mut Context<Self>) {
         self.persist_selection(cx);
-        let Some(path) = rfd::FileDialog::new().pick_folder() else {
-            return;
-        };
+        self.prompt_paths(
+            PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Open Folder".into()),
+            },
+            cx,
+            |this, paths, cx| {
+                if let Some(path) = paths.into_iter().next() {
+                    this.load_folder(path, cx);
+                }
+            },
+        );
+    }
+
+    fn load_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.persist_selection(cx);
         self.state.folder_gen += 1;
         let folder_gen = self.state.folder_gen;
         self.state.rating_cancel.store(true, Ordering::Relaxed);
@@ -3074,8 +3196,12 @@ impl DeskRoot {
                 if this.state.folder_gen != folder_gen {
                     return;
                 }
-                let img_a = decoded_a.and_then(|r| r.ok()).map(raster_to_render_image);
-                let img_b = decoded_b.and_then(|r| r.ok()).map(raster_to_render_image);
+                let img_a = decoded_a
+                    .and_then(|r| r.ok())
+                    .and_then(raster_to_render_image);
+                let img_b = decoded_b
+                    .and_then(|r| r.ok())
+                    .and_then(raster_to_render_image);
                 if let Some(ref img) = img_a {
                     this.state.insert_preview(id_a, img.clone());
                 }
@@ -3226,8 +3352,7 @@ impl DeskRoot {
                 if this.state.folder_gen != folder_gen {
                     return;
                 }
-                if let Ok(raster) = decoded {
-                    let image = raster_to_render_image(raster);
+                if let Some(image) = decoded.ok().and_then(raster_to_render_image) {
                     this.state.insert_preview(id, image.clone());
                     if this.state.preview_gen == generation {
                         this.state.preview = Some(image);
@@ -3279,9 +3404,8 @@ impl DeskRoot {
                         return;
                     }
                     this.state.preview_prefetching.remove(&id);
-                    if let Ok(raster) = decoded {
-                        this.state
-                            .insert_preview(id, raster_to_render_image(raster));
+                    if let Some(image) = decoded.ok().and_then(raster_to_render_image) {
+                        this.state.insert_preview(id, image);
                     }
                     this.prefetch_neighbors(cx);
                 })
@@ -3352,12 +3476,12 @@ impl DeskRoot {
                 let mut inserted = false;
                 for (id, result) in decoded {
                     this.state.thumbs_in_flight.remove(&id);
-                    match result {
-                        Ok(raster) => {
-                            this.insert_thumb(id, raster_to_render_image(raster));
+                    match result.ok().and_then(raster_to_render_image) {
+                        Some(image) => {
+                            this.insert_thumb(id, image);
                             inserted = true;
                         }
-                        Err(_) => {
+                        None => {
                             this.state.thumb_failed.insert(id);
                         }
                     }
@@ -6225,13 +6349,84 @@ fn decode_remote_thumb(bytes: &[u8], max_edge: u32) -> Result<Raster, String> {
     })
 }
 
-fn raster_to_render_image(raster: Raster) -> Arc<RenderImage> {
-    let bgra = RgbaImage::from_raw(raster.width, raster.height, raster.bgra)
-        .expect("bgra buffer matches dimensions");
-    Arc::new(RenderImage::new(smallvec![Frame::new(bgra)]))
+fn raster_to_render_image(raster: Raster) -> Option<Arc<RenderImage>> {
+    if raster.width == 0 || raster.height == 0 {
+        return None;
+    }
+    let bgra = RgbaImage::from_raw(raster.width, raster.height, raster.bgra)?;
+    Some(Arc::new(RenderImage::new(smallvec![Frame::new(bgra)])))
+}
+
+fn crash_log_path() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("XDG_STATE_HOME"))
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local").join("state"))
+        })
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("puddupic-desk").join("crash.log")
+}
+
+fn format_panic_report(
+    timestamp_secs: u64,
+    message: &str,
+    location: Option<(&str, u32, u32)>,
+    backtrace: &str,
+) -> String {
+    let loc = match location {
+        Some((file, line, col)) => format!("{file}:{line}:{col}"),
+        None => "unknown".to_string(),
+    };
+    format!(
+        "=== crash ts={timestamp_secs} ===\nlocation: {loc}\nmessage: {message}\nbacktrace:\n{backtrace}\n"
+    )
+}
+
+fn write_crash_log_to(path: &Path, report: &str) {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = file.write_all(report.as_bytes());
+    }
+}
+
+fn write_crash_log(message: &str) {
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let bt = Backtrace::force_capture().to_string();
+    let report = format_panic_report(ts, message, None, &bt);
+    write_crash_log_to(&crash_log_path(), &report);
+}
+
+fn install_panic_hook() {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("panic");
+        let location = info
+            .location()
+            .map(|loc| (loc.file(), loc.line(), loc.column()));
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let bt = Backtrace::force_capture().to_string();
+        let report = format_panic_report(ts, message, location, &bt);
+        write_crash_log_to(&crash_log_path(), &report);
+        prev(info);
+    }));
 }
 
 fn main() {
+    install_panic_hook();
     Application::new().run(|cx: &mut App| {
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([
@@ -6275,7 +6470,7 @@ fn main() {
         ]);
 
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
-        cx.open_window(
+        if let Err(err) = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
@@ -6291,9 +6486,157 @@ fn main() {
                 window.focus(&root.focus_handle(cx));
                 root
             },
-        )
-        .expect("open main window");
+        ) {
+            write_crash_log(&format!("open main window failed: {err}"));
+            cx.quit();
+            return;
+        }
 
         cx.activate(true);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ui_never_uses_blocking_native_file_dialogs() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let cargo_toml = fs::read_to_string(manifest_dir.join("Cargo.toml")).unwrap();
+        assert!(
+            !cargo_toml.lines().any(|line| {
+                let trimmed = line.trim_start();
+                trimmed.starts_with("rfd ") || trimmed.starts_with("rfd=")
+            }),
+            "desk ui must not depend on rfd; use gpui cx.prompt_for_paths"
+        );
+
+        let src_dir = manifest_dir.join("src");
+        let mut saw_gpui_prompt = false;
+        let forbidden = [
+            concat!("rfd", "::"),
+            concat!("FileDialog", "::new"),
+            concat!(".pick_", "folder("),
+            concat!(".pick_", "files("),
+            concat!(".save_", "file("),
+        ];
+
+        for entry in fs::read_dir(&src_dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let content = fs::read_to_string(&path).unwrap();
+            let prod = content.split("#[cfg(test)]").next().unwrap_or(&content);
+            if prod.contains("prompt_for_paths(") {
+                saw_gpui_prompt = true;
+            }
+            for pattern in forbidden {
+                assert!(
+                    !prod.contains(pattern),
+                    "found forbidden blocking dialog call `{pattern}` in {}",
+                    path.display()
+                );
+            }
+        }
+
+        assert!(saw_gpui_prompt);
+    }
+
+    #[test]
+    fn raster_to_render_image_handles_invalid_and_valid_buffers() {
+        assert!(
+            raster_to_render_image(Raster {
+                width: 0,
+                height: 0,
+                bgra: Vec::new(),
+            })
+            .is_none()
+        );
+        assert!(
+            raster_to_render_image(Raster {
+                width: 0,
+                height: 4,
+                bgra: Vec::new(),
+            })
+            .is_none()
+        );
+        assert!(
+            raster_to_render_image(Raster {
+                width: 2,
+                height: 2,
+                bgra: vec![0u8; 4],
+            })
+            .is_none()
+        );
+        assert!(
+            raster_to_render_image(Raster {
+                width: 2,
+                height: 2,
+                bgra: vec![0u8; 16],
+            })
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn picker_gate_deduplicates_resets_and_allows_concurrent_updates() {
+        let mut state = AppState::new();
+        assert!(!state.picker_open);
+        assert!(state.begin_picker());
+        assert!(state.picker_open);
+        assert!(!state.begin_picker());
+
+        state.selection_save_gen = state.selection_save_gen.wrapping_add(1);
+        assert!(state.picker_open);
+
+        let picked = state.finish_picker::<(), &str>(Ok(Ok(Some(vec![PathBuf::from("shoot")]))));
+        assert_eq!(picked, PickerOutcome::Picked(vec![PathBuf::from("shoot")]));
+        assert!(!state.picker_open);
+
+        assert!(state.begin_picker());
+        let cancelled = state.finish_picker::<(), &str>(Ok(Ok(None)));
+        assert_eq!(cancelled, PickerOutcome::Cancelled);
+        assert!(!state.picker_open);
+
+        assert!(state.begin_picker());
+        let empty = state.finish_picker::<(), &str>(Ok(Ok(Some(Vec::new()))));
+        assert_eq!(empty, PickerOutcome::Cancelled);
+        assert!(!state.picker_open);
+
+        assert!(state.begin_picker());
+        let errored = state.finish_picker::<(), &str>(Ok(Err("portal unavailable")));
+        assert_eq!(
+            errored,
+            PickerOutcome::Error("Could not open picker: portal unavailable".to_string())
+        );
+        assert!(!state.picker_open);
+
+        assert!(state.begin_picker());
+        let dropped = state.finish_picker::<(), &str>(Err(()));
+        assert_eq!(dropped, PickerOutcome::Cancelled);
+        assert!(!state.picker_open);
+    }
+
+    #[test]
+    fn crash_log_writes_and_appends_panic_reports() {
+        let dir = std::env::temp_dir().join("puddupic-desk-crash-log-test");
+        let _ = fs::remove_dir_all(&dir);
+        let log_path = dir.join("crash.log");
+
+        let first = format_panic_report(100, "first boom", Some(("src/main.rs", 12, 3)), "bt1");
+        let second = format_panic_report(200, "second boom", None, "bt2");
+        write_crash_log_to(&log_path, &first);
+        write_crash_log_to(&log_path, &second);
+
+        let contents = fs::read_to_string(&log_path).unwrap();
+        assert!(contents.contains("ts=100"));
+        assert!(contents.contains("location: src/main.rs:12:3"));
+        assert!(contents.contains("message: first boom"));
+        assert!(contents.contains("ts=200"));
+        assert!(contents.contains("location: unknown"));
+        assert!(contents.contains("message: second boom"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

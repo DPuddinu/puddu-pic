@@ -2,3 +2,6 @@ bunx lint-staged
 bun run lint
 bun run typecheck
 bun run test
+if git diff --cached --name-only | grep -q '^desk/'; then
+  (cd desk && cargo clippy --workspace --all-targets && cargo test --workspace)
+fi

@@ -151,7 +151,7 @@ fn run_many(
     let mut result = Arc::try_unwrap(outcome)
         .map(|m| m.into_inner().unwrap_or_default())
         .unwrap_or_else(|arc| {
-            let guard = arc.lock().unwrap();
+            let guard = arc.lock().unwrap_or_else(|err| err.into_inner());
             CullOutcome {
                 succeeded_ids: guard.succeeded_ids.clone(),
                 errors: guard.errors.clone(),

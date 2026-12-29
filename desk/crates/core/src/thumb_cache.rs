@@ -92,17 +92,24 @@ fn cache_key(path: &Path, mtime: Option<SystemTime>, size: u64, max_edge: u32) -
 
 fn read_cache(path: &Path) -> io::Result<Raster> {
     let bytes = fs::read(path)?;
-    if bytes.len() < 12 {
+    let Some((header, rest)) = bytes.split_at_checked(12) else {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "short cache"));
-    }
-    let width = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
-    let height = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
-    let version = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+    };
+    let width = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+    let height = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
+    let version = u32::from_le_bytes([header[8], header[9], header[10], header[11]]);
     if version != CACHE_VERSION {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "version"));
     }
-    let bgra = bytes[12..].to_vec();
-    if bgra.len() != (width as usize) * (height as usize) * 4 {
+    if width == 0 || height == 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "empty cache"));
+    }
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "size overflow"))?;
+    let bgra = rest.to_vec();
+    if bgra.len() != expected {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "size mismatch"));
     }
     Ok(Raster {
@@ -155,5 +162,18 @@ mod tests {
         let cached = load_or_decode(&path, mtime, size, 160).unwrap();
         assert_eq!((cached.width, cached.height), (160, 80));
         assert_eq!(cached.bgra, first.bgra);
+    }
+
+    #[test]
+    fn read_cache_rejects_zero_dimensions() {
+        let dir = std::env::temp_dir().join("puddupic-thumb-cache-zero-test");
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("zero.bin");
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&10u32.to_le_bytes());
+        bytes.extend_from_slice(&CACHE_VERSION.to_le_bytes());
+        fs::write(&path, &bytes).unwrap();
+        assert!(read_cache(&path).is_err());
     }
 }
