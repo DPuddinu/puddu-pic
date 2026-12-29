@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -29,6 +29,7 @@ mod api;
 mod galleries;
 mod gallery_data_cache;
 mod gallery_name;
+mod prefs;
 mod selection_store;
 mod text_field;
 mod toast;
@@ -136,6 +137,27 @@ impl HeaderFilter {
 
     fn all() -> [HeaderFilter; 5] {
         [Self::All, Self::Jpeg, Self::Raw, Self::Kept, Self::Unrated]
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Jpeg => "jpeg",
+            Self::Raw => "raw",
+            Self::Kept => "kept",
+            Self::Unrated => "unrated",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "all" => Some(Self::All),
+            "jpeg" => Some(Self::Jpeg),
+            "raw" => Some(Self::Raw),
+            "kept" => Some(Self::Kept),
+            "unrated" => Some(Self::Unrated),
+            _ => None,
+        }
     }
 
     fn matches(self, meta: &PhotoMeta) -> bool {
@@ -446,6 +468,9 @@ impl AppState {
 
 struct DeskRoot {
     state: AppState,
+    prefs_path: Option<PathBuf>,
+    prefs_save_gen: Arc<AtomicU64>,
+    prefs_write_lock: Arc<Mutex<()>>,
     focus_handle: FocusHandle,
     gallery_name_focus: FocusHandle,
     gallery_search_focus: FocusHandle,
@@ -454,15 +479,56 @@ struct DeskRoot {
 }
 
 impl DeskRoot {
+    #[cfg(test)]
     fn new(cx: &mut Context<Self>) -> Self {
+        Self::with_prefs(None, HeaderFilter::All, cx)
+    }
+
+    fn with_prefs(
+        prefs_path: Option<PathBuf>,
+        initial_filter: HeaderFilter,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut state = AppState::new();
+        state.header_filter = initial_filter;
         Self {
-            state: AppState::new(),
+            state,
+            prefs_path,
+            prefs_save_gen: Arc::new(AtomicU64::new(0)),
+            prefs_write_lock: Arc::new(Mutex::new(())),
             focus_handle: cx.focus_handle(),
             gallery_name_focus: cx.focus_handle(),
             gallery_search_focus: cx.focus_handle(),
             gallery_rename_focus: cx.focus_handle(),
             gallery_create_focus: cx.focus_handle(),
         }
+    }
+
+    #[cfg(test)]
+    fn from_prefs_path(prefs_path: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+        let initial_filter = prefs_path
+            .as_deref()
+            .and_then(prefs::load_filter_key)
+            .and_then(|key| HeaderFilter::from_key(&key))
+            .unwrap_or(HeaderFilter::All);
+        Self::with_prefs(prefs_path, initial_filter, cx)
+    }
+
+    fn persist_header_filter(&self, filter: HeaderFilter, cx: &mut Context<Self>) {
+        let Some(path) = self.prefs_path.clone() else {
+            return;
+        };
+        let save_gen = self.prefs_save_gen.fetch_add(1, Ordering::AcqRel) + 1;
+        let latest = Arc::clone(&self.prefs_save_gen);
+        let lock = Arc::clone(&self.prefs_write_lock);
+        let key = filter.key();
+        Self::spawn_disk_io(cx, move || {
+            let _guard = lock.lock().unwrap_or_else(|err| err.into_inner());
+            if latest.load(Ordering::Acquire) != save_gen {
+                return;
+            }
+            let _ = prefs::save_filter_key(&path, key);
+        });
     }
 
     fn spawn_disk_io(cx: &mut Context<Self>, work: impl FnOnce() + Send + 'static) {
@@ -2325,6 +2391,7 @@ impl DeskRoot {
             .visible_meta(self.state.cursor)
             .map(|m| (m.id, m.pair));
         self.state.header_filter = filter;
+        self.persist_header_filter(filter, cx);
         self.state.rebuild_visible();
         if let Some((cur_id, pair_id)) = current_meta {
             if let Some(pos) = self.state.visible_pos_of(cur_id) {
@@ -2346,22 +2413,7 @@ impl DeskRoot {
     }
 
     fn toggle_keep(&mut self, cx: &mut Context<Self>) {
-        let Some((id, pair)) = self
-            .state
-            .visible_meta(self.state.cursor)
-            .map(|m| (m.id, m.pair))
-        else {
-            return;
-        };
-        let next = self.state.index.toggle_keep(id);
-        if self.state.pair_sync {
-            if let Some(sib_id) = pair {
-                self.state.index.set_cull(sib_id, next);
-            }
-        }
-        self.refilter_strip(cx);
-        self.persist_selection(cx);
-        cx.notify();
+        self.set_cull_mark(CullMark::Kept, cx);
     }
 
     fn set_cull_mark(&mut self, mark: CullMark, cx: &mut Context<Self>) {
@@ -2378,8 +2430,17 @@ impl DeskRoot {
             Some(mark)
         };
         self.state.index.set_cull(id, next);
-        if self.state.pair_sync {
-            if let Some(sib_id) = pair {
+        if self.state.pair_sync
+            && let Some(sib_id) = pair
+        {
+            let preserve_kept_sibling = mark == CullMark::Rejected
+                && next.is_none()
+                && self
+                    .state
+                    .index
+                    .get(sib_id)
+                    .is_some_and(|sib| sib.cull == Some(CullMark::Kept));
+            if !preserve_kept_sibling {
                 self.state.index.set_cull(sib_id, next);
             }
         }
@@ -2443,25 +2504,7 @@ impl DeskRoot {
         if self.state.mode == Mode::Galleries {
             self.state.galleries.selected_mut().clear();
             cx.notify();
-            return;
         }
-        let mut targets = Vec::with_capacity(self.state.visible.len());
-        for &raw_idx in &self.state.visible {
-            if let Some(meta) = self.state.index.get_index(raw_idx) {
-                targets.push((meta.id, meta.pair));
-            }
-        }
-        for (id, pair) in targets {
-            self.state.index.set_cull(id, None);
-            if self.state.pair_sync {
-                if let Some(sib_id) = pair {
-                    self.state.index.set_cull(sib_id, None);
-                }
-            }
-        }
-        self.refilter_strip(cx);
-        self.persist_selection(cx);
-        cx.notify();
     }
 
     fn zoom_at(&mut self, zoom_in: bool, cx: &mut Context<Self>) {
@@ -2525,7 +2568,6 @@ impl DeskRoot {
             .into_iter()
             .map(|(id, _)| id)
             .collect();
-        self.state.index.clear_cull_marks();
         if let Some(session) = self.state.cull.as_mut() {
             session.pass += 1;
             if !kept_ids.is_empty() {
@@ -2555,12 +2597,24 @@ impl DeskRoot {
         {
             return;
         }
+        let current_meta = self
+            .state
+            .visible_meta(self.state.cursor)
+            .map(|m| (m.id, m.pair));
         if let Some(session) = self.state.cull.as_mut() {
             session.pool = None;
         }
-        self.state.cursor = 0;
-        self.state.strip_offset = 0;
         self.state.rebuild_visible();
+        if let Some((cur_id, pair_id)) = current_meta {
+            if let Some(pos) = self.state.visible_pos_of(cur_id) {
+                self.state.cursor = pos;
+            } else if let Some(sib_id) = pair_id
+                && let Some(pos) = self.state.visible_pos_of(sib_id)
+            {
+                self.state.cursor = pos;
+            }
+        }
+        self.ensure_cursor_in_strip();
         self.refresh_media(cx);
         cx.notify();
     }
@@ -4125,6 +4179,7 @@ fn inspector(
                 let on = filter == header_filter;
                 div()
                     .id(SharedString::from(format!("filter-{}", filter.label())))
+                    .debug_selector(move || format!("filter-{}", filter.label()))
                     .px_2()
                     .py_1()
                     .text_xs()
@@ -4322,6 +4377,7 @@ fn inspector(
                     .child(
                         div()
                             .id("cull-refine")
+                            .debug_selector(|| "cull-refine".to_string())
                             .px_2()
                             .py_2()
                             .rounded_sm()
@@ -4336,6 +4392,7 @@ fn inspector(
                         p.child(
                             div()
                                 .id("cull-show-all")
+                                .debug_selector(|| "cull-show-all".to_string())
                                 .px_2()
                                 .py_1()
                                 .rounded_sm()
@@ -4693,6 +4750,7 @@ fn mark_button(
     let ink = rgb(color);
     div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .flex_1()
         .py_2()
         .flex()
@@ -4732,6 +4790,7 @@ fn stage(
         .child(
             div()
                 .id("stage-viewport")
+                .debug_selector(|| "stage-viewport".to_string())
                 .flex_1()
                 .w_full()
                 .min_w_0()
@@ -4802,6 +4861,7 @@ fn zoomed_preview_content(
 ) -> impl IntoElement {
     if zoom > 1.0 {
         return div()
+            .debug_selector(|| "preview-zoom-layer".to_string())
             .w(relative(zoom))
             .h(relative(zoom))
             .flex_shrink_0()
@@ -4813,10 +4873,12 @@ fn zoomed_preview_content(
             .justify_center()
             .child(match (preview, fallback_thumb) {
                 (Some(image), _) => img(image)
+                    .debug_selector(|| "preview-image".to_string())
                     .object_fit(ObjectFit::Contain)
                     .size_full()
                     .into_any_element(),
                 (None, Some(thumb)) => img(thumb)
+                    .debug_selector(|| "preview-image".to_string())
                     .object_fit(ObjectFit::Contain)
                     .size_full()
                     .into_any_element(),
@@ -4824,7 +4886,7 @@ fn zoomed_preview_content(
             })
             .into_any_element();
     }
-    preview_frame(preview, fallback_thumb, current_name).into_any_element()
+    preview_frame("preview", preview, fallback_thumb, current_name).into_any_element()
 }
 
 fn compare_stage(
@@ -4904,6 +4966,7 @@ fn compare_pane(
         .child(
             div()
                 .id(pane_id)
+                .debug_selector(move || pane_id.to_string())
                 .flex_1()
                 .w_full()
                 .min_w_0()
@@ -4914,7 +4977,7 @@ fn compare_pane(
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.select_compare_slot(slot, cx);
                 }))
-                .child(preview_frame(preview, thumb, name)),
+                .child(preview_frame(pane_id, preview, thumb, name)),
         )
         .child(
             div()
@@ -4950,13 +5013,14 @@ fn compare_pane(
 }
 
 fn preview_frame(
+    selector_prefix: &'static str,
     preview: Option<Arc<RenderImage>>,
     fallback_thumb: Option<Arc<RenderImage>>,
     current_name: String,
 ) -> impl IntoElement {
     div()
-        .flex_1()
-        .w_full()
+        .debug_selector(move || format!("{selector_prefix}-frame"))
+        .size_full()
         .min_w_0()
         .min_h_0()
         .flex()
@@ -4967,6 +5031,7 @@ fn preview_frame(
         .relative()
         .child(match (preview, fallback_thumb) {
             (Some(image), _) => img(image)
+                .debug_selector(move || format!("{selector_prefix}-image"))
                 .object_fit(ObjectFit::Contain)
                 .size_full()
                 .into_any_element(),
@@ -4976,7 +5041,12 @@ fn preview_frame(
                 .items_center()
                 .justify_center()
                 .relative()
-                .child(img(thumb).object_fit(ObjectFit::Contain).size_full())
+                .child(
+                    img(thumb)
+                        .debug_selector(move || format!("{selector_prefix}-image"))
+                        .object_fit(ObjectFit::Contain)
+                        .size_full(),
+                )
                 .child(
                     div()
                         .absolute()
@@ -6427,7 +6497,13 @@ fn install_panic_hook() {
 
 fn main() {
     install_panic_hook();
-    Application::new().run(|cx: &mut App| {
+    let prefs_path = prefs::default_path();
+    let initial_filter = prefs_path
+        .as_deref()
+        .and_then(prefs::load_filter_key)
+        .and_then(|key| HeaderFilter::from_key(&key))
+        .unwrap_or(HeaderFilter::All);
+    Application::new().run(move |cx: &mut App| {
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([
             KeyBinding::new("ctrl-q", Quit, None),
@@ -6481,8 +6557,8 @@ fn main() {
                 focus: true,
                 ..Default::default()
             },
-            |window, cx| {
-                let root = cx.new(|cx| DeskRoot::new(cx));
+            move |window, cx| {
+                let root = cx.new(|cx| DeskRoot::with_prefs(prefs_path, initial_filter, cx));
                 window.focus(&root.focus_handle(cx));
                 root
             },
@@ -6495,6 +6571,9 @@ fn main() {
         cx.activate(true);
     });
 }
+
+#[cfg(test)]
+mod ui_harness;
 
 #[cfg(test)]
 mod tests {
@@ -6524,11 +6603,16 @@ mod tests {
 
         for entry in fs::read_dir(&src_dir).unwrap() {
             let path = entry.unwrap().path();
-            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            if path.extension().and_then(|e| e.to_str()) != Some("rs")
+                || path.file_name().and_then(|n| n.to_str()) == Some("ui_harness.rs")
+            {
                 continue;
             }
-            let content = fs::read_to_string(&path).unwrap();
-            let prod = content.split("#[cfg(test)]").next().unwrap_or(&content);
+            let content = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+            let prod = content
+                .split("#[cfg(test)]\nmod tests")
+                .next()
+                .unwrap_or(&content);
             if prod.contains("prompt_for_paths(") {
                 saw_gpui_prompt = true;
             }

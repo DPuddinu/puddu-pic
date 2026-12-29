@@ -135,14 +135,18 @@ fn folder_key(path: &Path) -> String {
     text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
 }
 
+pub(crate) fn desk_data_dir() -> Option<PathBuf> {
+    Some(data_dir()?.join("PudduPic").join("desk"))
+}
+
 fn store_dir() -> io::Result<PathBuf> {
-    let Some(base) = data_dir() else {
+    let Some(base) = desk_data_dir() else {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             "no application data directory",
         ));
     };
-    Ok(base.join("PudduPic").join("desk").join("selections"))
+    Ok(base.join("selections"))
 }
 
 fn data_dir() -> Option<PathBuf> {

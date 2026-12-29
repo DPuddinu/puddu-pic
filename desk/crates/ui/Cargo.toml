@@ -22,5 +22,8 @@ ureq = { version = "2.12", default-features = false, features = ["tls", "json"] 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"
 
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true
