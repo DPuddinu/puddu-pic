@@ -1,70 +1,27 @@
 import 'server-only';
 
 import {
-  S3Client,
-  PutObjectCommand,
-  GetObjectCommand,
-  DeleteObjectCommand,
   CopyObjectCommand,
-  HeadObjectCommand,
+  DeleteObjectCommand,
+  GetObjectCommand,
   HeadBucketCommand,
-  NotFound,
-  ListObjectsV2Command,
-  CreateMultipartUploadCommand,
-  UploadPartCommand,
-  CompleteMultipartUploadCommand,
-  AbortMultipartUploadCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Readable } from 'node:stream';
+import { getR2Client, isR2NotFound, nextR2ObjectKey, type R2BucketAccess } from '@/data/r2-client';
 
-export type R2BucketAccess = {
-  id: string;
-  bucketName: string;
-  accountId: string;
-  accessKeyId: string;
-  secretAccessKey: string;
-};
-
-const clients = new Map<string, S3Client>();
-
-function clientCacheKey(bucket: R2BucketAccess) {
-  return `${bucket.id}:${bucket.accountId}:${bucket.accessKeyId}`;
-}
-
-function getR2Client(bucket: R2BucketAccess) {
-  const cacheKey = clientCacheKey(bucket);
-  const cached = clients.get(cacheKey);
-  if (cached) return cached;
-  const client = new S3Client({
-    region: 'auto',
-    endpoint: `https://${bucket.accountId}.r2.cloudflarestorage.com`,
-    credentials: {
-      accessKeyId: bucket.accessKeyId,
-      secretAccessKey: bucket.secretAccessKey,
-    },
-  });
-  clients.set(cacheKey, client);
-  return client;
-}
-
-export function nextR2ObjectKey(filename: string) {
-  return `${Date.now()}-${crypto.randomUUID()}-${filename}`;
-}
-
-export type R2CompletedPart = { ETag: string; PartNumber: number };
-
-function isR2NotFound(error: unknown) {
-  if (error instanceof NotFound) return true;
-  if (typeof error !== 'object' || error === null) return false;
-  if ('name' in error && (error.name === 'NotFound' || error.name === 'NoSuchKey')) {
-    return true;
-  }
-  if (!('$metadata' in error) || typeof error.$metadata !== 'object' || error.$metadata === null) {
-    return false;
-  }
-  return 'httpStatusCode' in error.$metadata && error.$metadata.httpStatusCode === 404;
-}
+export { nextR2ObjectKey, type R2BucketAccess } from '@/data/r2-client';
+export {
+  abortR2MultipartUpload,
+  completeR2MultipartUpload,
+  createR2MultipartUpload,
+  getR2BucketSizeBytes,
+  getR2TotalSizeForKeys,
+  uploadR2Part,
+  type R2CompletedPart,
+} from '@/data/r2-multipart';
 
 export async function verifyR2BucketAccess(bucket: R2BucketAccess) {
   const client = getR2Client(bucket);
@@ -283,142 +240,4 @@ export async function deleteR2Object(bucket: R2BucketAccess, key: string) {
   });
 
   await client.send(command);
-}
-
-export async function createR2MultipartUpload(
-  bucket: R2BucketAccess,
-  key: string,
-  contentType: string,
-) {
-  const client = getR2Client(bucket);
-
-  const result = await client.send(
-    new CreateMultipartUploadCommand({
-      Bucket: bucket.bucketName,
-      Key: key,
-      ContentType: contentType,
-    }),
-  );
-
-  if (!result.UploadId) {
-    throw new Error(`Failed to create multipart upload for ${key}`);
-  }
-
-  return { uploadId: result.UploadId, key };
-}
-
-export async function uploadR2Part(
-  bucket: R2BucketAccess,
-  args: {
-    key: string;
-    uploadId: string;
-    partNumber: number;
-    body: Buffer | Uint8Array;
-  },
-) {
-  const client = getR2Client(bucket);
-
-  const result = await client.send(
-    new UploadPartCommand({
-      Bucket: bucket.bucketName,
-      Key: args.key,
-      UploadId: args.uploadId,
-      PartNumber: args.partNumber,
-      Body: args.body,
-    }),
-  );
-
-  if (!result.ETag) {
-    throw new Error(`Missing ETag for part ${args.partNumber} of ${args.key}`);
-  }
-
-  return { ETag: result.ETag, PartNumber: args.partNumber } satisfies R2CompletedPart;
-}
-
-export async function completeR2MultipartUpload(
-  bucket: R2BucketAccess,
-  args: {
-    key: string;
-    uploadId: string;
-    parts: R2CompletedPart[];
-  },
-) {
-  const client = getR2Client(bucket);
-
-  await client.send(
-    new CompleteMultipartUploadCommand({
-      Bucket: bucket.bucketName,
-      Key: args.key,
-      UploadId: args.uploadId,
-      MultipartUpload: {
-        Parts: [...args.parts].sort((a, b) => a.PartNumber - b.PartNumber),
-      },
-    }),
-  );
-}
-
-export async function abortR2MultipartUpload(
-  bucket: R2BucketAccess,
-  args: { key: string; uploadId: string },
-) {
-  const client = getR2Client(bucket);
-
-  await client.send(
-    new AbortMultipartUploadCommand({
-      Bucket: bucket.bucketName,
-      Key: args.key,
-      UploadId: args.uploadId,
-    }),
-  );
-}
-
-export async function getR2TotalSizeForKeys(bucket: R2BucketAccess, keys: string[]) {
-  const uniqueKeys = [...new Set(keys)];
-  if (uniqueKeys.length === 0) {
-    return 0;
-  }
-
-  const client = getR2Client(bucket);
-
-  const sizes = await Promise.all(
-    uniqueKeys.map(async (key) => {
-      try {
-        const result = await client.send(
-          new HeadObjectCommand({
-            Bucket: bucket.bucketName,
-            Key: key,
-          }),
-        );
-        return result.ContentLength ?? 0;
-      } catch {
-        return 0;
-      }
-    }),
-  );
-
-  return sizes.reduce((total, size) => total + size, 0);
-}
-
-export async function getR2BucketSizeBytes(bucket: R2BucketAccess) {
-  const client = getR2Client(bucket);
-
-  let totalBytes = 0;
-  let continuationToken: string | undefined;
-
-  do {
-    const result = await client.send(
-      new ListObjectsV2Command({
-        Bucket: bucket.bucketName,
-        ContinuationToken: continuationToken,
-      }),
-    );
-
-    for (const object of result.Contents ?? []) {
-      totalBytes += object.Size ?? 0;
-    }
-
-    continuationToken = result.IsTruncated ? result.NextContinuationToken : undefined;
-  } while (continuationToken);
-
-  return totalBytes;
 }

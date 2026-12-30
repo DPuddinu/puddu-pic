@@ -1,0 +1,37 @@
+---
+description: Enforce a 350-line ceiling per source file with smart, responsibility-based splitting
+alwaysApply: true
+---
+
+# 350-Line File Ceiling
+
+Keep every source file (`.ts`, `.tsx`, `.rs`) at or under **350 lines**.
+
+## Split by Responsibility, Not by Line Count
+
+Never cut an existing file right at line 350 to barely clear the cap. Split along natural module and function boundaries so each resulting file owns one clear concern (typically 100–250 lines).
+
+- **Do not** compress formatting, inline helpers, or strip comments just to shrink line count.
+- **Do** keep public entry points and exports clean so callers do not break unnecessarily.
+
+## Splitting Patterns
+
+### TypeScript / React (`src/`, `e2e/`, `scripts/`)
+- Split large data modules by domain operation (e.g., queries vs. mutations vs. mapping/types) and re-export from the entry file if callers import from one path.
+- Split large React components into focused subcomponents and extract stateful logic into dedicated hooks or pure helper modules.
+- Split large hooks by sub-concern (e.g., state/actions, keyboard/pointer gestures, side-effect sync).
+
+### Rust (`desk/`)
+- Move inline `#[cfg(test)] mod tests` blocks into dedicated sibling test files (`tests.rs` or `<module>/tests.rs`) when a file grows large.
+- Split large `impl` blocks or modules into focused submodules by feature area (e.g., parsing, decoding, rendering sections, actions).
+
+```text
+# BAD: mechanical cut to land at 349 lines
+gallery.ts (349 lines) + gallery-part2.ts (310 lines)
+
+# GOOD: cohesive domain modules
+gallery/types.ts (85 lines)
+gallery/queries.ts (190 lines)
+gallery/mutations.ts (180 lines)
+gallery/index.ts (25 lines, re-exports)
+```

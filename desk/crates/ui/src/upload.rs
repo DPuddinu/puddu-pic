@@ -1,24 +1,24 @@
-use std::fs;
-use std::io::Cursor;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+#[cfg(test)]
+mod tests;
+mod transfer;
 
-use image::codecs::jpeg::JpegEncoder;
-use image::{ColorType, ImageEncoder};
-use puddupic_core::{PhotoKind, decode_fit, read_rating};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use puddupic_core::{PhotoKind, read_rating};
 use rayon::prelude::*;
 
 use crate::api::{ApiClient, GalleryMode, login_with_env};
 use crate::gallery_name::{
     content_type_for_filename, is_duplicate_gallery_name, validate_gallery_name,
 };
+use transfer::{
+    ByteBudget, encode_fitted_preview, original_size, preview_filename, upload_bytes, upload_file,
+};
 
 pub const MAX_UPLOAD_BYTES: u64 = 200 * 1024 * 1024;
 const MAX_IN_FLIGHT_UPLOAD_BYTES: u64 = MAX_UPLOAD_BYTES;
-const PREVIEW_MAX_EDGE: u32 = 2560;
-const PREVIEW_QUALITY: u8 = 85;
 const UPLOAD_WORKERS: usize = 4;
 
 #[derive(Debug, Clone)]
@@ -315,168 +315,4 @@ fn upload_one(
     }
     let _ = registered.gallery_slug;
     Ok(())
-}
-
-fn original_size(path: &Path, filename: &str) -> Result<u64, String> {
-    fs::metadata(path)
-        .map(|meta| meta.len())
-        .map_err(|err| format!("Could not read {filename}: {err}"))
-}
-
-fn upload_bytes(
-    client: &ApiClient,
-    filename: &str,
-    content_type: &str,
-    bytes: &[u8],
-) -> Result<String, String> {
-    let presign = client
-        .presign(filename, content_type, bytes.len() as u64)
-        .map_err(|err| err.message)?;
-    client
-        .put_bytes(&presign.upload_url, &presign.content_type, bytes)
-        .map_err(|err| err.message)?;
-    Ok(presign.key)
-}
-
-fn upload_file(
-    client: &ApiClient,
-    filename: &str,
-    content_type: &str,
-    path: &Path,
-    content_length: u64,
-) -> Result<String, String> {
-    let presign = client
-        .presign(filename, content_type, content_length)
-        .map_err(|err| err.message)?;
-    client
-        .put_file(
-            &presign.upload_url,
-            &presign.content_type,
-            path,
-            content_length,
-        )
-        .map_err(|err| err.message)?;
-    Ok(presign.key)
-}
-
-struct ByteBudget {
-    used: Mutex<u64>,
-    cv: Condvar,
-    cap: u64,
-}
-
-struct BytePermit<'a> {
-    budget: &'a ByteBudget,
-    bytes: u64,
-}
-
-impl Drop for BytePermit<'_> {
-    fn drop(&mut self) {
-        self.budget.release(self.bytes);
-    }
-}
-
-impl ByteBudget {
-    fn new(cap: u64) -> Self {
-        Self {
-            used: Mutex::new(0),
-            cv: Condvar::new(),
-            cap,
-        }
-    }
-
-    fn acquire<'a>(
-        &'a self,
-        bytes: u64,
-        cancel: &AtomicBool,
-        first_error: &Mutex<Option<String>>,
-    ) -> Option<BytePermit<'a>> {
-        let charge = bytes.max(1);
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                return None;
-            }
-            if first_error.lock().ok().is_some_and(|guard| guard.is_some()) {
-                return None;
-            }
-            let mut used = self.used.lock().ok()?;
-            if *used == 0 || used.saturating_add(charge) <= self.cap {
-                *used = used.saturating_add(charge);
-                return Some(BytePermit {
-                    budget: self,
-                    bytes: charge,
-                });
-            }
-            let _ = self.cv.wait_timeout(used, Duration::from_millis(50)).ok()?;
-        }
-    }
-
-    fn release(&self, bytes: u64) {
-        if let Ok(mut used) = self.used.lock() {
-            *used = used.saturating_sub(bytes);
-            self.cv.notify_all();
-        }
-    }
-}
-
-fn preview_filename(filename: &str) -> String {
-    let stem = Path::new(filename)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or("preview");
-    format!("{stem}_preview.jpg")
-}
-
-fn encode_fitted_preview(path: &Path) -> Result<Vec<u8>, String> {
-    let raster = decode_fit(path, PREVIEW_MAX_EDGE).map_err(|err| err.to_string())?;
-    let mut rgb = Vec::with_capacity((raster.width * raster.height * 3) as usize);
-    for pixel in raster.bgra.chunks_exact(4) {
-        rgb.push(pixel[2]);
-        rgb.push(pixel[1]);
-        rgb.push(pixel[0]);
-    }
-    let mut out = Cursor::new(Vec::new());
-    JpegEncoder::new_with_quality(&mut out, PREVIEW_QUALITY)
-        .write_image(&rgb, raster.width, raster.height, ColorType::Rgb8.into())
-        .map_err(|err| err.to_string())?;
-    Ok(out.into_inner())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn progress_accounting() {
-        let start = UploadProgress::new(4, "Wedding".into());
-        assert_eq!(start.done, 0);
-        assert_eq!(start.total, 4);
-        assert_eq!(start.fraction(), 0.0);
-        assert_eq!(start.label(), "0/4");
-
-        let mut mid = start.clone();
-        mid.done = 2;
-        mid.current_filename = "b.jpg".into();
-        assert_eq!(mid.fraction(), 0.5);
-        assert_eq!(mid.label(), "2/4 · b.jpg");
-
-        let mut end = mid.clone();
-        end.done = 4;
-        end.finished = true;
-        end.current_filename.clear();
-        assert_eq!(end.fraction(), 1.0);
-        assert_eq!(end.label(), "Uploaded 4/4 to Wedding");
-    }
-
-    #[test]
-    fn original_size_reads_metadata() {
-        let path = std::env::temp_dir().join(format!(
-            "puddupic-upload-size-{}-{}.jpg",
-            std::process::id(),
-            "meta"
-        ));
-        fs::write(&path, b"jpeg").unwrap();
-        assert_eq!(original_size(&path, "meta.jpg").unwrap(), 4);
-        let _ = fs::remove_file(&path);
-    }
 }

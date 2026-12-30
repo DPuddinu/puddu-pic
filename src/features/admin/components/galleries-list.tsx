@@ -1,11 +1,34 @@
 'use client';
 
-import { useRef, useState, useOptimistic, startTransition, type RefObject } from 'react';
+import { startTransition, useOptimistic, useRef, useState } from 'react';
+import { Folder } from 'lucide-react';
 import { AnimatePresence, LazyMotion, MotionConfig, domAnimation, m } from 'motion/react';
+import { Link } from 'next-view-transitions';
+import {
+  createGalleryAction,
+  deleteGalleryAction,
+  updateGalleryNameAction,
+} from '@/features/admin/actions/galleries';
+import { getStorageUsageAction } from '@/features/admin/actions/photos';
+import { BucketsCard, type AdminBucket } from '@/features/admin/components/buckets-card';
+import {
+  CreateGalleryForm,
+  DeskViewSwitch,
+  StorageUsageStrip,
+  storageUsagePercent,
+  type DeskView,
+  type StorageUsage,
+} from '@/features/admin/components/desk-header';
+import {
+  GalleryCard,
+  type GalleryListItem,
+  type GalleryMode,
+} from '@/features/admin/components/gallery-card';
+import { ConfirmDialog } from '@/shared/components/confirm-dialog';
 import { useClientSession } from '@/shared/components/providers/client-session';
+import { to } from '@/shared/lib/utils';
 import { Button } from '@/shared/ui/button';
-import { Input } from '@/shared/ui/input';
-import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card';
+import { Card, CardContent } from '@/shared/ui/card';
 import {
   Dialog,
   DialogContent,
@@ -13,91 +36,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/shared/ui/dialog';
-import { Loader2, Pencil, Trash2, Folder, Database, Check } from 'lucide-react';
-import { Link } from 'next-view-transitions';
-import { to } from '@/shared/lib/utils';
-import { RemoteImage, useRemoteImageFailure } from '@/shared/components/remote-image';
-import {
-  createGalleryAction,
-  updateGalleryNameAction,
-  deleteGalleryAction,
-} from '@/features/admin/actions/galleries';
-import { getStorageUsageAction } from '@/features/admin/actions/photos';
-import { ConfirmDialog } from '@/shared/components/confirm-dialog';
-import { BucketsCard, type AdminBucket } from '@/features/admin/components/buckets-card';
-
-type GalleryMode = 'easy' | 'pro';
-type GalleryStatus = 'proof' | 'delivery';
-
-type GalleryListItem = {
-  id: string;
-  name: string;
-  slug: string;
-  photoCount: number;
-  previewUrl: string | null;
-  previewBlurDataUrl?: string | null;
-  mode?: GalleryMode;
-  status?: GalleryStatus;
-};
-
-type StorageUsage = {
-  count: number;
-  usedBytes: number;
-  limit: number;
-};
 
 type OptimisticAction =
   | { type: 'add'; gallery: GalleryListItem }
   | { type: 'delete'; id: string }
   | { type: 'update'; id: string; name: string };
-
-function GalleryCover({
-  gallery,
-  onOpen,
-  onPreviewFailed,
-}: {
-  readonly gallery: GalleryListItem;
-  readonly onOpen: () => void;
-  readonly onPreviewFailed?: (failed: boolean) => void;
-}) {
-  const { failed, onFailedChange } = useRemoteImageFailure(gallery.previewUrl ?? '');
-
-  const handleFailed = (next: boolean) => {
-    onFailedChange(next);
-    onPreviewFailed?.(next);
-  };
-
-  return (
-    <div className="relative aspect-video overflow-hidden bg-muted">
-      {gallery.previewUrl ? (
-        <RemoteImage
-          src={gallery.previewUrl}
-          blurDataUrl={gallery.previewBlurDataUrl ?? undefined}
-          alt=""
-          sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-          className="object-cover transition-[scale] duration-300 ease-out-strong group-hover:scale-103"
-          onFailedChange={handleFailed}
-        />
-      ) : (
-        <div className="flex size-full items-center justify-center text-muted-foreground">
-          <Folder className="size-10" />
-        </div>
-      )}
-      {failed ? null : (
-        <Link
-          href={`/gallery/${gallery.slug}`}
-          prefetch={true}
-          aria-label={gallery.name}
-          onClick={onOpen}
-          className="absolute inset-0 cursor-pointer"
-        />
-      )}
-      <div className="pointer-events-none absolute right-2 bottom-2 z-30 rounded bg-black/60 px-2 py-1 text-[10px] text-white backdrop-blur">
-        {gallery.photoCount} photos
-      </div>
-    </div>
-  );
-}
 
 const galleryMotion = {
   initial: { opacity: 0, scale: 0.92 },
@@ -109,332 +52,6 @@ const galleryMotion = {
     layout: { type: 'spring' as const, bounce: 0.15, duration: 0.4 },
   },
 };
-
-function formatBytes(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(2)} MB`;
-  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
-}
-
-type DeskView = 'galleries' | 'storage';
-
-function storageUsagePercent(storageUsage: StorageUsage | undefined) {
-  if (!storageUsage || storageUsage.limit <= 0) return 0;
-  return (storageUsage.usedBytes / storageUsage.limit) * 100;
-}
-
-function StorageUsageStrip({ storageUsage }: { readonly storageUsage: StorageUsage | undefined }) {
-  const usagePercent = storageUsagePercent(storageUsage);
-
-  return (
-    <div className="rounded-xl border bg-card px-4 py-3">
-      <div className="flex items-center gap-3">
-        <Database className="size-4 shrink-0 text-primary" />
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm">
-            <span className="font-medium">
-              {formatBytes(storageUsage?.usedBytes ?? 0)} / {formatBytes(storageUsage?.limit ?? 0)}
-              <span className="font-normal text-muted-foreground">
-                {' · '}
-                {storageUsage?.count ?? 0} photos
-              </span>
-            </span>
-            <span className="text-muted-foreground">{usagePercent.toFixed(1)}% used</span>
-          </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-            <m.div
-              className="h-full origin-left bg-primary"
-              initial={{ scaleX: 0 }}
-              animate={{ scaleX: Math.min(usagePercent, 100) / 100 }}
-              transition={{ duration: 0.6, ease: [0.23, 1, 0.32, 1] }}
-            />
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function DeskViewSwitch({
-  view,
-  usagePercent,
-  onViewChange,
-}: {
-  readonly view: DeskView;
-  readonly usagePercent: number;
-  readonly onViewChange: (view: DeskView) => void;
-}) {
-  const showUsageChip = usagePercent >= 80;
-
-  return (
-    <div
-      role="tablist"
-      aria-label="Desk views"
-      className="grid grid-cols-2 gap-1 rounded-lg border bg-muted/40 p-1"
-    >
-      <Button
-        type="button"
-        role="tab"
-        aria-selected={view === 'galleries'}
-        variant={view === 'galleries' ? 'default' : 'ghost'}
-        className="w-full"
-        onClick={() => onViewChange('galleries')}
-      >
-        Galleries
-      </Button>
-      <Button
-        type="button"
-        role="tab"
-        aria-selected={view === 'storage'}
-        variant={view === 'storage' ? 'default' : 'ghost'}
-        className="w-full"
-        onClick={() => onViewChange('storage')}
-      >
-        Storage
-        {showUsageChip ? (
-          <span className="ml-2 text-xs opacity-80">{usagePercent.toFixed(0)}%</span>
-        ) : null}
-      </Button>
-    </div>
-  );
-}
-
-function CreateGalleryForm({
-  inputRef,
-  isCreating,
-  mode,
-  onModeChange,
-  onCreate,
-}: {
-  readonly inputRef: RefObject<HTMLInputElement | null>;
-  readonly isCreating: boolean;
-  readonly mode: GalleryMode | null;
-  readonly onModeChange: (mode: GalleryMode) => void;
-  readonly onCreate: () => void;
-}) {
-  return (
-    <div className="space-y-4">
-      <Input placeholder="Gallery name..." ref={inputRef} />
-      <fieldset className="space-y-2">
-        <legend className="text-sm font-medium">Mode</legend>
-        <div className="grid grid-cols-2 gap-2">
-          <Button
-            type="button"
-            variant={mode === 'easy' ? 'default' : 'outline'}
-            aria-pressed={mode === 'easy'}
-            onClick={() => onModeChange('easy')}
-          >
-            Easy
-          </Button>
-          <Button
-            type="button"
-            variant={mode === 'pro' ? 'default' : 'outline'}
-            aria-pressed={mode === 'pro'}
-            onClick={() => onModeChange('pro')}
-          >
-            Pro
-          </Button>
-        </div>
-        {mode === 'easy' ? (
-          <p className="text-sm text-muted-foreground">
-            One link. People can look and download. A username is enough to choose.
-          </p>
-        ) : null}
-        {mode === 'pro' ? (
-          <p className="text-sm text-muted-foreground">
-            A look-only viewer link, and a reviewer link with a password.
-          </p>
-        ) : null}
-      </fieldset>
-      <Button
-        className="w-full"
-        type="button"
-        disabled={isCreating || mode === null}
-        onClick={onCreate}
-      >
-        {isCreating && <Loader2 className="size-4 animate-spin" />}
-        Create
-      </Button>
-    </div>
-  );
-}
-
-function galleryModeLabel(mode: GalleryMode | undefined) {
-  if (mode === 'pro') return 'Pro';
-  if (mode === 'easy') return 'Easy';
-  return null;
-}
-
-function galleryStatusLabel(status: GalleryStatus | undefined) {
-  if (status === 'delivery') return 'Delivery';
-  if (status === 'proof') return 'Proof';
-  return null;
-}
-
-function GalleryCardEditor({
-  galleryName,
-  editingName,
-  onEditingNameChange,
-  onSaveName,
-}: {
-  readonly galleryName: string;
-  readonly editingName: string;
-  readonly onEditingNameChange: (name: string) => void;
-  readonly onSaveName: () => void;
-}) {
-  return (
-    <div className="flex items-center gap-2">
-      <Input value={editingName} onChange={(e) => onEditingNameChange(e.target.value)} autoFocus />
-      <Button size="icon-xs" aria-label={`Save ${galleryName}`} onClick={onSaveName}>
-        <Check className="size-4" />
-      </Button>
-    </div>
-  );
-}
-
-function GalleryCardTitle({
-  gallery,
-  previewFailed,
-  onOpen,
-}: {
-  readonly gallery: GalleryListItem;
-  readonly previewFailed: boolean;
-  readonly onOpen: () => void;
-}) {
-  return (
-    <CardTitle className="text-base truncate">
-      {previewFailed ? (
-        <Link href={`/gallery/${gallery.slug}`} prefetch={true} onClick={onOpen}>
-          {gallery.name}
-        </Link>
-      ) : (
-        gallery.name
-      )}
-    </CardTitle>
-  );
-}
-
-function GalleryCardMeta({ gallery }: { readonly gallery: GalleryListItem }) {
-  const modeLabel = galleryModeLabel(gallery.mode);
-  const statusLabel = galleryStatusLabel(gallery.status);
-  if (!modeLabel && !statusLabel) return null;
-  return (
-    <p className="text-xs text-muted-foreground">
-      {modeLabel}
-      {modeLabel && statusLabel ? ' · ' : null}
-      {statusLabel}
-    </p>
-  );
-}
-
-function GalleryCardActions({
-  galleryName,
-  onStartEdit,
-  onAskDelete,
-}: {
-  readonly galleryName: string;
-  readonly onStartEdit: () => void;
-  readonly onAskDelete: () => void;
-}) {
-  return (
-    <div className="flex items-center gap-1 transition-opacity">
-      <Button
-        size="icon-xs"
-        variant="ghost"
-        aria-label={`Rename ${galleryName}`}
-        onClick={onStartEdit}
-      >
-        <Pencil className="size-4" />
-      </Button>
-      <Button
-        size="icon-xs"
-        variant="ghost"
-        className="text-destructive hover:bg-destructive/10"
-        aria-label={`Delete ${galleryName}`}
-        onClick={onAskDelete}
-      >
-        <Trash2 className="size-4" />
-      </Button>
-    </div>
-  );
-}
-
-function GalleryCardSummary({
-  gallery,
-  previewFailed,
-  onOpen,
-  onStartEdit,
-  onAskDelete,
-}: {
-  readonly gallery: GalleryListItem;
-  readonly previewFailed: boolean;
-  readonly onOpen: () => void;
-  readonly onStartEdit: () => void;
-  readonly onAskDelete: () => void;
-}) {
-  return (
-    <div className="flex items-center justify-between">
-      <div className="min-w-0">
-        <GalleryCardTitle gallery={gallery} previewFailed={previewFailed} onOpen={onOpen} />
-        <GalleryCardMeta gallery={gallery} />
-      </div>
-      <GalleryCardActions
-        galleryName={gallery.name}
-        onStartEdit={onStartEdit}
-        onAskDelete={onAskDelete}
-      />
-    </div>
-  );
-}
-
-function GalleryCard({
-  gallery,
-  isEditing,
-  editingName,
-  previewFailed,
-  onOpen,
-  onPreviewFailed,
-  onEditingNameChange,
-  onSaveName,
-  onStartEdit,
-  onAskDelete,
-}: {
-  readonly gallery: GalleryListItem;
-  readonly isEditing: boolean;
-  readonly editingName: string;
-  readonly previewFailed: boolean;
-  readonly onOpen: () => void;
-  readonly onPreviewFailed: (failed: boolean) => void;
-  readonly onEditingNameChange: (name: string) => void;
-  readonly onSaveName: () => void;
-  readonly onStartEdit: () => void;
-  readonly onAskDelete: () => void;
-}) {
-  return (
-    <Card className="overflow-hidden group hover:border-primary transition-colors">
-      <GalleryCover gallery={gallery} onOpen={onOpen} onPreviewFailed={onPreviewFailed} />
-      <CardHeader className="p-4 space-y-0">
-        {isEditing ? (
-          <GalleryCardEditor
-            galleryName={gallery.name}
-            editingName={editingName}
-            onEditingNameChange={onEditingNameChange}
-            onSaveName={onSaveName}
-          />
-        ) : (
-          <GalleryCardSummary
-            gallery={gallery}
-            previewFailed={previewFailed}
-            onOpen={onOpen}
-            onStartEdit={onStartEdit}
-            onAskDelete={onAskDelete}
-          />
-        )}
-      </CardHeader>
-    </Card>
-  );
-}
 
 export function GalleriesList({
   initialGalleries,
